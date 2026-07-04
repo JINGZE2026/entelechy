@@ -81,6 +81,37 @@ _ALLOWED_AST_NODES = frozenset(
         "keyword",
         "alias",
         "withitem",
+        # Operators
+        "Add",
+        "Sub",
+        "Mult",
+        "MatMult",
+        "Div",
+        "Mod",
+        "Pow",
+        "LShift",
+        "RShift",
+        "BitOr",
+        "BitXor",
+        "BitAnd",
+        "FloorDiv",
+        "And",
+        "Or",
+        "Invert",
+        "Not",
+        "UAdd",
+        "USub",
+        # Comparisons
+        "Eq",
+        "NotEq",
+        "Lt",
+        "LtE",
+        "Gt",
+        "GtE",
+        "Is",
+        "IsNot",
+        "In",
+        "NotIn",
         # Pattern matching (Python 3.10+)
         "Match",
         "MatchValue",
@@ -91,6 +122,10 @@ _ALLOWED_AST_NODES = frozenset(
         "MatchStar",
         "MatchAs",
         "MatchOr",
+        # Contexts (variable usage)
+        "Store",
+        "Load",
+        "Del",
     }
 )
 
