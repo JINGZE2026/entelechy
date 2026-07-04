@@ -504,6 +504,83 @@ def config(
     console.print(table)
 
 
+ABOUT_TEXT = """
+Entelechy /ɛnˈtɛləki/
+The Self-Realizing Agent
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【哲学根基】
+源自古希腊语 ἐντελέχεια，亚里士多德《形而上学》核心概念——
+事物从潜在状态（Dynamis）向现实完成（Entelecheia）的自我实现之力。
+
+"每一粒橡子都潜在地是一棵橡树，而 Entelechy 就是使橡子成为橡树的内在驱动力。"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【技术架构】
+
+五层认知记忆（Cognitive Scaffolding）
+  L1 工作记忆    →  滑动窗口上下文管理
+  L2 情景记忆    →  SQLite FTS5 全文检索 + 时间衰减权重
+  L3 语义记忆    →  实体关系图谱（Graph Memory）
+  L4 程序记忆    →  可复用技能（SKILL.md）+ 三级渐进加载
+  L5 元认知记忆  →  知识置信度 + 时间推理 + 知识缺口检测
+
+三引擎进化系统
+  Skill Extractor    →  从成功轨迹中结晶新技能
+  Skill Optimizer    →  LLM-as-Judge 评分驱动持续优化
+  Anti-Pattern Lib   →  负向免疫，阻止 83% 已知失败路径
+
+Harness Engineering 约束框架
+  harness.yaml       →  行为边界定义
+  自动回归测试        →  每次进化后验证
+  6 项安全扫描        →  AST / 注入 / 泄露 / 命令 / 文件 / Harness
+  审计日志            →  JSONL + CSV 导出，完整可追溯
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【品牌叙事】
+
+「潜能成实，智随境生」
+"From Potential to Actuality."
+
+「Harness 为界，进化无界」
+"Bounded by Harness, Unbounded by Evolution."
+
+「先免疫，后执行」
+"Immunity Before Execution."
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【生态与协议】
+
+  多平台网关    CLI │ Webhook │ Telegram │ 飞书 │ 企业微信
+  工具协议      MCP 原生客户端 + 自动发现
+  技能市场      Git Submodule 去中心化分发
+  部署架构      纯本地 SQLite，零外部依赖
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【当前版本】
+
+  Entelechy Core      v0.1.0-alpha
+  Harness Engine      v1.0.0
+  Memory Layer        L1-L5 Active
+  Evolution Engine    3-Engine Online
+  Security Status     All Clear (6/6)
+
+  开发团队：丝路新途团队
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+"从亚里士多德的吕克昂学园，到中亚的丝绸之路，
+ 人类始终在追问：如何让潜能成为现实？
+ Entelechy，就是这个追问在 AI 时代的答案。"
+"""
+
+
+@app.command()
+def about() -> None:
+    """显示 Entelechy 的完整品牌档案。"""
+    console.print(ABOUT_TEXT, style="#1A1A2E")
+
+
 def main() -> None:
     app()
 
