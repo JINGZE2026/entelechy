@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -47,13 +48,26 @@ class SkillMemory:
             "versions": [{"version": 1, "created_at": now, "score": 0}],
         }
 
-    def _format_skill_md(self, name: str, content: str) -> str:
+    def _format_skill_md(self, name: str, content: str | dict) -> str:
+        if isinstance(content, dict):
+            parts = [f"# Skill: {name}\n"]
+            for level in [1, 2, 3]:
+                key = f"level_{level}"
+                if key in content:
+                    parts.append(f"## Level {level}\n\n{content[key]}\n")
+            return "\n".join(parts)
+
         if not content.strip().startswith("#"):
             content = f"# Skill: {name}\n\n{content}"
         return content
 
-    def create_skill(self, name: str, content: str, metadata: dict | None = None) -> SkillRecord:
-        """Create a new skill with SKILL.md and meta.json."""
+    def create_skill(self, name: str, content: str | dict, metadata: dict | None = None) -> SkillRecord:
+        """Create a new skill with SKILL.md and meta.json.
+
+        *content* may be a full markdown string or a dict with keys
+        ``level_1``, ``level_2``, and ``level_3`` which will be
+        auto-assembled into the SKILL.md format.
+        """
         try:
             os.makedirs(self._skill_path(name), exist_ok=True)
             meta = self._default_meta(name)
@@ -149,6 +163,88 @@ class SkillMemory:
         except Exception as exc:
             logger.exception("Failed to search skills: %s", exc)
         return results
+
+    def get_skill_level(self, name: str, level: int) -> str:
+        """Parse SKILL.md and extract content between ``## Level {level}`` and next ``## Level`` or EOF."""
+        try:
+            record = self.read_skill(name)
+            if record is None:
+                return ""
+            pattern = rf"##\s*Level\s*{level}\s*\n\n?(.*?)(?=\n##\s*Level\s*\d+|$)"
+            match = re.search(pattern, record.content, re.DOTALL)
+            if match:
+                return match.group(1).strip()
+            return ""
+        except Exception as exc:
+            logger.exception("Failed to get skill level %s for %s: %s", level, name, exc)
+            return ""
+
+    def get_skill_context_tiered(self, query: str, max_tokens: int = 1000) -> str:
+        """Return formatted skill context respecting a token budget.
+
+        Algorithm:
+        1. Search relevant skills (keyword match).
+        2. Inject Level 1 only for each (~20 tokens each).
+        3. If under budget, add Level 2 for top skills.
+        4. If still under, add Level 3 for most relevant.
+        """
+        try:
+            skills = self.search_skills(query)
+            if not skills:
+                return ""
+
+            # Rough token estimate: 1 token ≈ 4 characters
+            max_chars = max_tokens * 4
+            budget = max_chars
+            parts: list[str] = []
+
+            # Phase 1: Level 1 for all skills
+            l1_parts: list[str] = []
+            for skill in skills:
+                l1 = self.get_skill_level(skill.name, 1)
+                if l1:
+                    text = f"--- Skill: {skill.name} ---\n## Level 1\n{l1}\n"
+                    l1_parts.append(text)
+            l1_total = sum(len(p) for p in l1_parts)
+            if l1_total <= budget:
+                parts.extend(l1_parts)
+                budget -= l1_total
+            else:
+                # Can't even fit all level 1s; include what fits
+                for part in l1_parts:
+                    if len(part) <= budget:
+                        parts.append(part)
+                        budget -= len(part)
+                    else:
+                        break
+                return "\n".join(parts)
+
+            # Phase 2: Level 2 for top skills
+            if budget > 0:
+                for skill in skills:
+                    l2 = self.get_skill_level(skill.name, 2)
+                    if l2:
+                        text = f"## Level 2\n{l2}\n"
+                        if len(text) > budget:
+                            break
+                        parts.append(text)
+                        budget -= len(text)
+
+            # Phase 3: Level 3 for most relevant
+            if budget > 0:
+                for skill in skills:
+                    l3 = self.get_skill_level(skill.name, 3)
+                    if l3:
+                        text = f"## Level 3\n{l3}\n"
+                        if len(text) > budget:
+                            break
+                        parts.append(text)
+                        budget -= len(text)
+
+            return "\n".join(parts)
+        except Exception as exc:
+            logger.exception("Failed to get tiered skill context: %s", exc)
+            return ""
 
     def get_skill_context(self, query: str, max_skills: int = 3) -> str:
         """Return formatted skill context for prompt injection."""
