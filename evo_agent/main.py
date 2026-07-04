@@ -1,62 +1,455 @@
-"""Basic CLI entry point for EvoAgent."""
+"""Rich CLI entry point for EvoAgent."""
 from __future__ import annotations
 
-import argparse
 import asyncio
+import json
 import logging
-import sys
+import re
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.syntax import Syntax
+from rich.table import Table
+from rich.text import Text
 
 from evo_agent.config import AgentConfig
 from evo_agent.core.agent import ReActAgent
+from evo_agent.memory.episodic_store import EpisodicStore
+from evo_agent.memory.skill_memory import SkillMemory
+
+app = typer.Typer(help="EvoAgent - Self-Evolving AI CLI", add_completion=False)
+console = Console()
+
+# Global session state for chat mode
+_session_state: dict = {
+    "iteration_count": 0,
+    "tools_used": 0,
+    "skills_active": 0,
+}
 
 
-def setup_logging(level: str = "INFO") -> None:
+def _banner() -> None:
+    """Display the EvoAgent banner."""
+    banner_text = Text()
+    banner_text.append("🧬 ", style="bold magenta")
+    banner_text.append("EvoAgent", style="bold cyan")
+    banner_text.append(" - Self-Evolving AI", style="dim")
+    console.print(Panel(banner_text, border_style="cyan", padding=(1, 2)))
+
+
+def _status_panel(iterations: int, tools: int, skills: int) -> Panel:
+    """Build a session status panel."""
+    status = Table.grid(padding=(0, 2))
+    status.add_column(style="bold cyan")
+    status.add_column()
+    status.add_row("Iterations:", str(iterations))
+    status.add_row("Tools Used:", str(tools))
+    status.add_row("Skills Active:", str(skills))
+    return Panel(status, title="Session Status", border_style="blue")
+
+
+def _extract_code_blocks(text: str) -> list[tuple[str, str]]:
+    """Extract markdown code blocks from text. Returns list of (language, code)."""
+    pattern = r"```(\w+)?\n(.*?)```"
+    matches = re.findall(pattern, text, re.DOTALL)
+    results: list[tuple[str, str]] = []
+    for lang, code in matches:
+        results.append((lang or "text", code))
+    return results
+
+
+def _render_agent_response(text: str) -> None:
+    """Render agent response with panels and syntax highlighting."""
+    # Check if the whole text is a code block
+    code_blocks = _extract_code_blocks(text)
+
+    if not code_blocks:
+        console.print(Panel(Markdown(text), border_style="green", title="Agent"))
+        return
+
+    # Split text around code blocks and render each part
+    parts = re.split(r"```(?:\w+)?\n.*?```", text, flags=re.DOTALL)
+    block_idx = 0
+    for i, part in enumerate(parts):
+        part = part.strip()
+        if part:
+            console.print(Panel(Markdown(part), border_style="green", title="Agent"))
+        if block_idx < len(code_blocks):
+            lang, code = code_blocks[block_idx]
+            syntax = Syntax(code.strip(), lang, theme="monokai", line_numbers=True)
+            console.print(Panel(syntax, border_style="yellow", title=f"Code ({lang})"))
+            block_idx += 1
+
+
+def _render_tool_result(tool_name: str, result: dict, success: bool) -> None:
+    """Render a tool result as a rich table."""
+    color = "green" if success else "red"
+    table = Table(title=f"Tool: {tool_name}", border_style=color, show_header=True)
+    table.add_column("Key", style="bold")
+    table.add_column("Value")
+
+    for key, value in result.items():
+        if isinstance(value, dict):
+            value = json.dumps(value, indent=2, ensure_ascii=False)
+        table.add_row(str(key), str(value)[:500])  # truncate long values
+
+    console.print(table)
+
+
+def _setup_logging(level: str = "INFO") -> None:
+    """Configure logging."""
     logging.basicConfig(
         level=getattr(logging, level),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
 
-async def chat_session(config: AgentConfig) -> None:
-    """Interactive read-eval-print loop."""
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+@app.command()
+def chat(
+    config_path: Optional[str] = typer.Option(None, "--config", help="Path to config file"),
+) -> None:
+    """Interactive chat with rich TUI."""
+    config = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
+    _setup_logging(config.log_level)
+
+    console.clear()
+    _banner()
+    console.print("[dim]Type /quit to exit, /clear to clear screen, /skills to list skills, /reflect to view reflections.[/dim]\n")
+
+    # Check for API key
+    if not config.llm.api_key:
+        console.print(Panel(
+            "[bold red]No API key found![/bold red]\n"
+            "Set OPENAI_API_KEY or ANTHROPIC_API_KEY environment variable, "
+            "or use --config to provide a config file with an API key.",
+            title="Configuration Error",
+            border_style="red",
+        ))
+        raise typer.Exit(code=1)
+
+    asyncio.run(_chat_session(config))
+
+
+async def _chat_session(config: AgentConfig) -> None:
+    """Async chat loop."""
     agent = ReActAgent(config)
-    print("EvoAgent interactive session. Type 'exit' or 'quit' to leave.\n")
     try:
         while True:
+            # Show status panel
+            console.print(_status_panel(
+                _session_state["iteration_count"],
+                _session_state["tools_used"],
+                _session_state["skills_active"],
+            ))
+
             try:
-                user_input = input("You: ").strip()
+                user_input = console.input("[bold blue]You:[/bold blue] ").strip()
             except (EOFError, KeyboardInterrupt):
-                print("\nGoodbye!")
+                console.print("\n[bold green]Goodbye![/bold green]")
                 break
-            if user_input.lower() in {"exit", "quit"}:
-                print("Goodbye!")
-                break
+
             if not user_input:
                 continue
-            result = await agent.run(user_input)
-            print(f"Agent: {result.answer}")
-            print(
-                f"(completed in {result.iterations} iterations, "
-                f"{len(result.tool_calls)} tool calls)\n"
+
+            # Slash commands
+            if user_input == "/quit":
+                console.print("[bold green]Goodbye![/bold green]")
+                break
+            elif user_input == "/clear":
+                console.clear()
+                _banner()
+                continue
+            elif user_input == "/skills":
+                _show_skills(config)
+                continue
+            elif user_input == "/reflect":
+                _show_reflections(config, limit=5)
+                continue
+
+            # Run agent with spinner
+            try:
+                with console.status("[bold green]Thinking...[/bold green]", spinner="dots"):
+                    result = await agent.run(user_input)
+            except Exception as exc:
+                console.print(Panel(f"[bold red]Agent error:[/bold red] {exc}", border_style="red"))
+                continue
+
+            # Update session state
+            _session_state["iteration_count"] += result.iterations
+            _session_state["tools_used"] += len(result.tool_calls)
+
+            # Display thoughts if present in trace
+            for entry in result.trace:
+                thought = entry.get("thought", "")
+                if thought:
+                    console.print(f"[dim yellow]Thought:[/dim yellow] {thought}")
+                if entry.get("action_type") == "action":
+                    tool_info = entry.get("action_content", "")
+                    console.print(f"[dim cyan]Action:[/dim cyan] {tool_info[:200]}")
+                if "observation" in entry:
+                    obs = entry["observation"]
+                    is_error = obs.startswith("Error:")
+                    if is_error:
+                        console.print(f"[red]Observation:[/red] {obs}")
+                    else:
+                        console.print(f"[green]Observation:[/green] {obs[:300]}")
+
+            # Render response
+            _render_agent_response(result.answer)
+
+            # Show completion stats
+            console.print(
+                f"[dim](completed in {result.iterations} iterations, {len(result.tool_calls)} tool calls)[/dim]\n"
             )
+
     finally:
         await agent.close()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="EvoAgent CLI")
-    parser.add_argument("command", choices=["chat"], help="Command to run")
-    parser.add_argument("--config", type=str, default=None, help="Path to config file")
-    args = parser.parse_args()
+@app.command()
+def skills(
+    config_path: Optional[str] = typer.Option(None, "--config", help="Path to config file"),
+) -> None:
+    """List all skills with metadata table."""
+    config = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
+    _setup_logging(config.log_level)
+    _show_skills(config)
 
-    config = AgentConfig.from_file(args.config) if args.config else AgentConfig.from_env()
-    setup_logging(config.log_level)
 
-    if args.command == "chat":
-        asyncio.run(chat_session(config))
+def _show_skills(config: AgentConfig) -> None:
+    """Display skills in a rich table."""
+    skill_memory = SkillMemory(skill_dir=config.evolution.skill_dir)
+    all_skills = skill_memory.list_skills()
+
+    if not all_skills:
+        console.print(Panel("[yellow]No skills found.[/yellow]", title="Skills", border_style="yellow"))
+        return
+
+    table = Table(
+        title=f"Skills ({len(all_skills)} total)",
+        show_header=True,
+        header_style="bold magenta",
+        border_style="blue",
+    )
+    table.add_column("Name", style="cyan", no_wrap=True)
+    table.add_column("Version", justify="center")
+    table.add_column("Use Count", justify="center")
+    table.add_column("Success Rate", justify="right")
+    table.add_column("Created", style="dim")
+
+    for skill in all_skills:
+        meta = skill.metadata
+        table.add_row(
+            skill.name,
+            str(meta.get("version", "-")),
+            str(meta.get("use_count", "-")),
+            f"{meta.get('success_rate', 0):.2f}",
+            meta.get("created_at", "-")[:19],  # trim to YYYY-MM-DDTHH:MM:SS
+        )
+
+    console.print(table)
+
+    # Show preview of first skill
+    if all_skills:
+        console.print("\n[bold]Preview:[/bold]")
+        preview = all_skills[0]
+        md = Markdown(preview.content[:800] + ("..." if len(preview.content) > 800 else ""))
+        console.print(Panel(md, title=preview.name, border_style="green"))
+
+
+@app.command()
+def reflect(
+    limit: int = typer.Option(10, "--limit", help="Maximum number of reflections to show"),
+    config_path: Optional[str] = typer.Option(None, "--config", help="Path to config file"),
+) -> None:
+    """View reflection logs."""
+    config = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
+    _setup_logging(config.log_level)
+    _show_reflections(config, limit=limit)
+
+
+def _show_reflections(config: AgentConfig, limit: int = 10) -> None:
+    """Display reflections in a rich table."""
+    store = EpisodicStore(db_path=config.memory.db_path)
+
+    # Use empty query to match all reflections via LIKE '%%'
+    reflections = asyncio.run(store.get_reflections(query="", top_k=limit))
+
+    if not reflections:
+        console.print(Panel("[yellow]No reflections found.[/yellow]", title="Reflections", border_style="yellow"))
+        return
+
+    table = Table(
+        title=f"Reflections ({len(reflections)} shown)",
+        show_header=True,
+        header_style="bold magenta",
+        border_style="blue",
+    )
+    table.add_column("Time", style="dim", no_wrap=True)
+    table.add_column("Failure Point", style="red")
+    table.add_column("Root Cause", style="yellow")
+    table.add_column("Strategy", style="green")
+
+    for ref in reflections:
+        time_str = ref.timestamp[:19] if ref.timestamp else "-"
+        table.add_row(
+            time_str,
+            ref.failure_point[:60],
+            ref.root_cause[:60],
+            ref.strategy[:60],
+        )
+
+    console.print(table)
+
+
+@app.command()
+def evolve(
+    config_path: Optional[str] = typer.Option(None, "--config", help="Path to config file"),
+) -> None:
+    """Trigger evolution cycle manually."""
+    config = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
+    _setup_logging(config.log_level)
+
+    console.clear()
+    _banner()
+    console.print("[bold]Starting manual evolution cycle...[/bold]\n")
+
+    # Check for API key
+    if not config.llm.api_key:
+        console.print(Panel(
+            "[bold red]No API key found![/bold red]\n"
+            "Evolution requires an LLM API key. Set OPENAI_API_KEY or ANTHROPIC_API_KEY.",
+            title="Configuration Error",
+            border_style="red",
+        ))
+        raise typer.Exit(code=1)
+
+    asyncio.run(_run_evolution(config))
+
+
+async def _run_evolution(config: AgentConfig) -> None:
+    """Run evolution cycle with progress display."""
+    skill_memory = SkillMemory(skill_dir=config.evolution.skill_dir)
+    store = EpisodicStore(db_path=config.memory.db_path)
+
+    report_lines: list[str] = []
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        # Step 1: Analyze skills
+        task = progress.add_task("Analyzing skills...", total=None)
+        skills_list = skill_memory.list_skills()
+        progress.update(task, completed=1)
+
+        # Step 2: Find optimization candidates
+        task = progress.add_task("Finding optimization candidates...", total=None)
+        candidates: list[str] = []
+        for skill in skills_list:
+            use_count = skill.metadata.get("use_count", 0)
+            success_rate = skill.metadata.get("success_rate", 1.0)
+            if (
+                use_count >= config.evolution.optimize_min_calls
+                and success_rate < config.evolution.optimize_success_threshold
+            ):
+                candidates.append(skill.name)
+        progress.update(task, completed=1)
+
+        # Step 3: Analyze reflections
+        task = progress.add_task("Analyzing reflections...", total=None)
+        reflections = await store.get_reflections(query="", top_k=50)
+        progress.update(task, completed=1)
+
+        # Step 4: Generate report
+        task = progress.add_task("Generating evolution report...", total=None)
+        report_lines.append(f"Skills analyzed: {len(skills_list)}")
+        report_lines.append(f"Optimization candidates: {len(candidates)}")
+        report_lines.append(f"Total reflections: {len(reflections)}")
+        if candidates:
+            report_lines.append("Candidate skills for optimization:")
+            for name in candidates:
+                report_lines.append(f"  - {name}")
+        progress.update(task, completed=1)
+
+    # Display evolution report
+    report_table = Table(title="Evolution Report", border_style="green")
+    report_table.add_column("Metric", style="bold cyan")
+    report_table.add_column("Value")
+    report_table.add_row("Skills Analyzed", str(len(skills_list)))
+    report_table.add_row("Optimization Candidates", str(len(candidates)))
+    report_table.add_row("Reflections in Store", str(len(reflections)))
+
+    console.print("\n")
+    console.print(report_table)
+
+    if candidates:
+        console.print("\n[bold yellow]Skills flagged for optimization:[/bold yellow]")
+        for name in candidates:
+            console.print(f"  • {name}")
     else:
-        parser.print_help()
-        sys.exit(1)
+        console.print("\n[dim]No skills currently need optimization.[/dim]")
+
+    console.print("\n[bold green]Evolution cycle complete.[/bold green]")
+
+
+@app.command()
+def config(
+    config_path: Optional[str] = typer.Option(None, "--config", help="Path to config file"),
+) -> None:
+    """Show current configuration."""
+    cfg = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
+    _setup_logging(cfg.log_level)
+
+    table = Table(title="EvoAgent Configuration", border_style="cyan")
+    table.add_column("Section", style="bold magenta")
+    table.add_column("Key", style="cyan")
+    table.add_column("Value")
+
+    # LLM
+    table.add_row("LLM", "Provider", cfg.llm.provider)
+    table.add_row("", "Model", cfg.llm.model)
+    table.add_row("", "API Key", "***" if cfg.llm.api_key else "[red]Not set[/red]")
+    table.add_row("", "Base URL", cfg.llm.base_url or "default")
+    table.add_row("", "Temperature", str(cfg.llm.temperature))
+    table.add_row("", "Max Tokens", str(cfg.llm.max_tokens))
+
+    # Memory
+    table.add_row("Memory", "DB Path", cfg.memory.db_path)
+    table.add_row("", "Working Window", str(cfg.memory.working_window))
+    table.add_row("", "Recall Top-K", str(cfg.memory.recall_top_k))
+
+    # Evolution
+    table.add_row("Evolution", "Skill Dir", cfg.evolution.skill_dir)
+    table.add_row("", "Complexity Threshold", str(cfg.evolution.complexity_threshold))
+    table.add_row("", "Optimize Min Calls", str(cfg.evolution.optimize_min_calls))
+    table.add_row("", "Optimize Success Threshold", str(cfg.evolution.optimize_success_threshold))
+
+    # Tools
+    table.add_row("Tools", "Default Timeout", str(cfg.tools.default_timeout))
+    table.add_row("", "Code Timeout", str(cfg.tools.code_execute_timeout))
+
+    # Agent
+    table.add_row("Agent", "Log Level", cfg.log_level)
+    table.add_row("", "Max Iterations", str(cfg.max_react_iterations))
+
+    console.print(table)
+
+
+def main() -> None:
+    app()
 
 
 if __name__ == "__main__":
