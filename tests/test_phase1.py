@@ -5,10 +5,10 @@ import os
 import pytest
 from pathlib import Path
 
-from evo_agent.config import AgentConfig, LLMConfig, MemoryConfig
-from evo_agent.models.llm_adapter import LLMAdapter, Message
-from evo_agent.tools.registry import ToolRegistry
-from evo_agent.tools import register_builtin_tools
+from entelechy.config import AgentConfig, LLMConfig, MemoryConfig
+from entelechy.models.llm_adapter import LLMAdapter, Message
+from entelechy.tools.registry import ToolRegistry
+from entelechy.tools import register_builtin_tools
 
 
 # ---- Config Tests ----

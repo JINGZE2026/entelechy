@@ -1,4 +1,4 @@
-"""EvoAgent configuration management using Pydantic BaseModel."""
+"""Entelechy configuration management using Pydantic BaseModel."""
 from __future__ import annotations
 
 import os
@@ -62,7 +62,7 @@ class MemoryConfig(BaseModel):
         description="Number of turns in working memory window",
     )
     db_path: str = Field(
-        default="evo_agent.db",
+        default="entelechy.db",
         description="SQLite database path",
     )
     fts_rank_k: float = Field(
@@ -149,7 +149,7 @@ class ToolConfig(BaseModel):
 
 
 class AgentConfig(BaseModel):
-    """Top-level EvoAgent configuration."""
+    """Top-level Entelechy configuration."""
 
     llm: LLMConfig = Field(default_factory=LLMConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
@@ -173,7 +173,7 @@ class AgentConfig(BaseModel):
     @classmethod
     def _resolve_db_path(cls, v: MemoryConfig | dict) -> MemoryConfig | dict:
         if isinstance(v, dict):
-            db_path = v.get("db_path", "evo_agent.db")
+            db_path = v.get("db_path", "entelechy.db")
             # Resolve relative paths against project root
             if not Path(db_path).is_absolute():
                 project_root = Path(__file__).parent.resolve()

@@ -6,12 +6,12 @@ import logging
 import re
 from dataclasses import dataclass
 
-from evo_agent.config import AgentConfig
-from evo_agent.core.executor import Executor
-from evo_agent.core.planner import Planner
-from evo_agent.models.llm_adapter import LLMAdapter, Message
-from evo_agent.tools import register_builtin_tools
-from evo_agent.tools.registry import ToolRegistry
+from entelechy.config import AgentConfig
+from entelechy.core.executor import Executor
+from entelechy.core.planner import Planner
+from entelechy.models.llm_adapter import LLMAdapter, Message
+from entelechy.tools import register_builtin_tools
+from entelechy.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 

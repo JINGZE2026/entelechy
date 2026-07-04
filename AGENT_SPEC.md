@@ -1,12 +1,12 @@
-# EvoAgent Coordination Spec
+# Entelechy Coordination Spec
 
 ## User Goal
-Build a self-evolving AI Agent system called "EvoAgent" with dual-engine architecture: Memory + Skill Evolution, inspired by Hermes Agent.
+Build a self-evolving AI Agent system called "Entelechy" with dual-engine architecture: Memory + Skill Evolution, inspired by Hermes Agent.
 
 ## Architecture Overview
 
 ```
-evo_agent/
+entelechy/
 ├── core/         # ReAct loop, planner, executor
 ├── memory/       # Working, episodic, skill memory
 ├── evolution/    # Skill extraction, optimization, reflection
@@ -19,18 +19,18 @@ evo_agent/
 
 ## Shared Contracts (Phase 1 Established)
 
-### Config (`evo_agent.config.AgentConfig`)
+### Config (`entelechy.config.AgentConfig`)
 - All configs are Pydantic BaseModels with validation
 - `from_env()` loads defaults; `from_file(path)` loads JSON
 
-### LLM Adapter (`evo_agent.models.llm_adapter.LLMAdapter`)
+### LLM Adapter (`entelechy.models.llm_adapter.LLMAdapter`)
 - Constructor: `LLMAdapter(config: AgentConfig)`
 - `await adapter.chat(messages: list[Message], stream=False, **overrides) -> LLMResponse`
 - `await adapter.judge(prompt, scoring_criteria, **overrides) -> dict`
 - Supports OpenAI-compatible API via httpx
 - Always `await adapter.close()` or use async context manager
 
-### Tool Registry (`evo_agent.tools.registry.ToolRegistry`)
+### Tool Registry (`entelechy.tools.registry.ToolRegistry`)
 - Constructor: `ToolRegistry(tool_config: ToolConfig)`
 - `@registry.register(name, description, parameters, ...)` decorator
 - `await registry.execute(name, arguments, context, user_confirmed) -> dict`

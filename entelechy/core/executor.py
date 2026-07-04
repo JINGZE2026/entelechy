@@ -7,8 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from evo_agent.config import AgentConfig
-from evo_agent.tools.registry import ToolRegistry
+from entelechy.config import AgentConfig
+from entelechy.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 

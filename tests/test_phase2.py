@@ -5,13 +5,13 @@ import json
 import pytest
 from unittest.mock import AsyncMock, patch
 
-from evo_agent.config import AgentConfig
-from evo_agent.core.agent import AgentResult, ReActAgent
-from evo_agent.core.executor import ExecutionResult, Executor
-from evo_agent.core.planner import PlanResult, Planner
-from evo_agent.models.llm_adapter import LLMAdapter, LLMResponse
-from evo_agent.tools import register_builtin_tools
-from evo_agent.tools.registry import ToolRegistry
+from entelechy.config import AgentConfig
+from entelechy.core.agent import AgentResult, ReActAgent
+from entelechy.core.executor import ExecutionResult, Executor
+from entelechy.core.planner import PlanResult, Planner
+from entelechy.models.llm_adapter import LLMAdapter, LLMResponse
+from entelechy.tools import register_builtin_tools
+from entelechy.tools.registry import ToolRegistry
 
 
 # ---- Planner Tests ----

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
-from evo_agent.main import app
+from entelechy.main import app
 
 
 runner = CliRunner()
@@ -22,7 +22,7 @@ class TestCLICommands:
     def test_skills_command_outputs_table(self, tmp_path):
         """Test that skills command outputs a table (even if empty)."""
         # Use a temporary skill directory so we start clean
-        from evo_agent.config import AgentConfig
+        from entelechy.config import AgentConfig
         config = AgentConfig()
         config.evolution.skill_dir = str(tmp_path / "skills")
 
@@ -33,7 +33,7 @@ class TestCLICommands:
 
     def test_reflect_command_with_limit(self, tmp_path):
         """Test that reflect --limit works and shows reflections."""
-        from evo_agent.config import AgentConfig
+        from entelechy.config import AgentConfig
         config = AgentConfig()
         config.memory.db_path = str(tmp_path / "test_reflect.db")
 

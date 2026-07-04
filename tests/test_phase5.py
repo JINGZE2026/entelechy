@@ -5,14 +5,14 @@ import json
 import pytest
 from unittest.mock import AsyncMock
 
-from evo_agent.config import AgentConfig, EvolutionConfig
-from evo_agent.eval.guardrails import Guardrails, GuardrailResult
-from evo_agent.evolution.scheduler import EvolutionScheduler, EvolutionReport
-from evo_agent.evolution.skill_extractor import SkillExtractor
-from evo_agent.evolution.skill_optimizer import SkillOptimizer
-from evo_agent.memory.episodic_store import EpisodicStore
-from evo_agent.memory.skill_memory import SkillMemory
-from evo_agent.models.llm_adapter import LLMAdapter, LLMResponse
+from entelechy.config import AgentConfig, EvolutionConfig
+from entelechy.eval.guardrails import Guardrails, GuardrailResult
+from entelechy.evolution.scheduler import EvolutionScheduler, EvolutionReport
+from entelechy.evolution.skill_extractor import SkillExtractor
+from entelechy.evolution.skill_optimizer import SkillOptimizer
+from entelechy.memory.episodic_store import EpisodicStore
+from entelechy.memory.skill_memory import SkillMemory
+from entelechy.models.llm_adapter import LLMAdapter, LLMResponse
 
 
 @pytest.fixture

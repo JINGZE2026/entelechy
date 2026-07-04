@@ -5,8 +5,8 @@ import logging
 import re
 from dataclasses import dataclass
 
-from evo_agent.config import AgentConfig
-from evo_agent.models.llm_adapter import LLMAdapter
+from entelechy.config import AgentConfig
+from entelechy.models.llm_adapter import LLMAdapter
 
 logger = logging.getLogger(__name__)
 

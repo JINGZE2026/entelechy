@@ -5,10 +5,10 @@ import json
 import logging
 import re
 
-from evo_agent.config import EvolutionConfig
-from evo_agent.core.agent import AgentResult
-from evo_agent.memory.skill_memory import SkillMemory, SkillRecord
-from evo_agent.models.llm_adapter import LLMAdapter, Message
+from entelechy.config import EvolutionConfig
+from entelechy.core.agent import AgentResult
+from entelechy.memory.skill_memory import SkillMemory, SkillRecord
+from entelechy.models.llm_adapter import LLMAdapter, Message
 
 logger = logging.getLogger(__name__)
 

@@ -5,13 +5,13 @@ import json
 import pytest
 from unittest.mock import AsyncMock
 
-from evo_agent.config import EvolutionConfig
-from evo_agent.core.agent import AgentResult
-from evo_agent.evolution.skill_extractor import SkillExtractor
-from evo_agent.evolution.reflection_engine import ReflectionEngine
-from evo_agent.memory.episodic_store import EpisodicStore
-from evo_agent.memory.skill_memory import SkillMemory
-from evo_agent.models.llm_adapter import LLMAdapter, LLMResponse
+from entelechy.config import EvolutionConfig
+from entelechy.core.agent import AgentResult
+from entelechy.evolution.skill_extractor import SkillExtractor
+from entelechy.evolution.reflection_engine import ReflectionEngine
+from entelechy.memory.episodic_store import EpisodicStore
+from entelechy.memory.skill_memory import SkillMemory
+from entelechy.models.llm_adapter import LLMAdapter, LLMResponse
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def tmp_episodic_store(tmp_path) -> EpisodicStore:
 @pytest.fixture
 def mock_llm_adapter(evolution_config) -> LLMAdapter:
     # Create a minimal AgentConfig just for the adapter
-    from evo_agent.config import AgentConfig
+    from entelechy.config import AgentConfig
     cfg = AgentConfig()
     return LLMAdapter(cfg)
 

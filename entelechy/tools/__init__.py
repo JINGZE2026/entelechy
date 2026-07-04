@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 
-from evo_agent.tools.registry import ToolRegistry
-from evo_agent.tools.web_search import web_search
-from evo_agent.tools.file_tools import file_read, file_write, file_list
-from evo_agent.tools.code_execute import code_execute
+from entelechy.tools.registry import ToolRegistry
+from entelechy.tools.web_search import web_search
+from entelechy.tools.file_tools import file_read, file_write, file_list
+from entelechy.tools.code_execute import code_execute
 
 logger = logging.getLogger(__name__)
 

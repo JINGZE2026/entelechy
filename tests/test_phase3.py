@@ -6,9 +6,9 @@ import pytest
 import tempfile
 import shutil
 
-from evo_agent.memory.working_memory import WorkingMemory
-from evo_agent.memory.episodic_store import EpisodicStore, EpisodeRecord, ReflectionRecord
-from evo_agent.memory.skill_memory import SkillMemory, SkillRecord
+from entelechy.memory.working_memory import WorkingMemory
+from entelechy.memory.episodic_store import EpisodicStore, EpisodeRecord, ReflectionRecord
+from entelechy.memory.skill_memory import SkillMemory, SkillRecord
 
 
 # ---- WorkingMemory Tests ----

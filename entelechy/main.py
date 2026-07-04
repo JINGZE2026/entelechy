@@ -1,4 +1,4 @@
-"""Rich CLI entry point for EvoAgent."""
+"""Rich CLI entry point for Entelechy."""
 from __future__ import annotations
 
 import asyncio
@@ -19,12 +19,12 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from evo_agent.config import AgentConfig
-from evo_agent.core.agent import ReActAgent
-from evo_agent.memory.episodic_store import EpisodicStore
-from evo_agent.memory.skill_memory import SkillMemory
+from entelechy.config import AgentConfig
+from entelechy.core.agent import ReActAgent
+from entelechy.memory.episodic_store import EpisodicStore
+from entelechy.memory.skill_memory import SkillMemory
 
-app = typer.Typer(help="EvoAgent - Self-Evolving AI CLI", add_completion=False)
+app = typer.Typer(help="Entelechy - Self-Evolving AI CLI", add_completion=False)
 console = Console()
 
 # Global session state for chat mode
@@ -36,10 +36,10 @@ _session_state: dict = {
 
 
 def _banner() -> None:
-    """Display the EvoAgent banner."""
+    """Display the Entelechy banner."""
     banner_text = Text()
     banner_text.append("🧬 ", style="bold magenta")
-    banner_text.append("EvoAgent", style="bold cyan")
+    banner_text.append("Entelechy", style="bold cyan")
     banner_text.append(" - Self-Evolving AI", style="dim")
     console.print(Panel(banner_text, border_style="cyan", padding=(1, 2)))
 
@@ -413,7 +413,7 @@ def config(
     cfg = AgentConfig.from_file(config_path) if config_path else AgentConfig.from_env()
     _setup_logging(cfg.log_level)
 
-    table = Table(title="EvoAgent Configuration", border_style="cyan")
+    table = Table(title="Entelechy Configuration", border_style="cyan")
     table.add_column("Section", style="bold magenta")
     table.add_column("Key", style="cyan")
     table.add_column("Value")
