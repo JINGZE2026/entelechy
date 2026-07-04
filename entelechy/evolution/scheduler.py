@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from entelechy.config import AgentConfig
 from entelechy.evolution.skill_extractor import SkillExtractor
 from entelechy.evolution.skill_optimizer import SkillOptimizer
+from entelechy.harness import HarnessRegistry
 from entelechy.memory.skill_memory import SkillMemory
 
 logger = logging.getLogger(__name__)
@@ -37,12 +38,14 @@ class EvolutionScheduler:
         reflection_engine,
         skill_memory: SkillMemory,
         config: AgentConfig,
+        harness: HarnessRegistry | None = None,
     ) -> None:
         self.skill_extractor = skill_extractor
         self.skill_optimizer = skill_optimizer
         self.reflection_engine = reflection_engine
         self.skill_memory = skill_memory
         self.config = config
+        self.harness = harness
 
     async def run_evolution_cycle(self, since_hours: float = 24.0) -> EvolutionReport:
         """Run a full evolution cycle: optimize eligible skills and collect stats."""
@@ -59,6 +62,12 @@ class EvolutionScheduler:
                     logger.info("Optimizing skill: %s", skill.name)
                     result = await self.skill_optimizer.optimize(skill.name)
                     if result is not None and result.metadata.get("version", 1) > skill.metadata.get("version", 1):
+                        # Validate optimized skill with harness
+                        if self.harness is not None:
+                            report = await self.harness.skill_validator.validate(result.path)
+                            if not report.passed:
+                                logger.warning("Skill %s failed harness validation after optimization, skipping.", skill.name)
+                                continue
                         optimized_skills.append(skill.name)
 
             # Collect statistics

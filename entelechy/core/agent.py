@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from entelechy.config import AgentConfig
 from entelechy.core.executor import Executor
 from entelechy.core.planner import Planner
+from entelechy.harness import HarnessRegistry
 from entelechy.models.llm_adapter import LLMAdapter, Message
 from entelechy.tools import register_builtin_tools
 from entelechy.tools.registry import ToolRegistry, ToolSpec
@@ -45,7 +46,7 @@ class ReActAgent:
         "Current task: {task}\n"
     )
 
-    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None) -> None:
+    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None, harness: HarnessRegistry | None = None) -> None:
         self.config = config
         self.llm = LLMAdapter(config)
         if tool_registry is not None:
@@ -55,6 +56,7 @@ class ReActAgent:
             register_builtin_tools(self.registry)
         self.planner = Planner(self.llm, config)
         self.executor = Executor(self.registry, config)
+        self.harness = harness
 
     async def run(self, user_input: str) -> AgentResult:
         """Run the ReAct loop on *user_input* and return the final answer."""
@@ -113,6 +115,23 @@ class ReActAgent:
                         "arguments": _,
                         "iteration": iterations,
                     })
+
+                    # Harness check before tool execution
+                    if self.harness is not None:
+                        harness_result = await self.harness.check_all(
+                            action_content,
+                            {"task": user_input, "tool": tool_name or "", "arguments": _},
+                        )
+                        if not harness_result.passed:
+                            self.harness.log_audit(
+                                "tool_violation",
+                                {"result": "denied", "violations": [v.constraint for v in harness_result.violations]},
+                            )
+                            observation = f"Harness violation: {harness_result.violations[0].message}"
+                            trace[-1]["observation"] = observation
+                            messages.append(Message(role="assistant", content=llm_content))
+                            messages.append(Message(role="user", content=observation))
+                            continue
 
                     exec_result = await self.executor.execute_step(
                         action_content,
