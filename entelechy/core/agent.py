@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from entelechy.config import AgentConfig
 from entelechy.core.executor import Executor
 from entelechy.core.planner import Planner
+from entelechy.evolution.anti_pattern import AntiPatternLibrary
 from entelechy.models.llm_adapter import LLMAdapter, Message
 from entelechy.tools import register_builtin_tools
 from entelechy.tools.registry import ToolRegistry, ToolSpec
@@ -45,7 +46,7 @@ class ReActAgent:
         "Current task: {task}\n"
     )
 
-    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None) -> None:
+    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None, memory=None, anti_pattern_lib: AntiPatternLibrary | None = None) -> None:
         self.config = config
         self.llm = LLMAdapter(config)
         if tool_registry is not None:
@@ -55,6 +56,8 @@ class ReActAgent:
             register_builtin_tools(self.registry)
         self.planner = Planner(self.llm, config)
         self.executor = Executor(self.registry, config)
+        self.memory = memory
+        self.anti_pattern_lib = anti_pattern_lib
 
     async def run(self, user_input: str) -> AgentResult:
         """Run the ReAct loop on *user_input* and return the final answer."""
@@ -99,8 +102,22 @@ class ReActAgent:
 
                 if action_type == "finish":
                     messages.append(Message(role="assistant", content=llm_content))
+                    final_answer = action_content
+
+                    if self.memory and hasattr(self.memory, "meta_cognitive"):
+                        confidence_estimate = self.memory.meta_cognitive.extract_confidence(final_answer)
+                        try:
+                            episode_id = await self.memory.add_episode(
+                                user_input, final_answer, trace, success=True
+                            )
+                            await self.memory.track_uncertainty(
+                                user_input, final_answer, confidence_estimate, episode_id
+                            )
+                        except Exception as exc:
+                            logger.warning("Failed to track uncertainty: %s", exc)
+
                     return AgentResult(
-                        answer=action_content,
+                        answer=final_answer,
                         iterations=iterations,
                         tool_calls=tool_calls,
                         trace=trace,
@@ -113,6 +130,18 @@ class ReActAgent:
                         "arguments": _,
                         "iteration": iterations,
                     })
+
+                    if self.anti_pattern_lib:
+                        match = await self.anti_pattern_lib.check_before_action(action_content, {"task": user_input})
+                        if match:
+                            observation = (
+                                f"Anti-pattern detected! {match.pattern}. "
+                                f"Instead: {match.correct_approach}"
+                            )
+                            trace[-1]["anti_pattern_blocked"] = match.pattern_id
+                            messages.append(Message(role="assistant", content=llm_content))
+                            messages.append(Message(role="user", content=observation))
+                            continue
 
                     exec_result = await self.executor.execute_step(
                         action_content,
