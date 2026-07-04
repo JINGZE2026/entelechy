@@ -183,7 +183,9 @@ class AgentConfig(BaseModel):
     @classmethod
     def from_env(cls) -> AgentConfig:
         """Build config from environment variables with defaults."""
-        return cls()
+        api_key = os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
+        llm_cfg = LLMConfig(api_key=api_key)
+        return cls(llm=llm_cfg)
 
     @classmethod
     def from_file(cls, path: str) -> AgentConfig:
