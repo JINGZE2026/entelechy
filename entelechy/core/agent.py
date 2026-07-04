@@ -11,7 +11,7 @@ from entelechy.core.executor import Executor
 from entelechy.core.planner import Planner
 from entelechy.models.llm_adapter import LLMAdapter, Message
 from entelechy.tools import register_builtin_tools
-from entelechy.tools.registry import ToolRegistry
+from entelechy.tools.registry import ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
 
@@ -45,11 +45,14 @@ class ReActAgent:
         "Current task: {task}\n"
     )
 
-    def __init__(self, config: AgentConfig) -> None:
+    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None) -> None:
         self.config = config
         self.llm = LLMAdapter(config)
-        self.registry = ToolRegistry(config.tools)
-        register_builtin_tools(self.registry)
+        if tool_registry is not None:
+            self.registry = tool_registry
+        else:
+            self.registry = ToolRegistry(config.tools)
+            register_builtin_tools(self.registry)
         self.planner = Planner(self.llm, config)
         self.executor = Executor(self.registry, config)
 
@@ -193,6 +196,42 @@ class ReActAgent:
             except json.JSONDecodeError:
                 pass
         return None, {}
+
+    async def create_subagent(self, name: str, task: str, tools: list[str]) -> SubAgent:
+        """Create a contained sub-agent with restricted tools."""
+        from entelechy.core.subagent import SubAgent
+
+        subagent = SubAgent(name, task, tools, self, self.config)
+        self._register_subagent_tool(subagent)
+        return subagent
+
+    async def delegate(self, subagent: SubAgent, sub_task: str) -> SubAgentResult:
+        """Delegate a sub-task to a sub-agent and integrate result."""
+        return await subagent.run(sub_task)
+
+    def _register_subagent_tool(self, subagent: SubAgent) -> None:
+        """Register a sub-agent as a callable tool in the parent registry."""
+
+        async def _handler(sub_task: str, context=None):
+            return await subagent.run(sub_task)
+
+        spec = ToolSpec(
+            name=f"subagent_{subagent.name}",
+            description=f"Delegate sub-tasks to sub-agent '{subagent.name}': {subagent.task_description}",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sub_task": {
+                        "type": "string",
+                        "description": "The sub-task to delegate to this sub-agent",
+                    },
+                },
+                "required": ["sub_task"],
+            },
+            handler=_handler,
+            category="subagent",
+        )
+        self.registry.register_spec(spec)
 
     async def close(self) -> None:
         await self.llm.close()
