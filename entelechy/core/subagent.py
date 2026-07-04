@@ -6,7 +6,6 @@ import logging
 from dataclasses import dataclass
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
 from entelechy.tools.registry import ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ class SubAgent:
         name: str,
         task_description: str,
         tools: list[str],
-        parent_agent: ReActAgent,
+        parent_agent: "ReActAgent",
         config: AgentConfig,
         max_iterations: int = 5,
     ) -> None:
@@ -51,7 +50,9 @@ class SubAgent:
             except KeyError:
                 logger.warning("Tool '%s' not found in parent registry, skipping", tool_name)
 
-        # Create internal ReActAgent with restricted registry
+        # Create internal ReActAgent with restricted registry (delayed import to avoid circular dep)
+        from entelechy.core.agent import ReActAgent
+
         sub_config = copy.copy(config)
         sub_config.max_react_iterations = max_iterations
         self.agent = ReActAgent(sub_config, self.registry)
