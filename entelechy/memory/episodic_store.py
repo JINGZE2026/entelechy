@@ -38,6 +38,7 @@ class EpisodicStore:
 
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
+        self.graph_memory = None
         self._init_db()
 
     def _init_db(self) -> None:
@@ -287,3 +288,26 @@ class EpisodicStore:
                 conn.commit()
         except Exception as exc:
             logger.exception("Failed to update user profile: %s", exc)
+
+    async def add_episode_with_entities(
+        self,
+        query: str,
+        response: str,
+        trace: list[dict],
+        success: bool = True,
+    ) -> int:
+        """Add a new episode and extract entities if graph_memory is configured."""
+        episode_id = await self.add_episode(query, response, trace, success)
+        if episode_id > 0 and self.graph_memory is not None:
+            text = f"{query} {response}"
+            try:
+                await self.graph_memory.extract_entities(text, episode_id)
+            except Exception as exc:
+                logger.exception("Entity extraction failed for episode %d: %s", episode_id, exc)
+        return episode_id
+
+    async def search_by_entity(self, entity_name: str, top_k: int = 5) -> list[EpisodeRecord]:
+        """Search episodes by entity name using the attached GraphMemory."""
+        if self.graph_memory is None:
+            return []
+        return await self.graph_memory.search_by_entity(entity_name, top_k)
