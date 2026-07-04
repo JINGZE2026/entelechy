@@ -6,6 +6,7 @@ import logging
 
 from entelechy.config import EvolutionConfig
 from entelechy.core.agent import AgentResult
+from entelechy.evolution.anti_pattern import AntiPatternLibrary
 from entelechy.memory.episodic_store import EpisodicStore
 from entelechy.models.llm_adapter import LLMAdapter, Message
 
@@ -39,10 +40,12 @@ class ReflectionEngine:
         llm_adapter: LLMAdapter,
         episodic_store: EpisodicStore,
         config: EvolutionConfig,
+        anti_pattern_lib: AntiPatternLibrary | None = None,
     ) -> None:
         self.llm_adapter = llm_adapter
         self.episodic_store = episodic_store
         self.config = config
+        self.anti_pattern_lib = anti_pattern_lib
 
     async def should_reflect(self, agent_result: AgentResult) -> bool:
         """Return True if the trajectory indicates a failure worth reflecting on."""
@@ -105,6 +108,11 @@ class ReflectionEngine:
                 "root_cause": reflection_data["root_cause"],
                 "strategy": reflection_data["strategy"],
             }
+
+            if self.anti_pattern_lib:
+                anti_pattern = await self.anti_pattern_lib.extract_from_reflection(result)
+                logger.info("Extracted anti-pattern #%d: %s", anti_pattern.id, anti_pattern.pattern)
+
             logger.info("Reflection saved for episode %d", episode_id)
             return result
         except Exception as exc:

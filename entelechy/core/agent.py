@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from entelechy.config import AgentConfig
 from entelechy.core.executor import Executor
 from entelechy.core.planner import Planner
+from entelechy.core.subagent import SubAgent
+from entelechy.core.subagent import SubAgentResult
+from entelechy.evolution.anti_pattern import AntiPatternLibrary
 from entelechy.harness import HarnessRegistry
 from entelechy.models.llm_adapter import LLMAdapter, Message
 from entelechy.tools import register_builtin_tools
@@ -46,7 +49,14 @@ class ReActAgent:
         "Current task: {task}\n"
     )
 
-    def __init__(self, config: AgentConfig, tool_registry: ToolRegistry | None = None, harness: HarnessRegistry | None = None) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        tool_registry: ToolRegistry | None = None,
+        memory=None,
+        anti_pattern_lib: AntiPatternLibrary | None = None,
+        harness: HarnessRegistry | None = None,
+    ) -> None:
         self.config = config
         self.llm = LLMAdapter(config)
         if tool_registry is not None:
@@ -56,6 +66,8 @@ class ReActAgent:
             register_builtin_tools(self.registry)
         self.planner = Planner(self.llm, config)
         self.executor = Executor(self.registry, config)
+        self.memory = memory
+        self.anti_pattern_lib = anti_pattern_lib
         self.harness = harness
 
     async def run(self, user_input: str) -> AgentResult:
@@ -101,8 +113,22 @@ class ReActAgent:
 
                 if action_type == "finish":
                     messages.append(Message(role="assistant", content=llm_content))
+                    final_answer = action_content
+
+                    if self.memory and hasattr(self.memory, "meta_cognitive"):
+                        confidence_estimate = self.memory.meta_cognitive.extract_confidence(final_answer)
+                        try:
+                            episode_id = await self.memory.add_episode(
+                                user_input, final_answer, trace, success=True
+                            )
+                            await self.memory.track_uncertainty(
+                                user_input, final_answer, confidence_estimate, episode_id
+                            )
+                        except Exception as exc:
+                            logger.warning("Failed to track uncertainty: %s", exc)
+
                     return AgentResult(
-                        answer=action_content,
+                        answer=final_answer,
                         iterations=iterations,
                         tool_calls=tool_calls,
                         trace=trace,
@@ -116,7 +142,20 @@ class ReActAgent:
                         "iteration": iterations,
                     })
 
-                    # Harness check before tool execution
+                    # 1. Anti-pattern check (negative immunity)
+                    if self.anti_pattern_lib:
+                        match = await self.anti_pattern_lib.check_before_action(action_content, {"task": user_input})
+                        if match:
+                            observation = (
+                                f"Anti-pattern detected! {match.pattern}. "
+                                f"Instead: {match.correct_approach}"
+                            )
+                            trace[-1]["anti_pattern_blocked"] = match.pattern_id
+                            messages.append(Message(role="assistant", content=llm_content))
+                            messages.append(Message(role="user", content=observation))
+                            continue
+
+                    # 2. Harness constraint check (behavioral boundaries)
                     if self.harness is not None:
                         harness_result = await self.harness.check_all(
                             action_content,
@@ -218,8 +257,6 @@ class ReActAgent:
 
     async def create_subagent(self, name: str, task: str, tools: list[str]) -> SubAgent:
         """Create a contained sub-agent with restricted tools."""
-        from entelechy.core.subagent import SubAgent
-
         subagent = SubAgent(name, task, tools, self, self.config)
         self._register_subagent_tool(subagent)
         return subagent
