@@ -22,10 +22,51 @@ class SkillRecord:
 class SkillMemory:
     """Manages skill documents (Markdown + meta.json) in a directory."""
 
-    def __init__(self, skill_dir: str, llm_adapter=None) -> None:
+    def __init__(self, skill_dir: str, llm_adapter=None, market_dir: str | None = None) -> None:
         self.skill_dir = skill_dir
         self.llm_adapter = llm_adapter
+        self.market_dir = market_dir
+        self._market_skills: set[str] = set()
         os.makedirs(self.skill_dir, exist_ok=True)
+
+    def _market_skill_path(self, name: str) -> str | None:
+        if not self.market_dir:
+            return None
+        return os.path.join(self.market_dir, name)
+
+    def _market_skill_md_path(self, name: str) -> str | None:
+        market_path = self._market_skill_path(name)
+        if market_path is None:
+            return None
+        return os.path.join(market_path, "SKILL.md")
+
+    def install_from_market(self, market_skill) -> SkillRecord:
+        """Install a skill from the market into the skill memory.
+
+        Reads SKILL.md from the market directory and registers it.
+        """
+        from entelechy.market import MarketSkill
+        if not isinstance(market_skill, MarketSkill):
+            raise TypeError("market_skill must be a MarketSkill instance")
+        name = market_skill.name
+        md_path = self._market_skill_md_path(name)
+        if md_path is None or not os.path.exists(md_path):
+            raise FileNotFoundError(f"Market skill {name} not found")
+        with open(md_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        meta = self._default_meta(name)
+        meta["source"] = "market"
+        meta["repo_url"] = market_skill.repo_url
+        meta["version"] = market_skill.version
+        meta["author"] = market_skill.author
+        meta["security_score"] = market_skill.security_score
+        self._market_skills.add(name)
+        return SkillRecord(
+            name=name,
+            content=content,
+            metadata=meta,
+            path=md_path,
+        )
 
     def _skill_path(self, name: str) -> str:
         return os.path.join(self.skill_dir, name)
@@ -139,8 +180,9 @@ class SkillMemory:
             raise
 
     def list_skills(self) -> list[SkillRecord]:
-        """List all skills in the skill directory."""
+        """List all skills in the skill directory, including market-installed skills."""
         skills: list[SkillRecord] = []
+        seen: set[str] = set()
         try:
             for entry in os.listdir(self.skill_dir):
                 entry_path = os.path.join(self.skill_dir, entry)
@@ -148,8 +190,32 @@ class SkillMemory:
                     skill = self.read_skill(entry)
                     if skill is not None:
                         skills.append(skill)
+                        seen.add(skill.name)
         except Exception as exc:
-            logger.exception("Failed to list skills: %s", exc)
+            logger.exception("Failed to list native skills: %s", exc)
+
+        # Include market-installed skills
+        if self.market_dir and os.path.isdir(self.market_dir):
+            for name in self._market_skills:
+                if name in seen:
+                    continue
+                md_path = self._market_skill_md_path(name)
+                if md_path and os.path.exists(md_path):
+                    try:
+                        with open(md_path, "r", encoding="utf-8") as f:
+                            content = f.read()
+                        meta = self._default_meta(name)
+                        meta["source"] = "market"
+                        skills.append(
+                            SkillRecord(
+                                name=name,
+                                content=content,
+                                metadata=meta,
+                                path=md_path,
+                            )
+                        )
+                    except Exception as exc:
+                        logger.exception("Failed to read market skill %s: %s", name, exc)
         return skills
 
     def search_skills(self, query: str) -> list[SkillRecord]:
