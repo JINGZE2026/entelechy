@@ -2,6 +2,26 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.2.0] - 2026-12-23
+### 产出质量：C3 分域质量 rubric 验证-修复闭环 + C4 里程碑进度与执行报告
+- **C3 分域质量 rubric（`entelechy/core/quality_rubric.py`）**：新增 `RubricItem`/`RubricReport`/`evaluate_rubric`（六域 research/data/app/paper/ppt/general 确定性检查；LLM 评审 `llm_quality_review` 可选辅助，`rubric_llm_review` 默认关闭）：研究（交付物/字数/章节/[n] 引注/来源链接/引用可溯源/时效标注）、数据（报告/图表/数字支撑/统计表述/异常点/可复现分析）、应用（入口/核心逻辑/持久化/冒烟验证/无失败信号）、论文（结构/字数/参考文献/引注一致/数据表格）、PPT（页数范围/图表/版式密度审计/数据落地）、通用（交付文件/回答/无失败信号）。
+- **验证→修复→再验证闭环（`entelechy/core/runner.py`）**：交付前评估 rubric；未通过项以结构化反馈（失败项 + 修复建议）注入下一轮模型调用定向修复（`rubric_repair_limit=2`，`enable_quality_rubric` 默认开启）；超限如实带未通过项交付并记录 `run.rubric_gate` 事件；通过后写入 `run.quality_report` 事件与 run 结果 `quality_report`；无计划的通用任务不套 rubric（不打扰纯问答）。
+- **质量自检报告（C3.3）**：领域任务交付时在最终回答追加「质量自检报告」（各 rubric 项通过情况、得分、未通过项说明），实现见 `RubricReport.render_text`。
+- **C4 执行报告与里程碑体验**：run 结果新增 `execution_report`（目标/任务类型/计划里程碑/交付物真实路径/成功工具计数/检索来源 URL/质量报告/轮次/耗时）；SSE `run.succeeded` 的 done 事件携带 `quality` 与 `execution_report`；`session_replay.project_run` 投影 `quality_report`/`execution_report`；前端新增 `client/src/components/QualityCard.tsx`（rubric 项、评分、交付物、来源链接、工具统计，可折叠）并接入 ChatPanel、App 事件流与回放，`quality.*` 12 个 zh/en 键，配 `QualityCard.test.tsx` 与 replay 测试。
+- **测试**：新增 `tests/test_w60_quality_rubric.py` 18 项（六域 rubric 正反例、修复闭环两轮后修复成功、修复上限如实交付、纯问答跳过、SSE 映射与回放投影）；`tests/test_w58_planner.py` 的 C1 用例显式关闭 rubric 门保持聚焦；后端全量 **1946 passed / 2 skipped**；前端 Vitest 16 文件 58 用例、typecheck、ESLint 0/0、vite build、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`（diff 0.0001）。
+- **验证（1.1.0 → 1.2.0 五基准实跑，dots3-note-prev，隔离配置，git `c1cc349`）**：overall **0.967 → 0.800**；数据见 `benchmarks/scorecards/v1.2.0.json`：
+
+| 任务 | 1.1.0 | 1.2.0 |
+|---|---|---|
+| research_rag | budget_exceeded 5/5（1.0），1597.3s，58 次工具 | budget_exceeded 0/1（0.0），987.3s，58 次工具（未落盘交付物） |
+| data_sales | succeeded 6/6（1.0），308.4s，23 次工具 | succeeded 6/6（1.0），233.6s，15 次工具 |
+| app_todo | budget_exceeded（max_iterations 30/30）6/6（1.0），611.4s，30 次工具 | succeeded 6/6（1.0），166.9s，11 次工具 |
+| paper_rag | budget_exceeded（max_iterations 30/30）11/11（1.0），1372.7s，60 次工具 | budget_exceeded（max_iterations 30/30）11/11（1.0），1532.3s，37 次工具（3 份 docx 版本） |
+| ppt_review | succeeded 5/6（0.833），105.3s，6 次工具（21 页超 slide_range） | succeeded 6/6（1.0），596.4s，32 次工具（18 页达标） |
+
+  如实说明：app_todo 与 ppt_review 从预算耗尽/页数超标变为正常收尾且检查全过（ppt 5/6→6/6）；data_sales 保持满分且耗时下降 24%。但 research_rag 本次实跑把 58 次工具全部花在检索上、未落盘任何交付物（0/1），paper_rag 仍在 30 轮预算耗尽（重复生成 3 份 docx）——说明检索配额与收尾约束仍是软提示，rubric 修复反馈未能阻止预算耗尽。该短板转入 1.3.0：检索工具硬性配额（超出后拒绝并提示转入产出）+ 收尾阶段强制约束。
+- **发布**：`scripts/release.sh --version 1.2.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.2.0；`/health` 返回 degraded/needs_setup（本机 provider=kimi 无密钥，属配置态；database healthy）。
+
 ## [1.1.0] - 2026-12-22
 ### Agent-Harness 能力跃升：C1 意图拆解与计划执行 + C2 长任务 token 预算
 - **C1 意图拆解（`entelechy/core/task_planner.py`）**：新增 `Plan`/`Milestone` 结构、`generate_plan`（低温度 0.2、max_tokens 2048、不带工具，解析失败重试 1 次）、`parse_plan`、`plan_gaps`、`plan_execution_context`、`render_plan_markdown`/`render_plan_status` 与 `PLAN_UPDATE_TOOL_SCHEMA`。规划提示注入【工作区】【工具画像】【预算】【可用工具】【用户任务】，要求 3–7 个可验收里程碑、工具名必须取自真实工具清单（禁止自造 `scholar_search` 之类）、检索/取证类调用 ≤ 总预算 1/3、先落盘初稿再补充。

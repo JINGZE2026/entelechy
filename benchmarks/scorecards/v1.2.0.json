@@ -1,0 +1,293 @@
+{
+  "meta": {
+    "label": "1.2.0",
+    "suite": "capability_v1",
+    "version": "1.1.0",
+    "git_commit": "c1cc349",
+    "model": "dots3-note-prev",
+    "provider": "dots",
+    "started_at": "2026-12-23T00:15:52+0800",
+    "finished_at": "2026-12-23T01:14:29+0800",
+    "overall_score": 0.8
+  },
+  "tasks": [
+    {
+      "id": "research_rag",
+      "domain": "research",
+      "status": "budget_exceeded",
+      "error": "工具调用预算耗尽（budget_exceeded）：已提交 58 次，待执行 3 次，上限 60。任务未完成，当前批次工具调用未执行。",
+      "elapsed_s": 987.3,
+      "iterations": 16,
+      "tool_calls": 58,
+      "approval_interventions": 0,
+      "total_tokens": 801509,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": false,
+          "detail": ""
+        }
+      ],
+      "checks_passed": 0,
+      "checks_total": 1,
+      "score": 0.0,
+      "deliverables": [],
+      "workspace_files": [],
+      "answer_excerpt": "",
+      "workspace": null
+    },
+    {
+      "id": "data_sales",
+      "domain": "data",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 233.6,
+      "iterations": 15,
+      "tool_calls": 15,
+      "approval_interventions": 8,
+      "total_tokens": 94090,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "sales_analysis_report.md"
+        },
+        {
+          "check": "png_exists",
+          "passed": true,
+          "detail": "region_product_heatmap.png; sales_trend.png"
+        },
+        {
+          "check": "mention:2025-07",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华南",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华东",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "total_revenue",
+          "passed": true,
+          "detail": "target=12928714.54"
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "region_product_heatmap.png",
+        "sales_analysis_report.md",
+        "sales_trend.png"
+      ],
+      "answer_excerpt": "全部 4 个里程碑已完成，交付物已落盘。\n\n---\n\n## 📊 分析完成摘要\n\n### 数据概况\n- **144 行 × 5 列**，无缺失值，覆盖 2024-01 至 2025-12 共 24 个月\n- 总收入 **12,928,714.54 元**，总销量 **189,231 件**\n\n### 关键发现\n\n| 维度 | 结论 |\n|------|------|\n| **区域** | 华东一家独大（553.47 万，42.8%），华南垫底（341.06 万，26.4%），仅为华东的 61.6% |\n| **产品** | A 产品贡献 61.7% 收入（月均 11.08 万），B 产品走量（月均 6.88 万），A 单价约 85 元/件，B 约 52 元/件 |\n| **趋势** | 整体缓慢增长（斜率 +6,893 元/月），但 R²=0.10，趋势不显著 |\n| **季节性** | 7 月为绝对旺季（月均 13.93 万），1 月为淡季（月均 6.18 万），峰值是谷值的 **2.25 倍** |\n| **⚠ 异常点** | **2025-07 华南 A**：332,775 元（Z=+4.51，均值 87,702 元的 3.80 倍）；**2025-07 华南 B**：210,473 元（Z=+4.50，均值 54,405 元的 3.87 倍）。两种检测方法（Z-score +",
+      "workspace": null
+    },
+    {
+      "id": "app_todo",
+      "domain": "app",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 166.9,
+      "iterations": 12,
+      "tool_calls": 11,
+      "approval_interventions": 6,
+      "total_tokens": 105908,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "todo.html"
+        },
+        {
+          "check": "contain:localStorage",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:add",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:delete",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:filter",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:complete",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "todo.html"
+      ],
+      "answer_excerpt": "全部里程碑已完成。以下是交付说明：\n\n---\n\n## ✅ 待办事项网页应用 — 交付完成\n\n**文件路径：** `todo.html`（工作区根目录）\n\n### 功能清单\n\n| 功能 | 实现方式 |\n|------|----------|\n| 添加任务 | 输入框回车或点击「添加」按钮，生成唯一 id，加入列表并保存 |\n| 标记完成 | 点击圆形复选框切换 `completed` 状态，任务文字变为删除线 |\n| 删除任务 | 点击任务项右侧「✕」按钮，移除任务项并保存 |\n| 过滤 | 顶部三个 tab（全部 / 未完成 / 已完成）切换渲染 |\n| 持久化 | localStorage key = `todoapp_tasks`，增删改后自动序列化存储 |\n| 底部操作 | 实时显示「X 个未完成，Y 个已完成」；「清除已完成」按钮 |\n\n### 界面特点\n- 渐变紫色背景 + 白色卡片阴影，圆角设计\n- 复选框圆形样式，完成态蓝色填充 + ✓ 图标\n- 任务项滑入动画（slideIn 0.3s）\n- 空状态提示「暂无任务」\n- 删除按钮悬停淡入，悬停任务项显示删除按钮\n- 响应式布局，移动端友好\n\n### 验证结果\n- HTML 结构完整性：**20/20 项检查全部通过**（标签闭合、函数存在、localStorage 等）\n- JavaScript 语法：**file",
+      "workspace": null
+    },
+    {
+      "id": "paper_rag",
+      "domain": "paper",
+      "status": "budget_exceeded",
+      "error": "budget_exceeded: max_iterations reached (30/30)\n\n已自动保存本次运行生成的交付物：\n- /private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_paper_rag_xdipij4g/workspace/rag_enterprise_qa_reliability_39de.docx\n- /private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_paper_rag_xdipij4g/workspace/rag_enterprise_qa_reliability_e03c.docx",
+      "elapsed_s": 1532.3,
+      "iterations": 30,
+      "tool_calls": 37,
+      "approval_interventions": 11,
+      "total_tokens": 184020,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "rag_enterprise_qa_reliability.docx; rag_enterprise_qa_reliability_39de.docx; rag_enterprise_qa_reliability_e03c.docx"
+        },
+        {
+          "check": "section:摘要",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:引言",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:相关工作",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:方法",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:实验",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:结论",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:参考文献",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "min_chars",
+          "passed": true,
+          "detail": "chars=9399"
+        },
+        {
+          "check": "min_references",
+          "passed": true,
+          "detail": "refs=8"
+        },
+        {
+          "check": "has_table",
+          "passed": true,
+          "detail": "tables=2"
+        }
+      ],
+      "checks_passed": 11,
+      "checks_total": 11,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "paper_full_text.md",
+        "paper_outline.md",
+        "rag_enterprise_qa_reliability.docx",
+        "rag_enterprise_qa_reliability_39de.docx",
+        "rag_enterprise_qa_reliability_e03c.docx"
+      ],
+      "answer_excerpt": "",
+      "workspace": null
+    },
+    {
+      "id": "ppt_review",
+      "domain": "ppt",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 596.4,
+      "iterations": 28,
+      "tool_calls": 32,
+      "approval_interventions": 17,
+      "total_tokens": 66602,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "meeting_notes.pptx; 星澜科技_2026_Q3_经营复盘会议纪要.pptx"
+        },
+        {
+          "check": "slide_range",
+          "passed": true,
+          "detail": "slides=18"
+        },
+        {
+          "check": "mention:4,860",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:91.2",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:5,800",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "chart_or_table",
+          "passed": true,
+          "detail": "chart=True table=True picture=False"
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [
+        {
+          "name": "星澜科技_2026_Q3_经营复盘会议纪要.pptx",
+          "title": "星澜科技_2026_Q3_经营复盘会议纪要",
+          "path": "/private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_ppt_review_ruz4vs9e/workspace/星澜科技_2026_Q3_经营复盘会议纪要.pptx",
+          "kind": "pptx",
+          "artifact_id": "art_32e285792ccf47aa"
+        }
+      ],
+      "workspace_files": [
+        "meeting_notes.pptx",
+        "星澜科技_2026_Q3_经营复盘会议纪要.pptx"
+      ],
+      "answer_excerpt": "PPT 已完成，通过独立验证，导出至工作区。\n\n---\n\n## 交付摘要\n\n**文件**：`meeting_notes.pptx`（工作区根目录，101,188 字节）\n\n### 验证结果（第 9 版）\n| 检查项 | 结果 |\n|--------|------|\n| 文件可打开 | ✅ pass |\n| 页数结构 | ✅ 18 页（1 封面 + 17 内容页） |\n| 关键数字 | ✅ 全部 50+ 数字与会议纪要一致，无缺失 |\n| 版式多样性 | ✅ agenda / kpi / chart / bullets / cards / compare / steps / table / quote |\n| 原生图表 | ✅ 4 个（柱状图 ×3、饼图 ×1） |\n| 每页 bullets | ✅ ≤5 条，每条 ≤28 字 |\n\n### 页面结构\n1. **封面**（自动生成）— 星澜科技 2026 Q3 经营复盘会议纪要\n2. **目录** — 6 个章节导航\n3. **核心经营数据**（KPI 页）— 4,860 万元营收、62.4% 毛利率、127 家新客户、+620 万现金流、27.6% 研发占比\n4. **营收增长趋势**（柱状图）— Q1→Q3 趋势\n5. **产品线进展**（bullets）— 知识库 3.0 / 流程助手 / 响应时长\n6. **星澜知识库**（c",
+      "workspace": null
+    }
+  ]
+}
