@@ -1,0 +1,94 @@
+{
+  "name": "entelechy-vscode",
+  "displayName": "Entelechy Agent",
+  "description": "Entelechy 自进化认知智能体 —— 在 VS Code 内对话、跑任务、读写当前工作区。对标 Codex / Claude Code 的 IDE 集成入口。",
+  "version": "1.0.1",
+  "publisher": "entelechy",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "agent",
+    "ai",
+    "entelchy",
+    "codex",
+    "claude code"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onCommand:entelechy.chat",
+    "onCommand:entelechy.runTask",
+    "onCommand:entelechy.status",
+    "onView:entelechy.chatView"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "entelechy.chat",
+        "title": "Entelechy: 打开聊天面板"
+      },
+      {
+        "command": "entelechy.runTask",
+        "title": "Entelechy: 运行选中代码任务",
+        "when": "editorHasSelection"
+      },
+      {
+        "command": "entelechy.status",
+        "title": "Entelechy: 检查服务器状态"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "entelechy",
+          "title": "Entelechy",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "entelechy": [
+        {
+          "id": "entelechy.chatView",
+          "name": "Agent 会话",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Entelechy",
+      "properties": {
+        "entelechy.serverUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Entelechy 本地 API 服务器地址；留空或 auto 时自动探测 18755（桌面 sidecar）与 8000（entelechy serve）"
+        },
+        "entelechy.project": {
+          "type": "string",
+          "default": "vscode",
+          "description": "发送任务时使用的 project 分组名（对应后端 SessionManager 的项目分组）"
+        },
+        "entelechy.attachWorkspaceFolder": {
+          "type": "boolean",
+          "default": true,
+          "description": "自动把当前 VS Code 工作区根目录作为 folder 传给后端，让 agent 能读写当前项目文件"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
