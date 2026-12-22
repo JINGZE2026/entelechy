@@ -46,6 +46,22 @@ DOCX_TEMPLATES: dict[str, dict[str, Any]] = {
         "accent": "187952",
         "footer": "Entelechy · 工作简报",
     },
+    "paper": {
+        "id": "paper",
+        "kind": "docx",
+        "name": "学术论文",
+        "description": "严谨学术版式：标题/摘要/分节/表格/参考文献，适合论文与文献综述",
+        "accent": "1F4E79",
+        "footer": "Entelechy · 学术论文",
+    },
+    "proposal": {
+        "id": "proposal",
+        "kind": "docx",
+        "name": "项目方案",
+        "description": "方案建议书结构：背景/目标/方案/里程碑/预算与风险",
+        "accent": "6B4EFF",
+        "footer": "Entelechy · 项目方案",
+    },
 }
 
 PPTX_TEMPLATES: dict[str, dict[str, Any]] = {
@@ -91,6 +107,27 @@ PPTX_TEMPLATES: dict[str, dict[str, Any]] = {
         "description": "低饱和墨色主题，克制留白，适合正式评审与内部汇报",
         "theme": "ink",
     },
+    "pitch": {
+        "id": "pitch",
+        "kind": "pptx",
+        "name": "创业路演（金）",
+        "description": "金色温暖主题，适合融资路演、商业计划与增长复盘",
+        "theme": "gold",
+    },
+    "forest": {
+        "id": "forest",
+        "kind": "pptx",
+        "name": "可持续报告（森林绿）",
+        "description": "森林绿主题，适合 ESG、可持续发展与生态议题汇报",
+        "theme": "forest",
+    },
+    "coral": {
+        "id": "coral",
+        "kind": "pptx",
+        "name": "营销提案（珊瑚橙）",
+        "description": "珊瑚橙活力主题，适合品牌提案、营销策划与创意评审",
+        "theme": "coral",
+    },
 }
 
 _THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
@@ -101,6 +138,8 @@ _THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
     "purple": {"accent": (101, 63, 180), "bg": (248, 245, 255), "heading": (48, 28, 88), "muted": (104, 98, 128)},
     "teal": {"accent": (14, 116, 144), "bg": (243, 250, 252), "heading": (12, 52, 66), "muted": (90, 112, 120)},
     "ink": {"accent": (30, 41, 59), "bg": (250, 250, 250), "heading": (17, 24, 39), "muted": (107, 114, 128)},
+    "forest": {"accent": (22, 101, 52), "bg": (244, 251, 246), "heading": (14, 58, 32), "muted": (88, 110, 96)},
+    "coral": {"accent": (204, 78, 58), "bg": (255, 247, 244), "heading": (92, 32, 22), "muted": (128, 96, 88)},
 }
 
 

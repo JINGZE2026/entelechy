@@ -366,7 +366,7 @@ def _deliverable_exists(hint: str, ws: Path | None) -> bool:
     return False
 
 
-def plan_execution_context(plan: Plan, *, budget_note: str = "") -> str:
+def plan_execution_context(plan: Plan, *, budget_note: str = "", style: str = "") -> str:
     """注入执行上下文的系统消息：计划全文 + 当前状态 + 域契约 + 汇报纪律。"""
     parts = [
         render_plan_markdown(plan),
@@ -385,4 +385,8 @@ def plan_execution_context(plan: Plan, *, budget_note: str = "") -> str:
     contract = contract_for(plan.task_type)
     if contract:
         parts.extend(["", contract])
+    if style and plan.task_type in {"research", "paper"}:
+        from entelechy.research.report_styles import render_style_guidance
+
+        parts.extend(["", render_style_guidance(style)])
     return "\n".join(parts)

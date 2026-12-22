@@ -134,7 +134,7 @@ _PARALLEL_READONLY_TOOLS = frozenset({
     "file_read", "read_file", "file_list", "get_file_info", "get_directory_tree",
     "analyze_spreadsheet", "process_document", "json_query", "csv_to_json",
     "yaml_to_json", "git_status", "git_diff", "git_log", "git_show",
-    "memory_search", "skill_search", "skill_list",
+    "memory_search", "skill_search", "skill_list", "duckdb_query",
 })
 
 # C5: generation tools whose identical repeat call is suppressed within a run.
@@ -336,6 +336,8 @@ class NativeAgentRunner:
         self._last_model_info: dict[str, Any] = {}
         # C7: goal persistence (lazy GoalStore on the same RunStore db).
         self._goal_store: Any = None
+        # C12: report style inferred from the task wording.
+        self._report_style = "default"
 
     async def _emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         if self.on_event is None:
@@ -447,7 +449,9 @@ class NativeAgentRunner:
             messages.append(Message(
                 role="system", name="task_planner",
                 content=plan_execution_context(
-                    self._plan, budget_note=self._plan_budget_note(run_id)
+                    self._plan,
+                    budget_note=self._plan_budget_note(run_id),
+                    style=self._report_style,
                 ),
             ))
         attachment_text = self.context.get("attachment_context_text")
@@ -1125,6 +1129,13 @@ class NativeAgentRunner:
         self._gen_cache = {}
         if task_text:
             self.context["task_text"] = task_text[:4000]
+        # C12: report style derived from task wording (research/paper plans).
+        try:
+            from entelechy.research.report_styles import style_for_task
+
+            self._report_style = style_for_task(task_text)
+        except Exception:  # noqa: BLE001
+            self._report_style = "default"
         # C2: layered memory (explicit + episodic + reflections) for the task.
         if task_text and not self.context.get("memory_context_text"):
             try:

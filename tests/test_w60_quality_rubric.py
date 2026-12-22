@@ -140,7 +140,8 @@ class TestRubricPaperPpt:
         failed = {i.id for i in rep.failed_items}
         assert {"sections", "min_chars", "references"} <= failed
 
-    def test_ppt_slide_range_and_layout(self, tmp_path):
+    def test_ppt_slide_range_and_layout(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ENTELECHY_PPT_RENDER", "0")
         from pptx import Presentation
         from pptx.util import Inches
 

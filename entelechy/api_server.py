@@ -2890,6 +2890,22 @@ def create_app():
             )
         return {"providers": out}
 
+    @app.get("/cost/estimate")
+    async def cost_estimate_endpoint(task: str = "", task_type: str = ""):
+        """C12: deterministic token/cost estimate for a task before running it."""
+        from entelechy.core.cost_estimate import estimate_run
+
+        cfg: AgentConfig = _api_state["config"]
+        llm = cfg.llm
+        return estimate_run(
+            task,
+            task_type=task_type or None,
+            max_iterations=cfg.max_react_iterations,
+            max_tool_calls=cfg.max_tool_calls,
+            cost_per_1k_input=float(getattr(llm, "cost_per_1k_input", 0.0) or 0.0),
+            cost_per_1k_output=float(getattr(llm, "cost_per_1k_output", 0.0) or 0.0),
+        )
+
     @app.get("/config/router")
     async def router_status():
         """Return multi-model routing status (enabled, profiles, task routing).

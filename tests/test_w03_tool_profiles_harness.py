@@ -29,7 +29,7 @@ class TestToolMetadataAndProfiles:
     def test_all_builtin_tools_have_complete_metadata(self):
         reg = _registry()
         tools = reg.list_tools()
-        assert len(tools) == 101
+        assert len(tools) == 109
         for spec in tools:
             assert spec.metadata_complete is True, spec.name
             assert spec.side_effect_scope in VALID_SIDE_EFFECT_SCOPES, spec.name
@@ -63,7 +63,7 @@ class TestToolMetadataAndProfiles:
         stats = reg.all_profile_stats()
         assert stats["core"]["count"] < stats["admin"]["count"]
         assert stats["core"]["schema_tokens"] <= cfg.tools.max_profile_schema_tokens
-        assert stats["admin"]["count"] == 101
+        assert stats["admin"]["count"] == 109
 
         core_names = {s["function"]["name"] for s in reg.to_openai_functions(profile="core")}
         assert {"file_read", "web_search", "shell_execute", "make_pptx", "git_status"} <= core_names
@@ -83,8 +83,8 @@ class TestToolMetadataAndProfiles:
         assert "code_session_run" in coding and "git_commit" in coding
         web = {s["function"]["name"] for s in reg.to_openai_functions(profile="web")}
         assert "browser_click" in web and "web_form_submit" in web
-        assert len(reg.to_openai_functions(profile="admin")) == 101
-        assert len(reg.to_openai_functions(profile="all")) == 101
+        assert len(reg.to_openai_functions(profile="admin")) == 109
+        assert len(reg.to_openai_functions(profile="all")) == 109
 
     def test_unknown_profile_rejected_and_custom_tools_in_core(self):
         reg = _registry()

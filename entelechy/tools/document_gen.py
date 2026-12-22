@@ -2182,6 +2182,25 @@ def _kernel_state_path(session_key: str | None) -> Path | None:
     return kernel_dir / f"{safe}.pkl"
 
 
+def reset_kernel_state(session_key: str | None) -> dict[str, Any]:
+    """C8: clear the persisted analysis kernel state for one session."""
+    state_file = _kernel_state_path(session_key)
+    if state_file is None:
+        return {"success": False, "error": "缺少有效的 session 标识", "cleared": False}
+    existed = state_file.exists()
+    for path in (state_file, Path(str(state_file) + ".tmp")):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {
+        "success": True,
+        "session": str(session_key),
+        "cleared": existed,
+        "state_file": str(state_file),
+    }
+
+
 def prepare_analysis_code(code: str) -> tuple[str, list[str], dict[str, Any] | None]:
     """Clean and syntax-check analysis code BEFORE spawning a Python process.
 
@@ -2382,9 +2401,22 @@ async def run_python_analysis(
     if state_file is not None:
         state_repr = repr(str(state_file))
         wrapper += _KERNEL_PRELUDE.replace("__STATE_FILE__", state_repr)
-    wrapper += "\n# ---- user analysis code ----\n" + code + "\n"
-    if state_file is not None:
-        wrapper += _KERNEL_EPILOGUE
+        # C8: 用户代码放在 try/finally 中执行——即使中途报错也保存内核状态，
+        # 下一次调用仍能复用已创建的变量/DataFrame（断点式分析）。
+        epilogue_indented = "\n".join(
+            ("    " + line) if line.strip() else line
+            for line in _KERNEL_EPILOGUE.splitlines()
+        )
+        wrapper += (
+            "\n# ---- user analysis code (state persisted even on error) ----\n"
+            f"_EC_USER_CODE = {code!r}\n"
+            "try:\n"
+            "    exec(compile(_EC_USER_CODE, '<analysis>', 'exec'), globals())\n"
+            "finally:\n"
+            f"{epilogue_indented}\n"
+        )
+    else:
+        wrapper += "\n# ---- user analysis code ----\n" + code + "\n"
     code_file = gen_dir / f"._{base}_{os.getpid()}.py"
     code_file.write_text(wrapper, encoding="utf-8")
 

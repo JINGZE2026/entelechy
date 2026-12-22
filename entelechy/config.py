@@ -494,12 +494,14 @@ class ToolConfig(BaseModel):
         description="Default tool profile exposed to the model (core keeps schema compact)",
     )
     max_profile_schema_tokens: int = Field(
-        default=10000,
+        default=12000,
         ge=1000,
         description=(
             "Soft schema token budget for the default tool profile "
             "(raised 8000→10000 in v0.9.47 when browser acceptance tools "
-            "navigate/screenshot/extract/click/fill entered the core profile)"
+            "navigate/screenshot/extract/click/fill entered the core profile; "
+            "raised 10000→12000 in v1.4.0–1.6.0 when data/paper/app domain "
+            "tools entered the core profile)"
         ),
     )
 

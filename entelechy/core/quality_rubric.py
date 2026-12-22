@@ -689,6 +689,29 @@ def _ppt_items(ws: Path | None, task_text: str, plan_hints: list[str], invocatio
         "data_grounded", "内容含具体数据/数字", len(numbers) >= 3, f"numbers={len(numbers)}",
         "在关键页补充来自材料/检索的具体数字并标注出处",
     ))
+    # C11: 渲染级视觉 QA（LibreOffice/QuickLook 渲染 + 像素/几何审计）。
+    try:
+        from entelechy.core.pptx_render_audit import audit_pptx_render
+
+        audit = audit_pptx_render(main)
+        errors = [i for i in (audit.get("issues") or []) if str(i.get("severity")) == "error"]
+        renderer = str(audit.get("renderer") or "none")
+        ok = bool(audit.get("ok", True))
+        if renderer == "none":
+            detail = "无可用渲染器（LibreOffice/QuickLook），跳过渲染级检查"
+        else:
+            detail = (
+                f"renderer={renderer}, rendered={audit.get('rendered_slides', 0)}, "
+                f"issues={audit.get('issue_count', 0)}"
+            )
+            if errors:
+                detail += "；" + "；".join(str(e.get("message") or "") for e in errors[:2])
+        items.append(RubricItem(
+            "visual_render", "渲染级视觉检查通过", ok, detail,
+            "修复渲染空白/边缘裁切/元素越界后重新生成 PPT",
+        ))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pptx render audit skipped in rubric: %s", exc)
     return items
 
 

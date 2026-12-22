@@ -24,19 +24,24 @@ CONTRACTS: dict[str, str] = {
         "verified_success:false 必须按失败项修复后重新生成。"
     ),
     "app": (
-        "【应用开发契约】先搭可运行骨架再迭代；大文件分块写入（单次 file_write ≤6000 字符，先 write 后 append）；"
+        "【应用开发契约】先搭可运行骨架再迭代：可用 app_scaffold(kind=html|python-cli|flask-api) "
+        "生成项目骨架，或直接分块写入（单次 file_write ≤6000 字符，先 write 后 append）；"
+        "小范围修改优先用 apply_patch 按 hunk 精确改；"
         "HTML/JS 写入后按 web_verification 校验结果修复到 ok；交付前必须真实运行冒烟验证"
-        "（测试/默认参数启动/import 入口），失败按报错修复重跑；"
+        "（用 app_check 执行 py_compile/pytest/node 语法/HTML 结构检查，或测试/默认参数启动/import 入口），"
+        "失败按报错修复重跑直到 ok；"
         "网页用 browser_navigate + browser_extract/browser_screenshot 自检关键区块与交互后才交付。"
     ),
     "paper": (
-        "【论文撰写契约】流程：检索→大纲→分节撰写→引用→导出；只调用真实存在的工具名；"
+        "【论文撰写契约】流程：检索→paper_outline 生成大纲→分节撰写→paper_build 组装 docx；"
+        "只调用真实存在的工具名；"
         "检索纪律：web_search/web_fetch 合计 ≤15 次工具调用，deep_research 至多 1 次（耗时数分钟）；"
-        "检索到 8–10 篇可核验文献后立即进入大纲与分节撰写（先用 file_write 写出完整正文初稿再修订），"
-        "不要无限检索；结构必须完整（摘要/引言/相关工作/方法/结果讨论/结论/参考文献）；"
+        "检索到 8–10 篇可核验文献后立即进入大纲与分节撰写（正文可先用 file_write 落盘初稿再修订），"
+        "不要无限检索；结构必须完整（摘要/引言/相关工作/方法/实验与分析/结论/参考文献）；"
         "参考文献必须来自真实检索（web_search / deep_research），带 URL/DOI，禁止编造文献；"
-        "正文 [n] 引注与文献列表一致；用 make_docx 结构化参数分节生成（图表走 sections[].images），"
-        "长文分多次调用避免截断；verified_success:false 必须修复。"
+        "正文 [n] 引注与文献列表一致；用 paper_build 传入 title/abstract/keywords/sections/references"
+        "（表格走 sections[].table 的 headers/rows 参数）生成规范排版 docx，并按其返回的 "
+        "citation_audit / warnings 修复后重新组装；长文分多次调用避免截断。"
     ),
     "ppt": (
         "【PPT 契约】填数据前必须先真实检索（web_search / web_fetch / deep_research）取得可核验来源，"
@@ -52,8 +57,8 @@ CONTRACTS: dict[str, str] = {
 CONTRACT_SUMMARIES: dict[str, str] = {
     "research": "研究：真实检索（≤总预算1/3，deep_research 至多1次）+[n]引注+可溯源参考文献+按用户要求格式落盘报告",
     "data": "数据：run_python_analysis 持久内核+真实图表+统计支撑结论+make_docx 报告",
-    "app": "应用：可运行骨架+分块写入+冒烟测试+浏览器自检后交付",
-    "paper": "论文：检索≤15次→大纲→分节撰写（先写完整初稿）→make_docx 导出，结构完整、参考文献≥8条带URL/DOI",
+    "app": "应用：app_scaffold 骨架或分块写入（apply_patch 精确改）+ app_check 白名单自检（py_compile/pytest/node/HTML）+ 浏览器自检后交付",
+    "paper": "论文：检索≤15次→paper_outline 大纲→分节撰写→paper_build 组装 docx（结构完整、参考文献≥8条带URL/DOI、citation_audit 通过）",
     "ppt": "PPT：先检索后制作，页数/版式/文字密度纪律，design_audit 自查",
 }
 
