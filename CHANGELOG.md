@@ -2,6 +2,28 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.1.0] - 2026-12-22
+### Agent-Harness 能力跃升：C1 意图拆解与计划执行 + C2 长任务 token 预算
+- **C1 意图拆解（`entelechy/core/task_planner.py`）**：新增 `Plan`/`Milestone` 结构、`generate_plan`（低温度 0.2、max_tokens 2048、不带工具，解析失败重试 1 次）、`parse_plan`、`plan_gaps`、`plan_execution_context`、`render_plan_markdown`/`render_plan_status` 与 `PLAN_UPDATE_TOOL_SCHEMA`。规划提示注入【工作区】【工具画像】【预算】【可用工具】【用户任务】，要求 3–7 个可验收里程碑、工具名必须取自真实工具清单（禁止自造 `scholar_search` 之类）、检索/取证类调用 ≤ 总预算 1/3、先落盘初稿再补充。
+- **领域契约（`entelechy/core/planner_contracts.py`）**：research / data / app / paper / ppt / general 六类执行契约与摘要；research、paper 契约限定 web_search/web_fetch 合计 ≤15 次、deep_research ≤1 次，要求取证足够后立即按用户格式落盘报告/正文初稿。
+- **Runner 计划闭环（`entelechy/core/runner.py`）**：核心任务自动规划并注入计划系统消息与真实 `run.phase` 阶段事件；`plan_update` 内部工具由 Runner 拦截落库（不走 executor），产出 `run.plan_created`/`run.plan_progress` 事件；收尾验收门检查 `plan_gaps`，未达标注入修复提示（至多 2 次）后如实上报未完成项；`plan_summary` 写入 run 结果并支持跨 run 恢复进度。规划器自造工具名记为 `unknown_tool` 不消耗连续失败预算；每轮按真实事件注入剩余工具/轮次/检索预算。
+- **C2 长任务 token 预算（`entelechy/core/result_budget.py`）**：`budget_tool_result` 对单条工具结果按 token 预算截断（tiktoken 真实计量，保留头尾与截断标记）；上下文压缩阈值支持按模型窗口动态计算（`context_window × 0.55`，显式 `context_compress_at_tokens` 配置优先）；跨 run 交付物摘要注入后续任务上下文。
+- **前端计划可视化**：新增 `client/src/components/PlanCard.tsx`（目标/里程碑/验收/交付物/进度/状态），App 与 ChatPanel 接入、replay 回放支持、`plan.*` 21 个 zh-CN/en-US i18n 键，配 `PlanCard.test.tsx`、`replay.test.ts`。
+- **五领域能力基准**：新增 `benchmarks/capability_suite_v1.json`（research_rag / data_sales / app_todo / paper_rag / ppt_review 五任务确定性检查）与 `benchmarks/capability_bench.py` 运行器；1.0.3 基线记分卡 `benchmarks/scorecards/v1.0.3.json`（overall 0.733）。
+- **测试**：新增 `tests/test_w58_planner.py` 34 项、`tests/test_w59_token_budget.py` 14 项（含规划提示注入真实工具与预算、预算说明进入执行契约、未知工具不消耗失败预算）；后端全量 **1905 passed / 2 skipped**；前端 Vitest 15 文件 54 用例、typecheck、ESLint 0 errors / 0 warnings、vite build、`A11Y_AXE_PASS`（三界面 0 违规）、`VISUAL_BASELINE_PASS`（diff 0.0002）。
+- **验证（1.0.3 → 1.1.0 五基准实跑，dots3-note-prev，隔离配置 `ENTELECHY_CONFIG_DIR`）**：overall **0.733 → 0.967**；数据见 `benchmarks/scorecards/v1.1.0.json`（git `1b92f4e`）：
+
+| 任务 | 1.0.3 基线 | 1.1.0 |
+|---|---|---|
+| research_rag | budget_exceeded 0/1（0.0），1228.4s，60 次工具 | budget_exceeded 5/5（1.0），1597.3s，58 次工具（已产出 12KB 报告） |
+| data_sales | succeeded 5/6（0.833），238.2s，10 次工具 | succeeded 6/6（1.0），308.4s，23 次工具 |
+| app_todo | succeeded 6/6（1.0），37.2s，1 次工具 | budget_exceeded（max_iterations 30/30）6/6（1.0），611.4s，30 次工具 |
+| paper_rag | failed 11/11（1.0），945.8s，49 次工具 | budget_exceeded（max_iterations 30/30）11/11（1.0），1372.7s，60 次工具 |
+| ppt_review | succeeded 5/6（0.833），104.0s，9 次工具 | succeeded 5/6（0.833），105.3s，6 次工具（21 页超 slide_range） |
+
+  如实说明：内容分在 research_rag（0.0→1.0）与 data_sales（0.833→1.0）提升；但 research_rag / app_todo / paper_rag 三项以 `budget_exceeded` 收尾（检查项满分但未输出最终回答，耗时上升），说明检索与验证节制的软约束尚未完全生效，留待 1.2.0 以硬性配额与收尾阶段约束解决。
+- **发布**：`scripts/release.sh --version 1.1.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.1.0，`/version` 返回 `{"app":"entelechy","version":"1.1.0","api":"1.1.0"}`；`/health` 当前返回 `degraded/needs_setup`（本机 `~/.config/entelechy/config.json` 为 provider=kimi 且未配置密钥，属配置态而非发布缺陷；database healthy）。
+
 ## [1.0.3] - 2026-12-22
 ### i18n 第四批：成果工作台（StatusPanel）全量迁移
 - **StatusPanel 文案全面双语化**：`client/src/components/StatusPanel.tsx` 迁移到 `strings.ts`，新增 **95 个** `status.*` 键（zh-CN/en-US 类型保齐，zh 文案逐字不变）：工作台标题/实时/收起、六个页签（任务监控/产物/网页/文件夹/变更/终端）、离线态、当前任务摘要（执行中/空闲/阶段）、运行配置与温度、权限边界（执行模式 4 档/已拦截/已批准/策略规则/最近决策/审计动作）、运行观测（历史/最近任务/耗时/工具调用/异常 span/运行历史与 span 详情）、能力概览、记忆与进化、工具清单/进化技能/Token 与费用折叠区。
