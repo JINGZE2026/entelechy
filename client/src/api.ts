@@ -702,6 +702,43 @@ export const getSession = (id: string) =>
 
 export const getSessionRuns = (id: string) =>
   getJSON<SessionRunsResp>(`/sessions/${id}/runs`);
+
+// C7: persistent goals + resume ("继续上次任务").
+export interface GoalRecord {
+  goal_id: string;
+  session_id: string;
+  run_id: string;
+  task?: string;
+  goal?: string;
+  task_type?: string;
+  status: string;
+  run_status?: string;
+  resumable?: boolean;
+  resumed_count?: number;
+  milestones?: { id: string; title: string; status: string; evidence?: string }[];
+  progress?: Record<string, unknown>;
+  updated_at?: number;
+}
+
+export interface GoalsResp {
+  goals: GoalRecord[];
+  count: number;
+}
+
+export const listGoals = (opts?: { session_id?: string; resumable_only?: boolean; limit?: number }) => {
+  const qs = new URLSearchParams();
+  if (opts?.session_id) qs.set("session_id", opts.session_id);
+  if (opts?.resumable_only) qs.set("resumable_only", "true");
+  if (opts?.limit) qs.set("limit", String(opts.limit));
+  const query = qs.toString();
+  return getJSON<GoalsResp>(`/goals${query ? `?${query}` : ""}`);
+};
+
+export const resumeGoal = (goalId: string) =>
+  postJSON<{ goal: GoalRecord; run_id: string; mode: string; run: Record<string, unknown> }>(
+    `/goals/${goalId}/resume`,
+    {}
+  );
 export const deleteSession = async (id: string): Promise<void> => {
   const res = await apiFetch(`${getApiBase()}/sessions/${id}`, { method: "DELETE" });
   if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);

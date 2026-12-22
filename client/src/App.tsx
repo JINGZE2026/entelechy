@@ -171,6 +171,16 @@ function Shell() {
   }, []);
 
   const abortRef = useRef<AbortController | null>(null);
+  // C7: latest resumable goal → "继续上次任务" entry.
+  const [resumableGoal, setResumableGoal] = useState<api.GoalRecord | null>(null);
+  const refreshResumableGoal = useCallback(async () => {
+    try {
+      const res = await api.listGoals({ resumable_only: true, limit: 1 });
+      setResumableGoal(res.goals && res.goals.length ? res.goals[0] : null);
+    } catch {
+      setResumableGoal(null);
+    }
+  }, []);
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -433,6 +443,7 @@ function Shell() {
     checkConn();
     refreshSessions();
     refreshStatus();
+    void refreshResumableGoal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiBase]);
 
@@ -665,10 +676,11 @@ function Shell() {
             refreshSessions();
           }
           void refreshPendingApprovals();
+          void refreshResumableGoal();
           break;
       }
     },
-    [patchLast, refreshSessions, refreshPendingApprovals]
+    [patchLast, refreshSessions, refreshPendingApprovals, refreshResumableGoal]
   );
 
   // Coalesce high-frequency SSE events (one render per ~33ms instead of one
@@ -762,6 +774,23 @@ function Shell() {
     },
     [loadSession, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
   );
+
+  // C7: resume the last unfinished goal (paused / budget_exceeded / failed).
+  const resumeLastGoal = useCallback(async () => {
+    if (!resumableGoal) return;
+    try {
+      const res = await api.resumeGoal(resumableGoal.goal_id);
+      setResumableGoal(null);
+      setView("chat");
+      setActiveId(resumableGoal.session_id);
+      await loadSession(resumableGoal.session_id);
+      toast(tr("app.toast.goalResumed"), "ok");
+      await followRunEvents(res.run_id, 0);
+    } catch (err: any) {
+      toast(tf("app.toast.restoreFailed", { error: String(err?.message || err) }), "err");
+      void refreshResumableGoal();
+    }
+  }, [resumableGoal, loadSession, followRunEvents, refreshResumableGoal, toast]);
 
   // --- Research outline editor: confirm/edit facets before running -------------
   const [researchOutline, setResearchOutline] = useState<{
@@ -1299,6 +1328,25 @@ function Shell() {
                       <button type="button" className="chip chip--primary" onClick={() => void resolvePendingApproval(approval, "denied")}>{tr("app.approval.deny")}</button>
                     </div>
                   ))}
+                </div>
+              )}
+              {resumableGoal && !busy && (
+                <div className="resume-goal" role="status">
+                  <span className="resume-goal__text">
+                    <b>{tr("app.resumeGoal.title")}：</b>
+                    <span className="resume-goal__goal">{resumableGoal.goal || resumableGoal.task}</span>
+                  </span>
+                  <button type="button" className="resume-goal__btn" onClick={() => void resumeLastGoal()}>
+                    {tr("app.resumeGoal.action")}
+                  </button>
+                  <button
+                    type="button"
+                    className="resume-goal__dismiss"
+                    aria-label={tr("app.resumeGoal.dismiss")}
+                    onClick={() => setResumableGoal(null)}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
                 </div>
               )}
               <ChatPanel
