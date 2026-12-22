@@ -624,6 +624,12 @@ function Shell() {
             patchLast((t) => (t.plan ? { ...t, plan: { ...t.plan, gaps } } : t));
           }
           break;
+        case "quality":
+          if (e.event === "quality_report" && e.report) {
+            const report = e.report;
+            patchLast((t) => ({ ...t, quality: report }));
+          }
+          break;
         case "metrics":
           if (e.event === "context_compressed") {
             setRunMetrics((prev) => ({ ...(prev || {}), compressions: (prev?.compressions || 0) + 1 }));
@@ -640,6 +646,14 @@ function Shell() {
           }
           break;
         case "done":
+          if (e.quality) {
+            const quality = e.quality;
+            patchLast((t) => ({ ...t, quality }));
+          }
+          if (e.execution_report) {
+            const report = e.execution_report;
+            patchLast((t) => ({ ...t, executionReport: report }));
+          }
           if (Array.isArray(e.deliverables) && e.deliverables.length) {
             const names = (e.deliverables as unknown[])
               .map((d) => (typeof d === "string" ? d : ((d as { name?: string }).name || "")))

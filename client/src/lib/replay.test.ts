@@ -123,4 +123,19 @@ describe("turnsFromRuns", () => {
     expect(turns[1].plan).toEqual(plan);
     expect(turnsFromRuns([run()])[1].plan).toBeUndefined();
   });
+
+  it("carries quality report and execution report into the assistant turn", () => {
+    const quality = {
+      task_type: "research",
+      passed: true,
+      score: 1,
+      summary: "5/5",
+      items: [{ id: "sections", title: "章节完整", passed: true }],
+    };
+    const report = { task_type: "research", sources: ["https://a.example"], tools: { web_search: 2 } };
+    const turns = turnsFromRuns([run({ quality_report: quality, execution_report: report })]);
+    expect(turns[1].quality).toEqual(quality);
+    expect(turns[1].executionReport).toEqual(report);
+    expect(turnsFromRuns([run()])[1].quality).toBeUndefined();
+  });
 });

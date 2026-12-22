@@ -12,6 +12,7 @@ export type StreamEventType =
   | "phase"
   | "metrics"
   | "plan"
+  | "quality"
   | "done";
 
 export type TaskPhase =
@@ -48,6 +49,39 @@ export interface TurnPlan {
   assumptions?: string[];
   /** Acceptance gaps reported by the final verification gate (run.plan_gate). */
   gaps?: string[];
+}
+
+// C3: per-domain quality rubric report (run.rubric_gate / run.quality_report).
+export interface QualityItem {
+  id: string;
+  title: string;
+  passed: boolean;
+  detail?: string;
+  fix_hint?: string;
+}
+
+export interface TurnQuality {
+  task_type: string;
+  passed: boolean;
+  score: number;
+  summary?: string;
+  items: QualityItem[];
+  llm_review?: string;
+}
+
+// C4: execution report delivered with the final answer.
+export interface ExecutionReport {
+  goal?: string;
+  task_type?: string;
+  deliverables?: { name?: string; path?: string; kind?: string }[];
+  sources?: string[];
+  tools?: Record<string, number>;
+  tool_calls?: number;
+  iterations?: number;
+  tokens?: Record<string, number>;
+  elapsed_s?: number;
+  unmet?: string[];
+  quality?: TurnQuality | null;
 }
 
 export interface StreamEvent {
@@ -91,6 +125,13 @@ export interface StreamEvent {
   gaps?: string[];
   attempt?: number;
   reason?: string;
+  // C3/C4 quality + execution report events
+  report?: TurnQuality;
+  quality?: TurnQuality;
+  execution_report?: ExecutionReport;
+  failed?: QualityItem[];
+  score?: number;
+  task_type?: string;
 }
 
 export interface SessionItem {
@@ -153,6 +194,8 @@ export interface SessionRunRecord {
   plan?: TurnPlan | null;
   tools: SessionRunTool[];
   approvals: SessionRunApproval[];
+  quality_report?: TurnQuality | null;
+  execution_report?: ExecutionReport | null;
 }
 
 export interface SessionRunsResp {
@@ -278,6 +321,10 @@ export interface Turn {
   } | null;
   /** Inline execution-plan card (C1, rendered inside the chat flow). */
   plan?: TurnPlan | null;
+  /** C3 quality self-check report (rendered inside the chat flow). */
+  quality?: TurnQuality | null;
+  /** C4 execution report delivered with the final answer. */
+  executionReport?: ExecutionReport | null;
   /** Inline background-task card (rendered inside the chat flow). */
   bgTaskId?: string | null;
   /** Explicit task lifecycle state supplied by the streaming protocol. */

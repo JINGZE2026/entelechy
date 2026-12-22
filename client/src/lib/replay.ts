@@ -111,6 +111,8 @@ export function turnsFromRuns(runs: SessionRunRecord[]): Turn[] {
       ts: finishedIso || createdIso,
       phase: RUN_STATUS_PHASE[run.status] || "unknown",
       plan: run.plan ?? undefined,
+      quality: run.quality_report ?? undefined,
+      executionReport: run.execution_report ?? undefined,
       phaseHistory: (run.phase_history || []).map((item) => ({
         phase: (item.phase as TaskPhase) || "unknown",
         detail: item.detail,

@@ -10,6 +10,7 @@ import DocumentToolCard from "./DocumentToolCard";
 import BackgroundTaskCard from "./BackgroundTaskCard";
 import ResearchCard from "./ResearchCard";
 import PlanCard from "./PlanCard";
+import QualityCard from "./QualityCard";
 import { fmtTime } from "../lib/util";
 import { formatTaskDuration, hasTaskActivity, liveActivityCopy, turnDuration, turnStartMs } from "../lib/taskSummary";
 import { transcribeVoice, uploadFile, getFsTree, type CheckpointMeta, type FsNode } from "../api";
@@ -370,6 +371,13 @@ function AssistantView({
     <>
       {showElapsed && elapsed && <div className="msg__elapsed">已处理 {elapsed}</div>}
       {turn.plan && <PlanCard plan={turn.plan} streaming={!!turn.streaming} />}
+      {turn.quality && (
+        <QualityCard
+          quality={turn.quality}
+          report={turn.executionReport}
+          streaming={!!turn.streaming}
+        />
+      )}
       {blocks.length > 0 && <div className="turn-steps">
       {blocks.map((b, i) => {
         if (b.type === "thought") return <ThoughtBlock key={i} texts={b.texts} streaming={!!turn.streaming} />;
