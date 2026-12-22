@@ -9,6 +9,7 @@ import MediaToolCard from "./MediaToolCard";
 import DocumentToolCard from "./DocumentToolCard";
 import BackgroundTaskCard from "./BackgroundTaskCard";
 import ResearchCard from "./ResearchCard";
+import PlanCard from "./PlanCard";
 import { fmtTime } from "../lib/util";
 import { formatTaskDuration, hasTaskActivity, liveActivityCopy, turnDuration, turnStartMs } from "../lib/taskSummary";
 import { transcribeVoice, uploadFile, getFsTree, type CheckpointMeta, type FsNode } from "../api";
@@ -368,6 +369,7 @@ function AssistantView({
   return (
     <>
       {showElapsed && elapsed && <div className="msg__elapsed">已处理 {elapsed}</div>}
+      {turn.plan && <PlanCard plan={turn.plan} streaming={!!turn.streaming} />}
       {blocks.length > 0 && <div className="turn-steps">
       {blocks.map((b, i) => {
         if (b.type === "thought") return <ThoughtBlock key={i} texts={b.texts} streaming={!!turn.streaming} />;
@@ -434,7 +436,7 @@ function AssistantView({
       {turn.content ? (
         <Markdown>{turn.content}</Markdown>
       ) : (
-        turn.streaming && !turn.research && !live && (
+        turn.streaming && !turn.research && !turn.plan && !live && (
           <div className="answer" style={{ color: "var(--text-3)" }}>
             正在生成<span className="caret" />
           </div>

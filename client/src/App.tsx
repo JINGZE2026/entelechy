@@ -597,6 +597,33 @@ function Shell() {
             if (e.phase === "authorization") void refreshPendingApprovals();
           }
           break;
+        case "plan":
+          if (e.event === "plan_created" && e.plan) {
+            const plan = e.plan;
+            patchLast((t) => ({ ...t, plan }));
+          } else if (e.event === "plan_progress" && e.milestone_id) {
+            const mid = e.milestone_id;
+            const status = e.status as "done" | "blocked" | "skipped" | undefined;
+            const evidence = e.evidence;
+            patchLast((t) => {
+              if (!t.plan) return t;
+              return {
+                ...t,
+                plan: {
+                  ...t.plan,
+                  milestones: t.plan.milestones.map((m) =>
+                    m.id === mid
+                      ? { ...m, status: status || m.status, evidence: evidence ?? m.evidence }
+                      : m
+                  ),
+                },
+              };
+            });
+          } else if (e.event === "plan_gate") {
+            const gaps = e.gaps ?? [];
+            patchLast((t) => (t.plan ? { ...t, plan: { ...t.plan, gaps } } : t));
+          }
+          break;
         case "metrics":
           if (e.event === "context_compressed") {
             setRunMetrics((prev) => ({ ...(prev || {}), compressions: (prev?.compressions || 0) + 1 }));

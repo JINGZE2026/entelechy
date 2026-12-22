@@ -111,4 +111,16 @@ describe("turnsFromRuns", () => {
     expect(assistant.steps).toContainEqual({ kind: "observation", text: "approval_expired" });
     expect(assistant.steps).toContainEqual({ kind: "error", text: "user_cancelled" });
   });
+
+  it("carries the execution plan into the assistant turn", () => {
+    const plan = {
+      task_type: "research",
+      goal: "调研并产出带引用的报告",
+      milestones: [{ id: "m1", title: "真实检索", status: "done" as const, evidence: "8 个来源" }],
+      gaps: [],
+    };
+    const turns = turnsFromRuns([run({ plan })]);
+    expect(turns[1].plan).toEqual(plan);
+    expect(turnsFromRuns([run()])[1].plan).toBeUndefined();
+  });
 });

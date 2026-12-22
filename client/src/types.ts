@@ -11,6 +11,7 @@ export type StreamEventType =
   | "raw"
   | "phase"
   | "metrics"
+  | "plan"
   | "done";
 
 export type TaskPhase =
@@ -27,6 +28,27 @@ export type TaskPhase =
   | "cancelled"
   | "unknown"
   | "waiting";
+
+// C1: structured execution plan streamed via run.plan_created / plan_progress.
+export interface PlanMilestone {
+  id: string;
+  title: string;
+  actions?: string[];
+  deliverables?: string[];
+  acceptance?: string[];
+  status: "pending" | "done" | "blocked" | "skipped";
+  evidence?: string;
+}
+
+export interface TurnPlan {
+  task_type: string;
+  goal: string;
+  milestones: PlanMilestone[];
+  deliverables?: { name: string; kind?: string; path_hint?: string }[];
+  assumptions?: string[];
+  /** Acceptance gaps reported by the final verification gate (run.plan_gate). */
+  gaps?: string[];
+}
 
 export interface StreamEvent {
   type: StreamEventType;
@@ -62,6 +84,13 @@ export interface StreamEvent {
   ok?: boolean | null;
   // C5 deliverables (done event / history projection)
   deliverables?: string[] | { name?: string; path?: string; kind?: string; title?: string }[];
+  // C1 plan events
+  plan?: TurnPlan | null;
+  milestone_id?: string;
+  evidence?: string;
+  gaps?: string[];
+  attempt?: number;
+  reason?: string;
 }
 
 export interface SessionItem {
@@ -121,6 +150,7 @@ export interface SessionRunRecord {
   finished_at?: number | null;
   phase?: string | null;
   phase_history?: { phase: string; detail?: string; at?: string }[];
+  plan?: TurnPlan | null;
   tools: SessionRunTool[];
   approvals: SessionRunApproval[];
 }
@@ -246,6 +276,8 @@ export interface Turn {
     docx?: { filename?: string; url?: string };
     pptx?: { filename?: string; url?: string; slide_count?: number };
   } | null;
+  /** Inline execution-plan card (C1, rendered inside the chat flow). */
+  plan?: TurnPlan | null;
   /** Inline background-task card (rendered inside the chat flow). */
   bgTaskId?: string | null;
   /** Explicit task lifecycle state supplied by the streaming protocol. */
