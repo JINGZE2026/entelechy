@@ -1,0 +1,85 @@
+"""W24 frontend Phase 2: structured steps, clarification card, / and @, presets, browser sync."""
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "client" / "src"
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+class TestComposerAssistants:
+    def test_slash_commands_and_at_references(self):
+        chat = _read(SRC / "components" / "ChatPanel.tsx")
+        for marker in ("SLASH_COMMANDS", "/计划", "/调研", "/总结", "/任务", "/聊天", "/技能"):
+            assert marker in chat, marker
+        assert "composer__popover--slash" in chat and "composer__popover--at" in chat
+        assert "const applySlash =" in chat and "const applyAt =" in chat
+        assert "getFsTree(" in chat and "flattenFiles(" in chat
+        assert "applyAt(atItems[" in chat
+        assert 'aria-label="指令"' in chat and 'aria-label="引用"' in chat
+
+    def test_presets_switch_mode_and_permission(self):
+        chat = _read(SRC / "components" / "ChatPanel.tsx")
+        assert "type PresetId =" in chat
+        assert 'label: "标准"' in chat and 'label: "研究"' in chat and 'label: "代码"' in chat and 'label: "极简"' in chat
+        assert "composer__chip--preset" in chat
+        assert "const applyPreset =" in chat
+        assert 'onModeChange("chat")' in chat and 'onPermissionModeChange?.(id === "standard" ? "suggest" : "auto_edit")' in chat
+
+    def test_clarification_card_before_execution(self):
+        chat = _read(SRC / "components" / "ChatPanel.tsx")
+        assert "ClarifyState" in chat and "clarifyOptionsFor" in chat
+        assert "const openClarify =" in chat and "const sendClarified =" in chat
+        assert "clarify-card" in chat and "发送前澄清" in chat
+        assert "[澄清确认]" in chat
+        assert "composer__chip--clarify" in chat
+        assert "跳过确认，直接执行" in chat
+
+
+class TestStructuredMessageFlow:
+    def test_steps_wrapped_and_approval_hierarchy(self):
+        chat = _read(SRC / "components" / "ChatPanel.tsx")
+        assert 'className="turn-steps"' in chat
+        # v0.9.41: no task shell; WorkBuddy-style inline elapsed/live meta inside the message.
+        assert "msg__elapsed" in chat and "已处理" in chat
+        assert "ExecutionSummary" not in chat and "execution-summary" not in chat
+        assert '<button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>允许一次</button>' in chat
+        assert '<button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>拒绝</button>' in chat
+
+    def test_css_phase2_components(self):
+        css = _read(SRC / "styles" / "09-workbench.css")
+        for sel in (".turn-steps", ".clarify-card", ".clarify-option", ".composer__popover", ".monitor-summary"):
+            assert sel in css, sel
+
+
+class TestBrowserAndMonitorSync:
+    def test_browser_tool_opens_workbench(self):
+        card = _read(SRC / "components" / "BrowserToolCard.tsx")
+        assert "onOpenInWorkbench?: (url: string) => void;" in card
+        assert "在工作台打开" in card
+        chat = _read(SRC / "components" / "ChatPanel.tsx")
+        assert "onOpenInWorkbench={onOpenBrowser}" in chat
+        app = _read(SRC / "App.tsx")
+        hook = _read(SRC / "hooks" / "useWorkbench.ts")
+        assert "const openBrowserInWorkbench = useCallback" in hook
+        assert "setWorkbenchTab(\"browser\")" in hook
+        assert "onOpenBrowser={openBrowserInWorkbench}" in app
+        browser = _read(SRC / "components" / "InspectorBrowser.tsx")
+        assert "request?: { url: string; nonce: number } | null;" in browser
+        assert "External requests" in browser and "request?.nonce" in browser
+
+    def test_workbench_controlled_tab_and_monitor_summary(self):
+        status = _read(SRC / "components" / "StatusPanel.tsx")
+        assert "export type WorkbenchTab =" in status
+        assert "tab?: WorkbenchTab;" in status and "onTabChange?: (tab: WorkbenchTab) => void;" in status
+        assert "browserRequest?: { url: string; nonce: number } | null;" in status
+        assert "runSummary?:" in status and "monitor-summary" in status
+        assert "当前任务" in status and "待审批" in status
+        assert "<InspectorBrowser toast={toast} sessionId={sessionId} request={browserRequest} />" in status
+        app = _read(SRC / "App.tsx")
+        assert "const runSummary = {" in app
+        assert "tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary}" in app

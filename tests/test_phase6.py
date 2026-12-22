@@ -11,9 +11,48 @@ runner = CliRunner()
 
 
 class TestCLICommands:
-    def test_config_command_outputs_values(self):
+    def test_config_command_outputs_values(self, tmp_path):
         """Test that config command shows configuration values."""
-        result = runner.invoke(app, ["config"])
+        from entelechy.config import AgentConfig
+        import json
+
+        # Create a temporary config file with known values
+        config_path = tmp_path / "test_config.json"
+        config_data = {
+            "llm": {
+                "provider": "openai",
+                "model": "gpt-4o-mini",
+                "api_key": "test-key",
+                "base_url": "https://api.openai.com/v1",
+                "temperature": 0.7,
+                "max_tokens": 4096,
+                "timeout": 60.0,
+                "retries": 3,
+            },
+            "memory": {
+                "working_window": 10,
+                "db_path": str(tmp_path / "entelechy.db"),
+                "recall_top_k": 5,
+                "time_decay_hours": 168.0,
+            },
+            "evolution": {
+                "skill_dir": str(tmp_path / "skills"),
+                "complexity_threshold": 0.6,
+                "optimize_min_calls": 3,
+                "optimize_success_threshold": 0.8,
+            },
+            "tools": {
+                "default_timeout": 30.0,
+                "code_execute_timeout": 10.0,
+                "code_allowed_commands": ["python", "python3", "pip"],
+                "require_confirm_for": ["code_execute", "file_write", "file_delete"],
+            },
+            "log_level": "INFO",
+            "max_react_iterations": 15,
+        }
+        config_path.write_text(json.dumps(config_data), encoding="utf-8")
+
+        result = runner.invoke(app, ["config", "--config", str(config_path)])
         assert result.exit_code == 0
         assert "LLM" in result.output
         assert "Provider" in result.output
@@ -44,34 +83,63 @@ class TestCLICommands:
 
     def test_chat_command_rejects_without_api_key(self):
         """Test that chat exits gracefully when no API key is present."""
-        # Ensure no API key is in environment for this test
         import os
-        old_key = os.environ.pop("OPENAI_API_KEY", None)
-        old_anthropic = os.environ.pop("ANTHROPIC_API_KEY", None)
+        from entelechy.config import get_config_dir
+        # Ensure no API key is in environment and no cached config for this test
+        env_keys = [
+            "KIMI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+            "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "ZHIPU_API_KEY",
+            "AZURE_OPENAI_API_KEY", "MINIMAX_API_KEY", "ARK_API_KEY",
+        ]
+        saved = {}
+        for k in env_keys:
+            if k in os.environ:
+                saved[k] = os.environ.pop(k)
+        # Temporarily remove config file to force env-only lookup
+        config_path = get_config_dir() / "config.json"
+        old_config = None
+        if config_path.exists():
+            old_config = config_path.read_bytes()
+            config_path.unlink()
         try:
             result = runner.invoke(app, ["chat"])
             # Should exit with error due to missing API key
             assert result.exit_code != 0 or "No API key found" in result.output
         finally:
-            if old_key is not None:
-                os.environ["OPENAI_API_KEY"] = old_key
-            if old_anthropic is not None:
-                os.environ["ANTHROPIC_API_KEY"] = old_anthropic
+            for k, v in saved.items():
+                os.environ[k] = v
+            if old_config is not None:
+                config_path.write_bytes(old_config)
 
     def test_evolve_command_rejects_without_api_key(self):
         """Test that evolve exits gracefully when no API key is present."""
         import os
-        old_key = os.environ.pop("OPENAI_API_KEY", None)
-        old_anthropic = os.environ.pop("ANTHROPIC_API_KEY", None)
+        from entelechy.config import get_config_dir
+        # Clear all possible API key env vars
+        env_keys = [
+            "KIMI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+            "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "ZHIPU_API_KEY",
+            "AZURE_OPENAI_API_KEY", "MINIMAX_API_KEY", "ARK_API_KEY",
+        ]
+        saved = {}
+        for k in env_keys:
+            if k in os.environ:
+                saved[k] = os.environ.pop(k)
+        # Temporarily remove config file to ensure no cached API key
+        config_path = get_config_dir() / "config.json"
+        old_config = None
+        if config_path.exists():
+            old_config = config_path.read_bytes()
+            config_path.unlink()
         try:
             result = runner.invoke(app, ["evolve"])
             # Should exit with error due to missing API key
             assert result.exit_code != 0 or "No API key found" in result.output
         finally:
-            if old_key is not None:
-                os.environ["OPENAI_API_KEY"] = old_key
-            if old_anthropic is not None:
-                os.environ["ANTHROPIC_API_KEY"] = old_anthropic
+            for k, v in saved.items():
+                os.environ[k] = v
+            if old_config is not None:
+                config_path.write_bytes(old_config)
 
     def test_help_shows_all_commands(self):
         """Test that help text lists all expected commands."""

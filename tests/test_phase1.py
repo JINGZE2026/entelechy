@@ -22,10 +22,24 @@ class TestConfig:
         assert cfg.evolution.complexity_threshold == 0.6
 
     def test_config_from_env(self):
+        # Temporarily clear other env keys to isolate the test
+        other_keys = [
+            "KIMI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY",
+            "DASHSCOPE_API_KEY", "ZHIPU_API_KEY", "AZURE_OPENAI_API_KEY",
+            "MINIMAX_API_KEY", "ARK_API_KEY",
+        ]
+        saved: dict[str, str] = {}
+        for k in other_keys:
+            if k in os.environ:
+                saved[k] = os.environ.pop(k)
         os.environ["OPENAI_API_KEY"] = "test-key-123"
-        cfg = AgentConfig.from_env()
-        assert cfg.llm.api_key == "test-key-123"
-        del os.environ["OPENAI_API_KEY"]
+        try:
+            cfg = AgentConfig.from_env()
+            assert cfg.llm.api_key == "test-key-123"
+        finally:
+            del os.environ["OPENAI_API_KEY"]
+            for k, v in saved.items():
+                os.environ[k] = v
 
     def test_memory_config_validation(self):
         with pytest.raises(ValueError):

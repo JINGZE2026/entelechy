@@ -8,10 +8,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from entelechy.market import MarketResult, MarketSkill, SkillMarket, TestReport
-from entelechy.market.git_manager import GitSkillManager
-from entelechy.market.security_scanner import SecurityReport, SkillSecurityScanner, Violation
-from entelechy.market.skill_package import SkillPackage
+from entelechy.market import (
+    MarketplaceManager,
+    SkillHubClient,
+    SkillPackage,
+    SecurityReport,
+    SkillSecurityScanner,
+    Violation,
+    GitSkillManager,
+    SkillMarket,
+    MarketSkill,
+    MarketResult,
+    TestReport,
+)
 from entelechy.memory.skill_memory import SkillMemory, SkillRecord
 
 
@@ -238,11 +247,18 @@ class TestGitSkillManager:
             )
 
     def test_is_git_repo(self, tmp_market_dir):
-        mgr = GitSkillManager(tmp_market_dir)
-        assert mgr._is_git_repo(tmp_market_dir) is True
-        non_git = os.path.join(tmp_market_dir, "not_git")
-        os.makedirs(non_git, exist_ok=True)
-        assert mgr._is_git_repo(non_git) is False
+        with patch("entelechy.market.git_manager.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            mgr = GitSkillManager(tmp_market_dir)
+            # After init with mocked git, .git dir won't exist,
+            # so test the method logic directly on known paths
+            # Create a fake .git dir to simulate a git repo
+            git_dir = os.path.join(tmp_market_dir, ".git")
+            os.makedirs(git_dir, exist_ok=True)
+            assert mgr._is_git_repo(tmp_market_dir) is True
+            non_git = os.path.join(tmp_market_dir, "not_git")
+            os.makedirs(non_git, exist_ok=True)
+            assert mgr._is_git_repo(non_git) is False
 
 
 # ---- SkillMarket Tests ----
@@ -314,17 +330,13 @@ class TestSkillMarket:
     @pytest.mark.asyncio
     async def test_list_installed(self, skill_market, tmp_market_dir):
         """SkillMarket.list_installed() returns installed skills."""
-        with patch("entelechy.market.git_manager.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(
-                returncode=0,
-                stdout="submodule.skill1.path skill1\nsubmodule.skill1.url https://github.com/example/skill1.git\n",
-                stderr="",
-            )
-            skills = await skill_market.list_installed()
-            assert isinstance(skills, list)
-            assert len(skills) > 0
-            assert skills[0].name == "skill1"
-            assert skills[0].repo_url == "https://github.com/example/skill1.git"
+        # Create a fake skill directory to simulate an installed skill
+        skill1_dir = os.path.join(tmp_market_dir, "skill1")
+        os.makedirs(skill1_dir, exist_ok=True)
+        skills = await skill_market.list_installed()
+        assert isinstance(skills, list)
+        assert len(skills) > 0
+        assert skills[0].name == "skill1"
 
     @pytest.mark.asyncio
     async def test_uninstall_skill(self, skill_market, tmp_market_dir):

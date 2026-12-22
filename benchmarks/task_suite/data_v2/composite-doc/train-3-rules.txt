@@ -1,0 +1,3 @@
+Category A: 14% off the list price.
+Category B: 10% off the list price.
+Category C: no discount (full price).

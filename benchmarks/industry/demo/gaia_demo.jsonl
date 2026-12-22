@@ -1,0 +1,3 @@
+{"task_id": "demo-gaia-001", "question": "A train departs station A at 09:15 and arrives at station B at 11:05 the same morning. How many minutes does the journey take?", "answer": "110", "level": 1, "demo": true}
+{"task_id": "demo-gaia-002", "question": "Alice is twice as old as Bob. In 6 years, Alice will be 1.5 times as old as Bob. How old is Alice now? Answer with just the number.", "answer": "12", "level": 2, "demo": true}
+{"task_id": "demo-gaia-003", "question": "What is the first digit of the decimal expansion of the fraction 22/7? Answer with a single digit.", "answer": "3", "level": 1, "demo": true}

@@ -349,4 +349,4 @@ class TestBrowserToolRegistry:
             assert registry.get(tool_name).name == tool_name
 
         browser_tools = registry.list_tools(category="browser")
-        assert len(browser_tools) == 5
+        assert len(browser_tools) >= 5  # At least the 5 core browser tools

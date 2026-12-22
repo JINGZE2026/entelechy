@@ -6,9 +6,10 @@ import pytest
 from unittest.mock import AsyncMock
 
 from entelechy.config import EvolutionConfig
-from entelechy.core.agent import AgentResult
+from entelechy.core.result import AgentResult
 from entelechy.evolution.skill_extractor import SkillExtractor
 from entelechy.evolution.reflection_engine import ReflectionEngine
+from entelechy.evolution.promotion_gate import SkillCandidate
 from entelechy.memory.episodic_store import EpisodicStore
 from entelechy.memory.skill_memory import SkillMemory
 from entelechy.models.llm_adapter import LLMAdapter, LLMResponse
@@ -143,13 +144,13 @@ class TestSkillExtractor:
         assert record is not None
         assert record.name == "research-python-async-patterns"
         assert "Description" in record.content
-        assert record.metadata["source_query"] == "Research Python async patterns"
-        assert record.metadata["tool_count"] == 1
+        assert isinstance(record, SkillCandidate)
+        assert "web_search" in record.tools
 
-        # Verify it was persisted
+        # Legacy Markdown extraction is isolated: it must not become an
+        # active skill before passing the promotion gate.
         read = tmp_skill_memory.read_skill(record.name)
-        assert read is not None
-        assert read.content == record.content
+        assert read is None
 
     @pytest.mark.asyncio
     async def test_extract_handles_code_fences(
@@ -411,7 +412,9 @@ class TestIntegration:
         assert record is not None
         assert "web_search" in record.content
         assert "file_read" in record.content
+        assert isinstance(record, SkillCandidate)
 
-        # Verify persistence
+        # Legacy Markdown extraction stays isolated until evidence-backed
+        # promotion; it must not appear as an active skill.
         skills = tmp_skill_memory.list_skills()
-        assert any(s.name == record.name for s in skills)
+        assert all(s.name != record.name for s in skills)

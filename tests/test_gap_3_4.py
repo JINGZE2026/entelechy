@@ -52,7 +52,7 @@ class TestMCPClient:
         ])
         transport = _mock_mcp_transport(resp, {})
         client = MCPClient("http://localhost:8080")
-        client._client = httpx.AsyncClient(transport=transport)
+        client._client = httpx.AsyncClient(transport=transport, base_url="http://localhost:8080")
 
         tools = await client.list_tools()
         assert len(tools) == 1
@@ -64,7 +64,7 @@ class TestMCPClient:
         resp = _build_mcp_call_response(result={"value": 42})
         transport = _mock_mcp_transport({}, resp)
         client = MCPClient("http://localhost:8080")
-        client._client = httpx.AsyncClient(transport=transport)
+        client._client = httpx.AsyncClient(transport=transport, base_url="http://localhost:8080")
 
         result = await client.call_tool("calculator", {"a": 1, "b": 2})
         assert result["success"] is True
@@ -76,7 +76,7 @@ class TestMCPClient:
         resp = _build_mcp_call_response(error={"code": -32600, "message": "Invalid request"})
         transport = _mock_mcp_transport({}, resp)
         client = MCPClient("http://localhost:8080")
-        client._client = httpx.AsyncClient(transport=transport)
+        client._client = httpx.AsyncClient(transport=transport, base_url="http://localhost:8080")
 
         result = await client.call_tool("calculator", {"a": 1})
         assert result["success"] is False
@@ -125,7 +125,7 @@ class TestMCPAdapter:
         ])
         transport = _mock_mcp_transport(resp, {})
         client = MCPClient("http://localhost:8080")
-        client._client = httpx.AsyncClient(transport=transport)
+        client._client = httpx.AsyncClient(transport=transport, base_url="http://localhost:8080")
 
         config = AgentConfig()
         registry = ToolRegistry(config.tools)
@@ -152,7 +152,7 @@ class TestMCPAdapter:
         ])
         transport = _mock_mcp_transport(list_resp, call_resp)
         client = MCPClient("http://localhost:8080")
-        client._client = httpx.AsyncClient(transport=transport)
+        client._client = httpx.AsyncClient(transport=transport, base_url="http://localhost:8080")
 
         config = AgentConfig()
         registry = ToolRegistry(config.tools)

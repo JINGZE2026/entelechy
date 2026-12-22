@@ -1,0 +1,1 @@
+Quarterly sales report. The recorded daily figures (in units) were 33, 88, 55, 36, 68, 97, 1 respectively. All figures are whole numbers; ignore any non-numeric words in this report.

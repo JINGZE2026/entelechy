@@ -1,0 +1,14 @@
+# monthly sales report
+id,category,price,qty,note
+1,A,59,6,n1
+# weekend batch (ignore)
+2,A,35,2,n2
+3,A,32,,n3
+4,B,44,4,n4
+5,B,40,8,n5
+# weekend batch (ignore)
+6,B,33,5,n6
+7,B,N/A,1,n7
+8,C,51,7,n8
+9,C,50,1,n9
+10,C,36,N/A,n10

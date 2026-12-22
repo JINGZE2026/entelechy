@@ -1,0 +1,4 @@
+Rules:
+Category A (item1, item2): 20% off the list price.
+Category B (item3): no discount.
+Any item whose line total (qty x price, BEFORE discount) exceeds $20 pays 5% tax on its discounted total; others pay no tax.

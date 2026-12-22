@@ -6,7 +6,8 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import AgentResult, ReActAgent
+from entelechy.core.result import AgentResult
+from entelechy.core.agent import ReActAgent
 from entelechy.core.executor import ExecutionResult, Executor
 from entelechy.core.planner import PlanResult, Planner
 from entelechy.models.llm_adapter import LLMAdapter, LLMResponse
@@ -187,7 +188,11 @@ class TestReActAgent:
         mock_resp = LLMResponse(
             content='Thought: I need to do something.\nAction: ```json\n{"tool": "web_search", "arguments": {"query": "test"}}\n```'
         )
-        with patch.object(agent.llm, "chat", new=AsyncMock(return_value=mock_resp)):
+        mock_exec = AsyncMock(return_value=ExecutionResult(
+            success=True, output={"results": []}, tool_used="web_search", error=None,
+        ))
+        with patch.object(agent.llm, "chat", new=AsyncMock(return_value=mock_resp)), \
+                patch.object(agent.executor, "execute_step", new=mock_exec):
             result = await agent.run("Endless task")
             assert result.iterations == 2
             assert "Maximum iterations" in result.answer
