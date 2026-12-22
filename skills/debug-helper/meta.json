@@ -1,0 +1,13 @@
+{
+  "name": "debug-helper",
+  "version": "1.0.0",
+  "description": "调试助手，帮助诊断和修复程序错误",
+  "tags": ["debug", "troubleshooting", "error", "fix"],
+  "author": "Entelechy Team",
+  "source": "skillhub.cn",
+  "use_count": 0,
+  "success_rate": 1.0,
+  "created_at": "2026-07-04T00:00:00Z",
+  "updated_at": "2026-07-04T00:00:00Z",
+  "builtin": true
+}

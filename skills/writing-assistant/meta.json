@@ -1,0 +1,13 @@
+{
+  "name": "writing-assistant",
+  "version": "1.0.0",
+  "description": "写作辅助助手，帮助撰写、润色、改写各类文本",
+  "tags": ["writing", "assistant", "content", "editing"],
+  "author": "Entelechy Team",
+  "source": "skillhub.cn",
+  "use_count": 0,
+  "success_rate": 1.0,
+  "created_at": "2026-07-04T00:00:00Z",
+  "updated_at": "2026-07-04T00:00:00Z",
+  "builtin": true
+}

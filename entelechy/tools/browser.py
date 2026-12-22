@@ -10,6 +10,8 @@ from typing import Any
 import httpx
 from bs4 import BeautifulSoup
 
+from entelechy.security.browser_policy import browser_permission_blocked, check_browser_url
+
 logger = logging.getLogger(__name__)
 
 WEBBRIDGE_URL = "http://127.0.0.1:10086/command"
@@ -28,7 +30,7 @@ def _is_webbridge_available() -> bool:
 async def _webbridge_command(action: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send a CDP-style command to Kimi WebBridge."""
     payload = {"action": action, "args": args or {}}
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=30.0, headers={"Accept-Encoding": "identity"}) as client:
         resp = await client.post(WEBBRIDGE_URL, json=payload)
         resp.raise_for_status()
         return resp.json()
@@ -43,7 +45,7 @@ async def _fallback_fetch(url: str) -> dict[str, Any]:
             "Chrome/120.0.0.0 Safari/537.36"
         ),
     }
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers={"Accept-Encoding": "identity"}) as client:
         resp = await client.get(url, headers=headers)
         resp.raise_for_status()
         html = resp.text
@@ -76,6 +78,9 @@ async def browser_navigate(
     Returns:
         Dict with page info.
     """
+    denial = check_browser_url(url)
+    if denial:
+        return {"success": False, "blocked": True, "error": denial}
     if _is_webbridge_available():
         try:
             result = await _webbridge_command("navigate", {"url": url})
@@ -102,6 +107,9 @@ async def browser_click(
     Returns:
         Dict with success status.
     """
+    denial = browser_permission_blocked("click")
+    if denial:
+        return {"success": False, "blocked": True, "error": denial}
     if _is_webbridge_available():
         try:
             result = await _webbridge_command("click", {"selector": selector})
@@ -133,6 +141,9 @@ async def browser_fill(
     Returns:
         Dict with success status.
     """
+    denial = browser_permission_blocked("fill")
+    if denial:
+        return {"success": False, "blocked": True, "error": denial}
     if _is_webbridge_available():
         try:
             result = await _webbridge_command("fill", {"selector": selector, "value": value})
@@ -221,10 +232,26 @@ async def browser_extract(
     # Fallback: extract from the last navigated URL stored in context or do a generic empty extraction
     last_url = (context or {}).get("last_url", "")
     if last_url:
+        denial = check_browser_url(last_url)
+        if denial:
+            return {"success": False, "blocked": True, "error": denial}
         data = await _fallback_fetch(last_url)
         return {"success": True, **data}
 
     return {
         "success": False,
         "error": "No page loaded. Call browser_navigate first.",
+    }
+
+
+async def browser_close(context: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Close the current browser session.
+
+    WebBridge is a connectionless CDP proxy, so there is nothing to tear down
+    beyond releasing the local httpx pool. Returns a status object.
+    """
+    return {
+        "success": True,
+        "closed": True,
+        "note": "WebBridge is connectionless; no persistent session to close.",
     }

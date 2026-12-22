@@ -28,7 +28,7 @@ class GitSkillManager:
                     text=True,
                     check=True,
                 )
-                logger.info("Initialized git repo in %s", self.market_dir)
+                logger.debug("Initialized git repo in %s", self.market_dir)
             except Exception as exc:
                 logger.error("Failed to init git repo: %s", exc)
 

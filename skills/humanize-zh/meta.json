@@ -1,0 +1,13 @@
+{
+  "name": "humanize-zh",
+  "version": "1.0.0",
+  "description": "检测并去除中文文本中的AI写作痕迹",
+  "tags": ["writing", "chinese", "ai-detection", "humanize"],
+  "author": "Entelechy Team",
+  "source": "skillhub.cn",
+  "use_count": 0,
+  "success_rate": 1.0,
+  "created_at": "2026-07-04T00:00:00Z",
+  "updated_at": "2026-07-04T00:00:00Z",
+  "builtin": true
+}
