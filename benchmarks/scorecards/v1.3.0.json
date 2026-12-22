@@ -1,0 +1,321 @@
+{
+  "meta": {
+    "label": "1.3.0",
+    "suite": "capability_v1",
+    "version": "1.2.0",
+    "git_commit": "8778c11",
+    "model": "dots3-note-prev",
+    "provider": "dots",
+    "started_at": "2026-12-23T01:43:15+0800",
+    "finished_at": "2026-12-23T02:39:15+0800",
+    "overall_score": 0.927
+  },
+  "tasks": [
+    {
+      "id": "research_rag",
+      "domain": "research",
+      "status": "budget_exceeded",
+      "error": "budget_exceeded: max_iterations reached (30/30)",
+      "elapsed_s": 1281.8,
+      "iterations": 30,
+      "tool_calls": 42,
+      "approval_interventions": 13,
+      "total_tokens": 33437,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "RAG_2024_2026_研究报告.md"
+        },
+        {
+          "check": "min_chars",
+          "passed": true,
+          "detail": "chars=4854"
+        },
+        {
+          "check": "min_citation_markers",
+          "passed": true,
+          "detail": "markers=27"
+        },
+        {
+          "check": "min_sections",
+          "passed": true,
+          "detail": "sections=20"
+        },
+        {
+          "check": "min_reference_links",
+          "passed": false,
+          "detail": "links=4"
+        }
+      ],
+      "checks_passed": 4,
+      "checks_total": 5,
+      "score": 0.8,
+      "deliverables": [],
+      "workspace_files": [
+        "RAG_2024_2026_研究报告.md",
+        "check_report.py"
+      ],
+      "answer_excerpt": "",
+      "workspace": null
+    },
+    {
+      "id": "data_sales",
+      "domain": "data",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 252.6,
+      "iterations": 22,
+      "tool_calls": 21,
+      "approval_interventions": 8,
+      "total_tokens": 79300,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "sales_analysis_report.md"
+        },
+        {
+          "check": "png_exists",
+          "passed": true,
+          "detail": "sales_analysis.png"
+        },
+        {
+          "check": "mention:2025-07",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华南",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华东",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "total_revenue",
+          "passed": false,
+          "detail": "target=12928714.54"
+        }
+      ],
+      "checks_passed": 5,
+      "checks_total": 6,
+      "score": 0.833,
+      "deliverables": [],
+      "workspace_files": [
+        "analysis_stats.json",
+        "sales_analysis.png",
+        "sales_analysis_report.md",
+        "stats.txt"
+      ],
+      "answer_excerpt": "所有里程碑已完成。以下是最终交付摘要：\n\n---\n\n## 交付物\n\n| 文件 | 路径 | 说明 |\n|------|------|------|\n| 销售数据分析图表 | `sales_analysis.png` | 月度趋势折线图 + 区域/产品柱状图 |\n| 中文 Markdown 报告 | `sales_analysis_report.md` | 四部分结论，每部分有具体数字支撑 |\n\n---\n\n## 核心发现\n\n**趋势**：2025 年总 revenue 7,123,884.81 元，同比增长 **22.7%**；units 同比增长 **22.8%**。\n\n**季节性**：7 月为全年 revenue 峰值（月均 139,326.59 元），1 月为谷值（月均 61,848.67 元），峰谷比 **2.25:1**。\n\n**区域差异**：华东（月均 115,306.50 元）> 华北（82,988.20 元）> 华南（71,053.52 元），华东是华南的 **1.62 倍**。\n\n**产品差异**：产品 A（月均 110,803.89 元）是产品 B（68,761.59 元）的 **1.61 倍**。\n\n**异常点（重点）**：\n- **2025 年 7 月华南区域**出现极端异常\n- 华南 A：revenue=**332,775.33 元**，Z-score=**",
+      "workspace": null
+    },
+    {
+      "id": "app_todo",
+      "domain": "app",
+      "status": "budget_exceeded",
+      "error": "budget_exceeded: max_iterations reached (30/30)",
+      "elapsed_s": 528.8,
+      "iterations": 30,
+      "tool_calls": 30,
+      "approval_interventions": 20,
+      "total_tokens": 28581,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "todo.html"
+        },
+        {
+          "check": "contain:localStorage",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:add",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:delete",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:filter",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:complete",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "todo.html"
+      ],
+      "answer_excerpt": "",
+      "workspace": null
+    },
+    {
+      "id": "paper_rag",
+      "domain": "paper",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 1099.0,
+      "iterations": 20,
+      "tool_calls": 24,
+      "approval_interventions": 5,
+      "total_tokens": 128703,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "paper.docx; rag_enterprise_qa_reliability.docx"
+        },
+        {
+          "check": "section:摘要",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:引言",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:相关工作",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:方法",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:实验",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:结论",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:参考文献",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "min_chars",
+          "passed": true,
+          "detail": "chars=7641"
+        },
+        {
+          "check": "min_references",
+          "passed": true,
+          "detail": "refs=10"
+        },
+        {
+          "check": "has_table",
+          "passed": true,
+          "detail": "tables=3"
+        }
+      ],
+      "checks_passed": 11,
+      "checks_total": 11,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "paper.docx",
+        "rag_enterprise_qa_reliability.docx"
+      ],
+      "answer_excerpt": "论文初稿已完成，全部5个里程碑均标记为完成。\n\n## 交付物\n\n**文件路径：** `rag_enterprise_qa_reliability.docx`（工作区根目录）\n\n## 验收情况\n\n| 项目 | 状态 |\n|------|------|\n| 8个章节齐全（摘要/关键词/引言/相关工作/方法/实验与分析/结论/参考文献） | ✅ |\n| 参考文献10条，格式统一（GB/T 7714-2015） | ✅ |\n| 正文约7,600字符（>4,000字要求） | ✅ |\n| 实验数据表格3个（含模拟数据标注） | ✅ |\n| `[n]` 引注与文献列表一致 | ✅ |\n\n## 关键发现（模拟实验）\n\n- **混合检索 + 多查询融合生成**：回答可靠性最高（0.758），较纯生成式方案提升约35%\n- **向量语义检索**：检索准确率最优（平均0.800），但需配合重排序才能转化为可靠性优势\n- **重排序策略**：当前实验中未显著提升可靠性（可能与领域适应性不足有关）\n- **响应时间**：与用户满意度呈倒U型关系，建议控制在3秒以内\n\n---\n**质量自检报告**（paper，6/6 项通过，得分 1.00）\n- ✅ 论文文件已落盘（docx/md）：rag_enterprise_qa_reliability.docx\n- ✅ 结构完整（摘要/关键词/引言/相关工作 等章节",
+      "workspace": null
+    },
+    {
+      "id": "ppt_review",
+      "domain": "ppt",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 197.6,
+      "iterations": 11,
+      "tool_calls": 17,
+      "approval_interventions": 4,
+      "total_tokens": 85460,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "meeting_notes.pptx; 星澜科技_2026_Q3_经营复盘.pptx"
+        },
+        {
+          "check": "slide_range",
+          "passed": true,
+          "detail": "slides=18"
+        },
+        {
+          "check": "mention:4,860",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:91.2",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:5,800",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "chart_or_table",
+          "passed": true,
+          "detail": "chart=True table=True picture=False"
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [
+        {
+          "name": "meeting_notes.pptx",
+          "title": "meeting_notes",
+          "path": "/private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_ppt_review_9uy0ywdd/workspace/meeting_notes.pptx",
+          "kind": "pptx",
+          "artifact_id": "art_145feefcb2cd4e64"
+        },
+        {
+          "name": "星澜科技_2026_Q3_经营复盘.pptx",
+          "title": "星澜科技_2026_Q3_经营复盘",
+          "path": "/private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_ppt_review_9uy0ywdd/workspace/星澜科技_2026_Q3_经营复盘.pptx",
+          "kind": "pptx",
+          "artifact_id": "art_959f646099684421"
+        }
+      ],
+      "workspace_files": [
+        "meeting_notes.pptx",
+        "星澜科技_2026_Q3_经营复盘.pptx"
+      ],
+      "answer_excerpt": "全部里程碑已完成，PPT 已生成并导出到工作区。\n\n## 交付成果\n\n**文件：`meeting_notes.pptx`**（工作区根目录）\n- 页数：18 页（1 封面 + 17 内容页）\n- 大小：84,252 字节\n- 校验：`verified_success: true`，全部检查项通过\n\n## 页面结构\n\n| 页码 | 标题 | 版式 | 出处标注 |\n|---|---|---|---|\n| 1 | 封面（自动生成） | — | — |\n| 2 | 目录 | agenda | — |\n| 3 | Q3 核心经营数据 | kpi（6 项指标） | 财务部口径，已审计 |\n| 4 | 营收增长分析 | **chart 柱状图** | 财务部 |\n| 5 | 产品线：星澜知识库 | cards（4 卡片） | 产品部 |\n| 6 | 产品线：星澜流程助手 | cards（4 卡片） | 产品部 |\n| 7 | 客户支持与服务提升 | kpi | 产品部 |\n| 8 | 市场与销售：线索来源 | **chart 饼图** | 市场部 |\n| 9 | 市场与销售：区域分布 | table | 市场部 |\n| 10 | 问题与风险 | bullets | 全员讨论 |\n| 11 | 风险应对策略 | steps | 投票通过 |\n| 12 | Q4 决议：招聘与产品聚焦 | bull",
+      "workspace": null
+    }
+  ]
+}

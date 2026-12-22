@@ -34,7 +34,7 @@ def _configure_matplotlib_cache() -> None:
 
 _configure_matplotlib_cache()
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 __author__ = "丝路新途团队"
 __description__ = "Entelechy - The Self-Evolving AI Agent"
 

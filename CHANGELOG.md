@@ -2,6 +2,27 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.3.0] - 2026-12-23
+### 使用顺畅：C5 只读工具并行 + C6 主路径模型降级/轻任务路由 + C7 Goal 断点续跑 + 收尾护栏
+- **C5 只读工具并行（`entelechy/core/runner.py`）**：新增 `_PARALLEL_READONLY_TOOLS` 白名单（web_search/web_fetch/web_extract_structured/file_read/read_file/file_list/get_file_info/get_directory_tree/analyze_spreadsheet/process_document/git_*/memory_search/skill_*/json_query/csv_to_json/yaml_to_json 等）；同一批模型调用内连续只读调用并发执行（默认 4 路，`parallel_readonly_limit` 可配，`enable_parallel_readonly` 开关），结果按批次原始顺序汇总，RunStore 事件由单一写入锁保证序号单调；写工具（file_write/shell_execute/browser_navigate/code_execute/生成类）与需审批项保持串行并切断并发组。
+- **C6 主路径模型降级与轻任务路由（`entelechy/core/model_gateway.py`、`entelechy/api_server.py`、`entelechy/config.py`）**：新增 `FallbackModelGateway`：主模型失败（非长度截断）自动按顺序降级到其他健康 profile，返回响应标注 `fallback_from`/`fallback_model`，Runner 落库 `run.model_fallback` 事件并写入 `model.response.model_info` 与 `run.progress`；`routing.auto_fallback`（默认 True）与 `routing.light_profile` 配置；任务规划 `generate_plan` 与上下文摘要 `_summarize_complete` 通过 `light_complete` 路由到便宜模型（失败回落主链路）；长度截断错误不触发降级，保留 Runner 分块恢复语义。
+- **C7 Goal 持久化断点续跑（`entelechy/core/goal_store.py`、`api_server.py`、前端）**：与 RunStore 同库新增 `agent_goals` 表（目标/任务/类型/状态/里程碑/进度/工作区/续跑次数）；Runner 在 run 启动、计划创建、进度汇报、暂停、等待审批、成功、失败/预算超限时同步 goal；`RunStore.resume_run` 支持 `budget_exceeded` 回到队列续跑同一 run；新增 `GET /goals`（`resumable_only`）与 `POST /goals/{goal_id}/resume`（暂停/预算超限复用原 run；失败/中断新建「继续上次未完成的任务」run，携带已完成里程碑、未满足验收项与已有交付物；已完成返回 409）；前端启动与完成时查询可续跑 goal，在聊天区展示「上次任务未完成 · 继续上次任务」横幅（`app.resumeGoal.*` 3 键 + `app.toast.goalResumed`），点击恢复会话并跟随 SSE。
+- **收尾护栏（解决 1.2.0 基准短板）**：检索/取证硬性配额 `hard_retrieval_quota`（默认自动 `max(4, max_tool_calls//3)`，`retrieval_tool_cap` 可覆写）：超配额或工具预算告急时直接拒绝继续检索（不消耗连续失败预算）并提示转入产出；计划验收门与 rubric 门在轮次/工具余量 ≤2 时不再拦回修复，改为如实交付并附质量报告；resume 后从已落库 `run.plan_gate`/`run.rubric_gate` 事件恢复修复次数，避免审批/暂停后无限重试。
+- **测试**：新增 `tests/test_w61_parallel_readonly.py` 5 项（4 路并发耗时、写工具切断并发组、limit=1 串行、白名单判定、配置读取）、`tests/test_w62_model_fallback.py` 11 项（降级切换/成功不降级/全失败/截断不降级/轻任务路由/规划器走 light/适配器包装/Runner trace/摘要走 light/`_select_runner_gateway` 组装）、`tests/test_w63_goal_resume.py` 7 项（完成 goal 持久化、budget_exceeded 可续跑并成功、计划事件派生进度、同 run 更新、API 列表/同 run 续跑/新建续跑 run/已完成 409）、`tests/test_w68_budget_guards.py` 6 项（硬配额拦截并提示产出、关闭配额、自动配额、计划/rubric 门余量护栏、resume 恢复修复次数）；后端全量 **1988 passed / 2 skipped**（1,990 collected）；前端 Vitest 16 文件 58 用例、typecheck、ESLint 0/0、build、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`（diff 0.0001）。
+- **验证（1.2.0 → 1.3.0 五基准实跑，dots3-note-prev，隔离配置，git `8778c11`）**：overall **0.800 → 0.927**；数据见 `benchmarks/scorecards/v1.3.0.json`：
+
+| 任务 | 1.2.0 | 1.3.0 |
+|---|---|---|
+| research_rag | budget_exceeded 0/1（0.0），987.3s，58 次工具（无交付物） | budget_exceeded 4/5（0.8），1281.8s，42 次工具（产出 4,854 字报告/27 引注/20 章节，仅来源链接 4<5） |
+| data_sales | succeeded 6/6（1.0），233.6s，15 次工具 | succeeded 5/6（0.833），252.6s，21 次工具（总营收数字未命中） |
+| app_todo | succeeded 6/6（1.0），166.9s，11 次工具 | budget_exceeded（max_iterations 30/30）6/6（1.0），528.8s，30 次工具 |
+| paper_rag | budget_exceeded（30/30）11/11（1.0），1532.3s，37 次工具 | **succeeded 11/11（1.0）**，1099.0s，24 次工具（首次正常收尾） |
+| ppt_review | succeeded 6/6（1.0），596.4s，32 次工具 | succeeded 6/6（1.0），197.6s，17 次工具（耗时 -67%） |
+
+  如实说明：paper_rag 首次从预算耗尽变为正常收尾且 11/11；research_rag 恢复交付物（0/1→4/5，硬性配额生效）；ppt_review 耗时下降 67%；overall 0.800→0.927。未达标项：research_rag 仍 30/30 轮耗尽且来源链接仅 4 条（要求 5）、data_sales 总营收未命中、app_todo 因多轮审批/修复仍 30/30 耗尽；G15 的「研究时延 ↓30%」未达成（research_rag 耗时 987s→1282s），模型降级与断点续跑以契约测试验证（未做真实断供注入实跑）。
+- **发布**：`scripts/release.sh --version 1.3.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.3.0；`/health` 返回 degraded/needs_setup（本机 provider=kimi 无密钥，属配置态；database healthy）。
+- **说明**：1.3.0 代码基线已包含第 4 批领域纵深模块（C8–C12），其功能与验收见 1.4.0 条目。
+
 ## [1.2.0] - 2026-12-23
 ### 产出质量：C3 分域质量 rubric 验证-修复闭环 + C4 里程碑进度与执行报告
 - **C3 分域质量 rubric（`entelechy/core/quality_rubric.py`）**：新增 `RubricItem`/`RubricReport`/`evaluate_rubric`（六域 research/data/app/paper/ppt/general 确定性检查；LLM 评审 `llm_quality_review` 可选辅助，`rubric_llm_review` 默认关闭）：研究（交付物/字数/章节/[n] 引注/来源链接/引用可溯源/时效标注）、数据（报告/图表/数字支撑/统计表述/异常点/可复现分析）、应用（入口/核心逻辑/持久化/冒烟验证/无失败信号）、论文（结构/字数/参考文献/引注一致/数据表格）、PPT（页数范围/图表/版式密度审计/数据落地）、通用（交付文件/回答/无失败信号）。
