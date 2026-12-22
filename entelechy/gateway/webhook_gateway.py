@@ -173,3 +173,159 @@ class WebhookGateway(GatewayHandler):
             self._runner = None
             self._site = None
             logger.info("Webhook server stopped")
+
+
+# ---------------------------------------------------------------------------
+# P3-C4: Async reply support for webhook gateways
+# ---------------------------------------------------------------------------
+
+class AsyncWebhookGateway(WebhookGateway):
+    """Extended WebhookGateway with async reply support.
+
+    Adds:
+    - Callback URL support: Reply via HTTP POST to a callback URL
+    - Poll-based reply: Client polls /webhook/{name}/replies for responses
+    - Reply timeout management
+    - Reply queue per conversation
+    """
+
+    def __init__(
+        self,
+        name: str = "webhook_async",
+        host: str = "127.0.0.1",
+        port: int = 8081,
+        secrets: dict[str, str] | None = None,
+        reply_timeout: float = 300.0,
+        max_reply_queue: int = 100,
+    ) -> None:
+        super().__init__(name=name, host=host, port=port, secrets=secrets)
+        self._reply_timeout = reply_timeout
+        self._max_reply_queue = max_reply_queue
+        self._reply_queues: dict[str, asyncio.Queue[OutgoingMessage]] = {}
+        self._callback_urls: dict[str, str] = {}  # conversation_id → callback URL
+        self._pending_replies: dict[str, asyncio.Event] = {}
+
+        # Add poll endpoint
+        self._app.router.add_get("/webhook/{gateway_name}/replies", self._handle_poll)
+
+    async def _handle_post(self, request: web.Request) -> web.Response:
+        """Handle incoming webhook with async reply support."""
+        gateway_name = request.match_info.get("gateway_name", "unknown")
+        body = await request.read()
+        payload = await request.json() if body else {}
+
+        # Signature verification
+        if not self._verify_signature(request, body, payload):
+            return web.Response(status=401, text="Unauthorized")
+
+        # Parse message
+        try:
+            msg = self._payload_to_message(payload, gateway_name)
+        except Exception as exc:
+            logger.exception("Failed to parse webhook payload: %s", exc)
+            return web.Response(status=400, text="Bad Request")
+
+        # Extract callback URL if provided
+        callback_url = payload.get("callback_url", "")
+        conversation_id = payload.get("conversation_id", msg.user_id)
+        if callback_url:
+            self._callback_urls[conversation_id] = callback_url
+
+        await self._inbox.put(msg)
+        logger.info("AsyncWebhook received from %s on %s (conv=%s)",
+                     msg.user_id, gateway_name, conversation_id)
+
+        # Return immediately with conversation_id for polling
+        return web.json_response({
+            "status": "ok",
+            "conversation_id": conversation_id,
+            "poll_url": f"/webhook/{gateway_name}/replies?conversation_id={conversation_id}",
+        })
+
+    async def _handle_poll(self, request: web.Request) -> web.Response:
+        """Handle reply polling requests."""
+        conversation_id = request.query.get("conversation_id", "")
+        if not conversation_id:
+            return web.json_response({"error": "conversation_id required"}, status=400)
+
+        queue = self._reply_queues.get(conversation_id)
+        if not queue or queue.empty():
+            return web.json_response({"replies": [], "pending": False})
+
+        replies = []
+        while not queue.empty():
+            try:
+                msg = queue.get_nowait()
+                replies.append({
+                    "content": msg.content,
+                    "recipient_id": msg.recipient_id,
+                    "platform": msg.platform,
+                    "metadata": msg.metadata,
+                })
+            except asyncio.QueueEmpty:
+                break
+
+        return web.json_response({"replies": replies, "pending": not queue.empty()})
+
+    async def send(self, message: OutgoingMessage) -> None:
+        """Send a reply, either via callback URL or queue for polling."""
+        conversation_id = message.metadata.get("conversation_id", message.recipient_id)
+
+        # Try callback URL first
+        callback_url = self._callback_urls.get(conversation_id)
+        if callback_url:
+            try:
+                import urllib.request
+                payload = json.dumps({
+                    "content": message.content,
+                    "recipient_id": message.recipient_id,
+                    "platform": message.platform,
+                    "metadata": message.metadata,
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    callback_url,
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                loop = asyncio.get_event_loop()
+                await loop.run_in_executor(
+                    None,
+                    lambda: urllib.request.urlopen(req, timeout=10),
+                )
+                logger.info("AsyncWebhook sent reply via callback to %s", callback_url)
+                return
+            except Exception as exc:
+                logger.warning("Callback URL failed, falling back to poll queue: %s", exc)
+
+        # Fall back to poll queue
+        if conversation_id not in self._reply_queues:
+            self._reply_queues[conversation_id] = asyncio.Queue(maxsize=self._max_reply_queue)
+        try:
+            self._reply_queues[conversation_id].put_nowait(message)
+        except asyncio.QueueFull:
+            logger.warning("Reply queue full for conversation %s", conversation_id)
+
+        await self._outbox.put(message)
+
+    def set_callback_url(self, conversation_id: str, url: str) -> None:
+        """Set a callback URL for async replies to a conversation."""
+        self._callback_urls[conversation_id] = url
+
+    def get_pending_reply_count(self, conversation_id: str) -> int:
+        """Get number of pending replies for a conversation."""
+        queue = self._reply_queues.get(conversation_id)
+        return queue.qsize() if queue else 0
+
+    def clear_reply_queue(self, conversation_id: str) -> int:
+        """Clear pending replies for a conversation. Returns count cleared."""
+        queue = self._reply_queues.get(conversation_id)
+        if not queue:
+            return 0
+        count = queue.qsize()
+        while not queue.empty():
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        return count

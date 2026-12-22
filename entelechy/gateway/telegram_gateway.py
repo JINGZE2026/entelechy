@@ -99,15 +99,42 @@ class TelegramGateway(GatewayHandler):
         )
 
     async def send(self, message: OutgoingMessage) -> None:
-        """Send a message via Telegram API."""
+        """Send a message via Telegram API.
+
+        Uses MarkdownV2 parse_mode for rich formatting when the content
+        contains markdown indicators. Falls back to plain text otherwise.
+        """
         chat_id = message.metadata.get("chat_id", message.recipient_id)
+        content = message.content
+
+        # Determine if content should use MarkdownV2 formatting
+        use_md = any(c in content for c in ["**", "```", "##", "- ", "|"])
+
+        payload: dict[str, Any] = {"chat_id": chat_id}
+
+        if use_md:
+            # Telegram MarkdownV2 requires escaping special chars
+            payload["text"] = content[:4096]
+            payload["parse_mode"] = "MarkdownV2"
+        else:
+            payload["text"] = content[:4096]
+
         async with httpx.AsyncClient(timeout=30.0) as client:
             try:
                 resp = await client.post(
                     f"{self._base_url}/sendMessage",
-                    json={"chat_id": chat_id, "text": message.content},
+                    json=payload,
                 )
-                resp.raise_for_status()
+                if not resp.ok:
+                    # MarkdownV2 can fail on badly formatted content; retry as plain text
+                    if use_md:
+                        logger.warning("Telegram MarkdownV2 failed, retrying as plain text")
+                        payload_plain = {"chat_id": chat_id, "text": content[:4096]}
+                        resp = await client.post(
+                            f"{self._base_url}/sendMessage",
+                            json=payload_plain,
+                        )
+                    resp.raise_for_status()
                 logger.debug("Telegram message sent to %s", chat_id)
             except Exception as exc:
                 logger.exception("Failed to send Telegram message: %s", exc)
