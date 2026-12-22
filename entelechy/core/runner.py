@@ -1239,6 +1239,7 @@ class NativeAgentRunner:
             is_resume = False
         if is_resume:
             self._restore_plan(run_id)
+            self._restore_gate_state(run_id)
         elif self.policy.enable_planning and len(task_text) >= 12:
             await self._set_phase(run_id, "planning", "正在拆解任务")
             try:
@@ -1776,6 +1777,19 @@ class NativeAgentRunner:
             "tokens": dict(self._tokens),
             "elapsed_s": round(time.monotonic() - self._run_started, 1),
         }
+
+    def _restore_gate_state(self, run_id: str) -> None:
+        """1.3.0: resume 后从已落库事件恢复修复次数，避免审批/暂停回来无限重试。"""
+        try:
+            events = self.store.get_events(run_id, limit=100000)
+        except Exception:  # noqa: BLE001
+            return
+        self._plan_repair_attempts = sum(
+            1 for e in events if e.get("type") == "run.plan_gate"
+        )
+        self._rubric_repair_attempts = sum(
+            1 for e in events if e.get("type") == "run.rubric_gate"
+        )
 
     async def _handle_plan_update(self, run_id: str, inv: dict[str, Any], fence: int) -> str:
         """plan_update 内部工具：Runner 拦截，不走 executor / 审批，无副作用。"""

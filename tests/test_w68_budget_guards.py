@@ -114,6 +114,23 @@ async def test_auto_cap_and_budget_reserve_reasons(tmp_path):
     assert runner._retrieval_block_reason("missing-run") == ""
 
 
+def test_gate_attempts_restored_on_resume(tmp_path):
+    store = RunStore(tmp_path / "runs.db")
+    run = store.create_run(session_id="s1", kind="native_agent", spec={"task": "x"})
+    store.claim_run(run["run_id"], "w1")
+    store.append_event(run["run_id"], "run.plan_gate", {"attempt": 1, "gaps": ["g"]})
+    store.append_event(run["run_id"], "run.rubric_gate", {"attempt": 1})
+    store.append_event(run["run_id"], "run.rubric_gate", {"attempt": 2})
+    runner = NativeAgentRunner(
+        store=store, gateway=Scripted([]), executor=Exec(),
+        policy=AgentRuntimePolicy(enable_planning=False, enable_rubric_gate=False),
+        context={"workspace": str(tmp_path)},
+    )
+    runner._restore_gate_state(run["run_id"])
+    assert runner._plan_repair_attempts == 1
+    assert runner._rubric_repair_attempts == 2
+
+
 class PlanGateway:
     def __init__(self, responses):
         self.responses = list(responses)
