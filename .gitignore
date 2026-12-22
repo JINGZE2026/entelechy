@@ -39,6 +39,7 @@ client/src-tauri/backend.bak*/
 # --- benchmark outputs & caches ---
 benchmarks/task_suite/out*
 benchmarks/industry/cache/
+benchmarks/results/
 
 # --- local archive of historical docs & submission materials ---
 archive/

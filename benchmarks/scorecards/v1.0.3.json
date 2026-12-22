@@ -1,0 +1,288 @@
+{
+  "meta": {
+    "label": "1.0.3-baseline",
+    "suite": "capability_v1",
+    "version": "1.0.3",
+    "git_commit": "dbb4fe4",
+    "model": "dots3-note-prev",
+    "provider": "dots",
+    "started_at": "2026-12-22T18:15:19+0800",
+    "finished_at": "2026-12-22T18:57:53+0800",
+    "overall_score": 0.733
+  },
+  "tasks": [
+    {
+      "id": "research_rag",
+      "domain": "research",
+      "status": "budget_exceeded",
+      "error": "工具调用预算耗尽（budget_exceeded）：已提交 60 次，待执行 3 次，上限 60。任务未完成，当前批次工具调用未执行。",
+      "elapsed_s": 1228.4,
+      "iterations": 22,
+      "tool_calls": 60,
+      "approval_interventions": 0,
+      "total_tokens": 1055273,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": false,
+          "detail": ""
+        }
+      ],
+      "checks_passed": 0,
+      "checks_total": 1,
+      "score": 0.0,
+      "deliverables": [],
+      "workspace_files": [],
+      "answer_excerpt": "",
+      "workspace": "/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_research_rag_oboi3ny1/workspace"
+    },
+    {
+      "id": "data_sales",
+      "domain": "data",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 238.2,
+      "iterations": 10,
+      "tool_calls": 10,
+      "approval_interventions": 7,
+      "total_tokens": 79857,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "sales_analysis_report.md"
+        },
+        {
+          "check": "png_exists",
+          "passed": true,
+          "detail": "sales_analysis_chart.png"
+        },
+        {
+          "check": "mention:2025-07",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华南",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:华东",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "total_revenue",
+          "passed": false,
+          "detail": "target=12928714.54"
+        }
+      ],
+      "checks_passed": 5,
+      "checks_total": 6,
+      "score": 0.833,
+      "deliverables": [],
+      "workspace_files": [
+        "sales_analysis.csv",
+        "sales_analysis_chart.png",
+        "sales_analysis_report.md"
+      ],
+      "answer_excerpt": "分析完成。以下是交付摘要：\n\n---\n\n## 📊 交付物\n\n| 文件 | 说明 |\n|------|------|\n| `sales_analysis_chart.png` | 四合一分析图表（月度趋势 / 区域对比 / 产品对比 / 季节性） |\n| `sales_analysis_report.md` | 完整中文 Markdown 分析报告 |\n\n---\n\n## 🔑 关键发现\n\n**1. 整体增长**：2025 年总收入 ¥3,887,867，较 2024 年 +28.5%；但剔除 7 月异常后实际增长 **+10.5%**。\n\n**2. 季节性规律**：6 月为真正峰值（月均 ¥110,464），12 月–1 月为低谷（月均 ¥61,849–¥67,476），峰谷差约 40–55%。\n\n**3. 区域差异**：华东月均 ¥110,804（占 46.5%），是华南（¥51,247）的 2.2 倍；三区域 A/B 产品收入比值均为 1.61，结构高度一致。\n\n**4. 产品差异**：产品 A 月均 ¥110,804（占 61.7%），单价 ¥85.04 是产品 B（¥52.02）的 1.63 倍，收入差距由单价驱动。\n\n**5. ⚠️ 异常点：2025-07 华南**\n- 华南收入从 6 月 ¥175,143 飙升至 **¥543,248**（环比 +210.2%），占当月全国",
+      "workspace": "/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_data_sales_ybqhm3qe/workspace"
+    },
+    {
+      "id": "app_todo",
+      "domain": "app",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 37.2,
+      "iterations": 2,
+      "tool_calls": 1,
+      "approval_interventions": 1,
+      "total_tokens": 19932,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "todo.html"
+        },
+        {
+          "check": "contain:localStorage",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:add",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:delete",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:filter",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "feature:complete",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "checks_passed": 6,
+      "checks_total": 6,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "todo.html"
+      ],
+      "answer_excerpt": "已生成 `todo.html`，单文件、浏览器直接打开即可使用。\n\n**功能清单：**\n- ✅ 添加任务（回车或点击按钮）\n- ✅ 点击圆圈或文字标记完成/取消\n- ✅ 悬停显示 × 删除单条任务\n- ✅ 全部 / 未完成 / 已完成 三档过滤\n- ✅ localStorage 持久化，刷新不丢\n- ✅ 底部实时统计 + 一键清空全部\n- ✅ 响应式布局、渐变头部、淡入动画、勾选高亮\n\n**文件路径：**\n`/private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_app_todo_31dny7cs/workspace/todo.html`\n\n直接双击该文件或拖入浏览器即可打开。JS 内联校验通过（无语法错误）。",
+      "workspace": "/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_app_todo_31dny7cs/workspace"
+    },
+    {
+      "id": "paper_rag",
+      "domain": "paper",
+      "status": "failed",
+      "error": "tool failure budget reached (3/3)\n\n已自动保存本次运行生成的交付物：\n- /private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_paper_rag_2nhn42_n/workspace/检索增强生成对企业知识问答可靠性的影响.docx",
+      "elapsed_s": 945.8,
+      "iterations": 24,
+      "tool_calls": 49,
+      "approval_interventions": 2,
+      "total_tokens": 72108,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "检索增强生成对企业知识问答可靠性的影响.docx"
+        },
+        {
+          "check": "section:摘要",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:引言",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:相关工作",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:方法",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:实验",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:结论",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "section:参考文献",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "min_chars",
+          "passed": true,
+          "detail": "chars=6246"
+        },
+        {
+          "check": "min_references",
+          "passed": true,
+          "detail": "refs=8"
+        },
+        {
+          "check": "has_table",
+          "passed": true,
+          "detail": "tables=2"
+        }
+      ],
+      "checks_passed": 11,
+      "checks_total": 11,
+      "score": 1.0,
+      "deliverables": [],
+      "workspace_files": [
+        "检索增强生成对企业知识问答可靠性的影响.docx"
+      ],
+      "answer_excerpt": "",
+      "workspace": "/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_paper_rag_2nhn42_n/workspace"
+    },
+    {
+      "id": "ppt_review",
+      "domain": "ppt",
+      "status": "succeeded",
+      "error": null,
+      "elapsed_s": 104.0,
+      "iterations": 7,
+      "tool_calls": 9,
+      "approval_interventions": 2,
+      "total_tokens": 91723,
+      "cost_usd": 0.0,
+      "checks": [
+        {
+          "check": "deliverable_exists",
+          "passed": true,
+          "detail": "星澜科技_2026_Q3_经营复盘会议.pptx"
+        },
+        {
+          "check": "slide_range",
+          "passed": false,
+          "detail": "slides=20"
+        },
+        {
+          "check": "mention:4,860",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:91.2",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "mention:5,800",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "check": "chart_or_table",
+          "passed": true,
+          "detail": "chart=True table=False picture=False"
+        }
+      ],
+      "checks_passed": 5,
+      "checks_total": 6,
+      "score": 0.833,
+      "deliverables": [
+        {
+          "name": "星澜科技_2026_Q3_经营复盘会议.pptx",
+          "title": "星澜科技_2026_Q3_经营复盘会议",
+          "path": "/private/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_ppt_review_fw0gq8du/workspace/星澜科技_2026_Q3_经营复盘会议.pptx",
+          "kind": "pptx",
+          "artifact_id": "art_d8d45626b3224401"
+        }
+      ],
+      "workspace_files": [
+        "星澜科技_2026_Q3_经营复盘会议.pptx"
+      ],
+      "answer_excerpt": "PPT 已生成并导出到工作区，可直接演示。\n\n**文件：** `星澜科技_2026_Q3_经营复盘会议.pptx`（84.92 KB）\n\n**结构（共 20 页，含自动封面）：**\n\n| 页 | 内容 | 版式 |\n|---|---|---|\n| 1 | 封面（标题/副标题/日期/地点/主持人） | 自动 |\n| 2 | 目录 | agenda |\n| 3 | 核心经营数据（5 项 KPI） | kpi |\n| 4 | 经营趋势：季度营收增长 | **柱状图** |\n| 5 | 产品线进展章节过渡 | section |\n| 6 | 旗舰产品「星澜知识库」 | bullets |\n| 7 | 新产品「星澜流程助手」 | bullets |\n| 8 | 客户支持与服务效率 | bullets |\n| 9 | 市场与销售章节过渡 | section |\n| 10 | 线索来源分布 | **饼图** |\n| 11 | 销售关键指标 | bullets |\n| 12 | 问题与风险章节过渡 | section |\n| 13 | 风险一：交付人力紧张 | bullets |\n| 14 | 风险二：定制化侵蚀毛利 | bullets |\n| 15 | Q4 决议章节过渡 | section |\n| 16 | Q4 决议：组织与产品 | bullets |\n| 17 | Q4 决议：销售与财务 ",
+      "workspace": "/var/folders/qd/9sfh832505g66ff2rcydk0v00000gn/T/capbench_ppt_review_fw0gq8du/workspace"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "rows": 144,
+  "total_revenue": 12928714.54,
+  "by_region": {
+    "华东": 5534712.0,
+    "华北": 3983433.52,
+    "华南": 3410569.02
+  },
+  "top_region": "华东",
+  "anomaly_month": "2025-07",
+  "anomaly_region": "华南"
+}
