@@ -178,8 +178,65 @@ class TestGeneratePlan:
         assert await generate_plan(gateway, TASK) is None
         assert gateway.calls == 1
 
+    @pytest.mark.asyncio
+    async def test_prompt_carries_real_tools_and_budget(self):
+        gateway = PlanFakeGateway([ModelResponse(content=PLAN_JSON)])
+        plan = await generate_plan(
+            gateway, TASK,
+            available_tools=["web_search", "web_fetch", "make_docx"],
+            max_tool_calls=60, max_iterations=24,
+        )
+        assert plan is not None
+        user_msg = gateway.messages_seen[0][-1].content
+        assert "【可用工具】" in user_msg and "web_search" in user_msg and "make_docx" in user_msg
+        assert "【预算】" in user_msg and "60" in user_msg
+        assert "检索/取证类工具调用合计不超过 20 次" in user_msg
+        system_msg = gateway.messages_seen[0][0].content
+        assert "严禁自造不存在的工具名" in system_msg
+
 
 class TestRunnerPlanning:
+    @pytest.mark.asyncio
+    async def test_unknown_tool_does_not_consume_failure_budget(self, tmp_path):
+        class UnknownToolExecutor:
+            calls = 0
+
+            async def execute_tool(self, tool_name, arguments, context=None):
+                UnknownToolExecutor.calls += 1
+                return ExecutionResult(
+                    False, None, tool_name,
+                    f"Tool '{tool_name}' not found in registry",
+                )
+
+        class Gateway:
+            def __init__(self):
+                self.n = 0
+
+            async def complete(self, messages, tools=None, **kwargs):
+                self.n += 1
+                if self.n <= 3:
+                    return ModelResponse(content="", tool_calls=[
+                        ToolCall(id=f"c{self.n}", name="scholar_search", arguments="{}")
+                    ])
+                return ModelResponse(content="已改用真实工具完成。")
+
+        runner = _runner(
+            tmp_path, Gateway(), UnknownToolExecutor(),
+            policy=AgentRuntimePolicy(
+                max_tool_calls=20, max_consecutive_failures=3,
+            ),
+        )
+        result = await runner.run("修复bug", session_id="s_unknown_tool")
+        assert result.status == "succeeded"
+        assert UnknownToolExecutor.calls == 3
+
+    def test_plan_execution_context_carries_budget_note(self):
+        from entelechy.core.task_planner import plan_execution_context
+        plan = parse_plan(PLAN_JSON)
+        text = plan_execution_context(plan, budget_note="预算状态：工具调用已用 30/60")
+        assert "预算状态：工具调用已用 30/60" in text
+        assert "不要自造 scholar_search" in text
+
     @pytest.mark.asyncio
     async def test_plan_created_injected_and_reported(self, tmp_path):
         (tmp_path / "report.docx").write_text("stub")

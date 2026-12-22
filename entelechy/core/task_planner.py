@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -220,6 +221,13 @@ JSON 结构：
 要求：
 - 里程碑 3–7 个，按执行顺序排列，覆盖从准备到最终交付的全过程；
 - 验收标准必须可判定（文件存在/章节齐全/测试通过/页数达标等），不要写“质量好”这类模糊标准；
+- actions 里的工具名必须严格取自用户消息中的【可用工具】清单，严禁自造不存在的工具名
+  （如 scholar_search、search_arxiv 之类一律禁止）；
+- 预算纪律（见【预算】）：检索/取证类动作合计不超过总工具预算的 1/3，并在对应里程碑的
+  验收里写明次数上限；deep_research 耗时长且内部已多轮检索，整个计划至多安排 1 次；
+  先产出完整初稿，再用剩余预算补充证据与修订；
+- 用户指定了文件名/格式时，deliverables.path_hint 必须与之一致；未指定时给出明确文件名，
+  执行时必须按该文件名落盘；
 - 涉及事实/数据的任务必须包含真实检索或真实计算步骤，禁止编造；
 - 各域纪律摘要：
 """ + "\n".join(f"- {s}" for s in CONTRACT_SUMMARIES.values())
@@ -233,9 +241,25 @@ async def generate_plan(
     tool_profile: str = "core",
     timeout: float = 60.0,
     max_milestones: int = 7,
+    available_tools: Sequence[str] | None = None,
+    max_tool_calls: int = 50,
+    max_iterations: int = 15,
 ) -> Plan | None:
     """单次无工具规划调用；解析失败重试一次，再失败返回 None（静默降级）。"""
-    user_content = f"【工作区】{workspace or '(未指定)'}\n【工具画像】{tool_profile}\n【用户任务】{task_text}"
+    tool_cap = max(1, int(max_tool_calls))
+    retrieval_cap = max(4, tool_cap // 3)
+    lines = [
+        f"【工作区】{workspace or '(未指定)'}",
+        f"【工具画像】{tool_profile}",
+        f"【预算】总工具调用上限约 {tool_cap} 次，模型轮次上限 {max(1, int(max_iterations))} 轮；"
+        f"检索/取证类工具调用合计不超过 {retrieval_cap} 次。",
+    ]
+    names = [str(n).strip() for n in (available_tools or []) if str(n).strip()]
+    if names:
+        lines.append("【可用工具】" + "、".join(names))
+        lines.append("（actions 中的工具名只能取自该清单；不要调用清单之外的任何工具名）")
+    lines.append(f"【用户任务】{task_text}")
+    user_content = "\n".join(lines)
     messages = [
         Message(role="system", content=_PLAN_SYSTEM_PROMPT),
         Message(role="user", content=user_content),
@@ -340,7 +364,7 @@ def _deliverable_exists(hint: str, ws: Path | None) -> bool:
     return False
 
 
-def plan_execution_context(plan: Plan) -> str:
+def plan_execution_context(plan: Plan, *, budget_note: str = "") -> str:
     """注入执行上下文的系统消息：计划全文 + 当前状态 + 域契约 + 汇报纪律。"""
     parts = [
         render_plan_markdown(plan),
@@ -348,9 +372,14 @@ def plan_execution_context(plan: Plan) -> str:
         render_plan_status(plan),
         "执行纪律：按里程碑顺序推进；每完成一个里程碑立即调用 plan_update 汇报"
         "（milestone_id/status/evidence，evidence 给真实路径或验证输出）；"
+        "只调用工具清单中真实存在的工具名，不要自造 scholar_search 之类不存在的工具；"
+        "交付物必须严格按「最终交付物」给出的文件名/路径落盘；"
+        "检索/取证类调用控制在预算的 1/3 内，达到后立即转入产出（先完成初稿再补充）；"
         "发现计划不合理时可调整执行方式，但收尾前必须让每个里程碑达到 done/skipped 或如实说明受阻原因；"
         "全部里程碑完成并核对验收标准后再给最终回答。",
     ]
+    if budget_note:
+        parts.extend(["", budget_note])
     contract = contract_for(plan.task_type)
     if contract:
         parts.extend(["", contract])

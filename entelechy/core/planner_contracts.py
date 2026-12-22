@@ -8,9 +8,13 @@ from __future__ import annotations
 CONTRACTS: dict[str, str] = {
     "research": (
         "【研究报告契约】必须真实检索：用 web_search / web_fetch / deep_research 获取可核验来源，"
-        "禁止凭记忆编造事实与数字；正文用 [n] 引注，文末参考文献必须对应真实检索到的来源（带 URL/DOI 与年份）；"
+        "禁止凭记忆编造事实与数字；只调用真实存在的工具名（不要自造 scholar_search 等）；"
+        "检索纪律：web_search/web_fetch 合计 ≤15 次工具调用，deep_research 至多 1 次"
+        "（耗时数分钟且内部已多轮检索）；取证足够后立即按用户要求格式落盘报告初稿"
+        "（要求 Markdown 用 file_write 写 .md，要求 Word/HTML 用 make_docx/make_html），再用剩余预算补充；"
+        "正文用 [n] 引注，文末参考文献必须对应真实检索到的来源（带 URL/DOI 与年份）；"
         "报告结构完整（背景/进展/对比分析/结论），关键 claim 与证据对齐；"
-        "最终用 make_docx 或 make_html 产出报告文件并 artifact_export 导出。"
+        "最终 artifact_export 导出。"
     ),
     "data": (
         "【数据分析契约】分析/统计/画图一律用 run_python_analysis（持久内核，变量跨轮保留）；"
@@ -26,8 +30,10 @@ CONTRACTS: dict[str, str] = {
         "网页用 browser_navigate + browser_extract/browser_screenshot 自检关键区块与交互后才交付。"
     ),
     "paper": (
-        "【论文撰写契约】流程：大纲→分节撰写→引用→导出；结构必须完整"
-        "（摘要/引言/相关工作/方法/结果讨论/结论/参考文献）；"
+        "【论文撰写契约】流程：检索→大纲→分节撰写→引用→导出；只调用真实存在的工具名；"
+        "检索纪律：web_search/web_fetch 合计 ≤15 次工具调用，deep_research 至多 1 次（耗时数分钟）；"
+        "检索到 8–10 篇可核验文献后立即进入大纲与分节撰写（先用 file_write 写出完整正文初稿再修订），"
+        "不要无限检索；结构必须完整（摘要/引言/相关工作/方法/结果讨论/结论/参考文献）；"
         "参考文献必须来自真实检索（web_search / deep_research），带 URL/DOI，禁止编造文献；"
         "正文 [n] 引注与文献列表一致；用 make_docx 结构化参数分节生成（图表走 sections[].images），"
         "长文分多次调用避免截断；verified_success:false 必须修复。"
@@ -44,10 +50,10 @@ CONTRACTS: dict[str, str] = {
 
 # 规划提示里的摘要版（每域一行，控制规划调用 token）。
 CONTRACT_SUMMARIES: dict[str, str] = {
-    "research": "研究：真实检索+[n]引注+可溯源参考文献（URL/DOI）+结构化报告文件",
+    "research": "研究：真实检索（≤总预算1/3，deep_research 至多1次）+[n]引注+可溯源参考文献+按用户要求格式落盘报告",
     "data": "数据：run_python_analysis 持久内核+真实图表+统计支撑结论+make_docx 报告",
     "app": "应用：可运行骨架+分块写入+冒烟测试+浏览器自检后交付",
-    "paper": "论文：大纲→分节→真实检索引用→make_docx 导出，结构完整",
+    "paper": "论文：检索≤15次→大纲→分节撰写（先写完整初稿）→make_docx 导出，结构完整、参考文献≥8条带URL/DOI",
     "ppt": "PPT：先检索后制作，页数/版式/文字密度纪律，design_audit 自查",
 }
 

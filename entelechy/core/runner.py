@@ -52,6 +52,12 @@ from entelechy.models.llm_adapter import LLMAdapter, Message
 logger = logging.getLogger(__name__)
 EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
 
+# C1: 检索/取证类工具（预算提示按此统计，避免模型无限检索耗尽工具预算）。
+_RETRIEVAL_TOOLS = frozenset({
+    "web_search", "web_fetch", "deep_research", "browser_extract",
+    "web_extract_structured", "web_take_snapshot",
+})
+
 # ---- Recovery nudges (A1/A2/A3) -------------------------------------------
 # They are appended as trailing user turns for a single model call and are
 # never persisted into the run transcript.
@@ -335,13 +341,67 @@ class NativeAgentRunner:
             schemas = [*schemas, PLAN_UPDATE_TOOL_SCHEMA]
         return schemas
 
+    def _available_tool_names(self) -> list[str]:
+        """C1: 规划器可引用的真实工具名（防止规划自造 scholar_search 之类）。"""
+        names: list[str] = []
+        for schema in self._tool_schemas() or []:
+            fn = schema.get("function") if isinstance(schema, dict) else None
+            name = fn.get("name") if isinstance(fn, dict) else None
+            if name:
+                names.append(str(name))
+        return names
+
+    def _plan_budget_note(self, run_id: str) -> str:
+        """C1: 每轮注入真实剩余预算，避免检索/试错把工具预算耗尽。"""
+        try:
+            events = self.store.get_events(run_id, limit=100000)
+        except Exception:  # noqa: BLE001
+            return ""
+        tools_used = 0
+        retrieval_used = 0
+        iterations = 0
+        for e in events:
+            etype = e.get("type")
+            if etype == "tool.completed":
+                tools_used += 1
+                payload = e.get("payload") or {}
+                if str(payload.get("tool") or "") in _RETRIEVAL_TOOLS:
+                    retrieval_used += 1
+            elif etype == "model.response":
+                iterations += 1
+        max_tools = max(1, self.policy.max_tool_calls)
+        max_iters = max(1, self.policy.max_iterations)
+        retrieval_cap = max(4, max_tools // 3)
+        remaining = max_tools - tools_used
+        lines = [
+            f"预算状态：工具调用已用 {tools_used}/{max_tools}，模型轮次 {iterations}/{max_iters}；"
+            f"检索/取证类已用 {retrieval_used} 次（建议上限 {retrieval_cap} 次）。"
+        ]
+        if remaining <= max(6, max_tools // 6):
+            lines.append(
+                "预算告急：立即停止扩展检索/试错，先确保交付物已按 path_hint 落盘并调用 "
+                "plan_update 汇报，然后给出最终回答。"
+            )
+        elif remaining <= max_tools // 2:
+            lines.append(
+                "预算过半：停止新增检索方向，转入产出阶段（写文件/生成交付物），只做必要补充与验证。"
+            )
+        else:
+            lines.append(
+                f"纪律：检索/取证不超过 {retrieval_cap} 次工具调用，达到后立即转入产出阶段，"
+                "先出完整初稿再补充。"
+            )
+        return "\n".join(lines)
+
     def _messages(self, run_id: str) -> list[Message]:
         messages = [Message(role="system", content=self.system_prompt)]
         # C1: 计划 + 当前里程碑状态 + 域契约，每轮模型调用可见。
         if self._plan is not None:
             messages.append(Message(
                 role="system", name="task_planner",
-                content=plan_execution_context(self._plan),
+                content=plan_execution_context(
+                    self._plan, budget_note=self._plan_budget_note(run_id)
+                ),
             ))
         attachment_text = self.context.get("attachment_context_text")
         memory_text = (
@@ -857,6 +917,10 @@ class NativeAgentRunner:
         # real work is already done.
         if "Hard harness denied" in str(result.error or ""):
             return "denied"
+        # 模型自造工具名（如 scholar_search）属于可自愈的失误：把注册表错误
+        # 回传给模型即可，不应消耗失败预算把整次任务判死。
+        if "not found in registry" in str(result.error or ""):
+            return "unknown_tool"
         return "failed"
 
     async def run(
@@ -960,6 +1024,9 @@ class NativeAgentRunner:
                     tool_profile=self.tool_profile,
                     timeout=self.policy.plan_model_timeout,
                     max_milestones=self.policy.plan_max_milestones,
+                    available_tools=self._available_tool_names(),
+                    max_tool_calls=self.policy.max_tool_calls,
+                    max_iterations=self.policy.max_iterations,
                 ))
             except Exception:  # noqa: BLE001
                 logger.debug("task planning failed", exc_info=True)
@@ -1045,7 +1112,7 @@ class NativeAgentRunner:
                         consecutive_failures += 1
                     elif outcome == "succeeded":
                         consecutive_failures = 0
-                    # "untrusted" denials neither increment nor reset the failure streak
+                    # "untrusted"/"denied"/"unknown_tool" neither increment nor reset the failure streak
                     if not self.store.heartbeat_run(
                         run_id, self.worker_id, fence, lease_seconds=self.policy.lease_seconds
                     ):
