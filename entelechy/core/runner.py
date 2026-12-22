@@ -37,6 +37,12 @@ from entelechy.core.run_store import (
     RunStore,
     TERMINAL_RUN_STATES,
 )
+from entelechy.core.quality_rubric import (
+    RubricReport,
+    evaluate_rubric,
+    infer_task_type,
+    llm_quality_review,
+)
 from entelechy.core.result_budget import budget_tool_result
 from entelechy.core.task_planner import (
     PLAN_UPDATE_TOOL_SCHEMA,
@@ -155,6 +161,10 @@ class AgentRuntimePolicy:
     plan_repair_limit: int = 2
     plan_model_timeout: float = 60.0
     plan_max_milestones: int = 7
+    # C3: per-domain quality rubric gate + verify→repair→re-verify loop.
+    enable_rubric_gate: bool = True
+    rubric_repair_limit: int = 2
+    rubric_llm_review: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -196,6 +206,9 @@ class AgentRuntimePolicy:
             plan_repair_limit=int(getattr(config, "plan_repair_limit", 2) or 0),
             plan_model_timeout=float(getattr(config, "plan_model_timeout", 60.0) or 60.0),
             plan_max_milestones=int(getattr(config, "plan_max_milestones", 7) or 7),
+            enable_rubric_gate=bool(getattr(config, "enable_quality_rubric", True)),
+            rubric_repair_limit=int(getattr(config, "rubric_repair_limit", 2) or 0),
+            rubric_llm_review=bool(getattr(config, "rubric_llm_review", False)),
         )
 
 
@@ -297,6 +310,10 @@ class NativeAgentRunner:
         self._plan_repair_attempts = 0
         self._phase: str | None = None
         self._executing_started = False
+        # C3: per-run rubric state.
+        self._rubric_repair_attempts = 0
+        self._rubric_report: RubricReport | None = None
+        self._rubric_review_note = ""
 
     async def _emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         if self.on_event is None:
@@ -965,6 +982,10 @@ class NativeAgentRunner:
         self._plan_repair_attempts = 0
         self._phase = None
         self._executing_started = False
+        # C3 per-run state.
+        self._rubric_repair_attempts = 0
+        self._rubric_report = None
+        self._rubric_review_note = ""
         self.context.pop("plan_text", None)
         # B1: expose the user's own task wording to tools so generation tools
         # can derive verification constraints by default.
@@ -1323,6 +1344,34 @@ class NativeAgentRunner:
                         pass
                     await self._emit("run.plan_gate", gate_payload)
                     continue
+            # C3: 分域质量 rubric 门 — 验证→修复→再验证（预算内 ≤2 轮）。
+            # 以真实产物文件的确定性检查为准，失败项作为结构化反馈定向修复。
+            if self.policy.enable_rubric_gate:
+                rubric_report = await self._run_rubric_gate(run_id, task_text, answer)
+                if rubric_report is not None:
+                    self._rubric_report = rubric_report
+                    if (
+                        not rubric_report.passed
+                        and self._rubric_repair_attempts < self.policy.rubric_repair_limit
+                    ):
+                        self._rubric_repair_attempts += 1
+                        await self._set_phase(run_id, "verifying", "正在按质量 rubric 修复产物")
+                        self._pending_nudges.append(rubric_report.repair_feedback(
+                            self._rubric_repair_attempts, self.policy.rubric_repair_limit
+                        ))
+                        rubric_payload = {
+                            "run_id": run_id,
+                            "attempt": self._rubric_repair_attempts,
+                            "task_type": rubric_report.task_type,
+                            "score": rubric_report.score,
+                            "failed": [i.to_dict() for i in rubric_report.failed_items],
+                        }
+                        try:
+                            self.store.append_event(run_id, "run.rubric_gate", rubric_payload)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        await self._emit("run.rubric_gate", rubric_payload)
+                        continue
             await self._set_phase(run_id, "delivering", "正在整理交付物")
             rescued = self._autosave(run_id)
             if rescued:
@@ -1340,7 +1389,32 @@ class NativeAgentRunner:
                     + "\n".join(f"- {g}" for g in gaps)
                     + "）"
                 )
+            # C3: 交付时附「质量自检报告」；C4: 执行报告（做了什么/来源/质量）。
+            quality_dict: dict[str, Any] | None = None
+            if self._rubric_report is not None:
+                quality_dict = self._rubric_report.to_dict()
+                if self._rubric_review_note:
+                    quality_dict["llm_review"] = self._rubric_review_note
+                # 通用/无计划任务不往答案里追加自检报告（避免污染纯问答原文），
+                # 仍写入 run 结果供前端质量卡片展示。
+                if self._plan is not None or self._rubric_report.task_type != "general":
+                    answer = answer + "\n\n" + self._rubric_report.render_text()
+                    if self._rubric_review_note:
+                        answer = answer + "\n\n**评审建议**：\n" + self._rubric_review_note
+                quality_payload = {"run_id": run_id, **quality_dict}
+                try:
+                    self.store.append_event(run_id, "run.quality_report", quality_payload)
+                except Exception:  # noqa: BLE001
+                    pass
+                await self._emit("run.quality_report", quality_payload)
+            execution_report = self._build_execution_report(
+                run_id, task_text=task_text, gaps=gaps, deliverables=deliverables,
+                quality=quality_dict, iterations=model_calls + 1,
+            )
             result_payload: dict[str, Any] = {"answer": answer, "deliverables": deliverables}
+            if quality_dict is not None:
+                result_payload["quality_report"] = quality_dict
+            result_payload["execution_report"] = execution_report
             if self._plan is not None:
                 result_payload["plan_summary"] = self._plan.summary(gaps)
             try:
@@ -1384,6 +1458,98 @@ class NativeAgentRunner:
         if plan is not None:
             self._plan = plan
             self.context["plan_text"] = render_plan_markdown(plan)
+
+    async def _run_rubric_gate(
+        self, run_id: str, task_text: str, answer: str
+    ) -> RubricReport | None:
+        """C3: 评估本次 run 的真实产物质量；无产出证据时跳过（避免打扰纯问答）。"""
+        planned = self._plan.task_type if self._plan is not None else None
+        task_type = infer_task_type(task_text, planned)
+        try:
+            invocations = self.store.list_tool_invocations(run_id)
+        except Exception:  # noqa: BLE001
+            invocations = []
+        succeeded = [
+            inv for inv in invocations if str(inv.get("status") or "") == "succeeded"
+        ]
+        if not succeeded:
+            return None
+        # 无计划的通用任务不强行套 rubric（纯问答/小改动不打扰），领域任务与有计划任务才验收。
+        if self._plan is None and task_type == "general":
+            return None
+        hints = [
+            str(d.get("path_hint") or "")
+            for d in (self._plan.deliverables if self._plan is not None else [])
+            if isinstance(d, dict)
+        ]
+        report = evaluate_rubric(
+            task_type,
+            workspace=self.context.get("workspace"),
+            task_text=task_text,
+            invocations=invocations,
+            plan_hints=hints,
+            answer=answer,
+        )
+        if self.policy.rubric_llm_review and not report.passed:
+            note = await llm_quality_review(self.gateway, task_text, report)
+            if note:
+                self._rubric_review_note = note
+        return report
+
+    def _build_execution_report(
+        self,
+        run_id: str,
+        *,
+        task_text: str,
+        gaps: list[str],
+        deliverables: list[dict[str, Any]],
+        quality: dict[str, Any] | None,
+        iterations: int,
+    ) -> dict[str, Any]:
+        """C4: 执行报告 — 做了什么/用了哪些工具与来源/质量自检，随交付返回。"""
+        try:
+            invocations = self.store.list_tool_invocations(run_id)
+        except Exception:  # noqa: BLE001
+            invocations = []
+        tool_counts: dict[str, int] = {}
+        sources: list[str] = []
+        seen_sources: set[str] = set()
+        for inv in invocations:
+            name = str(inv.get("tool_name") or "")
+            if inv.get("status") == "succeeded":
+                tool_counts[name] = tool_counts.get(name, 0) + 1
+            if name in _RETRIEVAL_TOOLS and inv.get("status") == "succeeded":
+                preview = str(inv.get("result_preview") or "")
+                for url in re.findall(r"https?://[^\s\"'<>\\)\]}]+", preview):
+                    cleaned = url.rstrip(".,;)")
+                    if cleaned in seen_sources:
+                        continue
+                    seen_sources.add(cleaned)
+                    sources.append(cleaned)
+                    if len(sources) >= 10:
+                        break
+            if len(sources) >= 10:
+                break
+        plan_summary = (
+            self._plan.summary(gaps) if self._plan is not None else None
+        )
+        return {
+            "goal": (self._plan.goal if self._plan is not None else str(task_text or "")[:200]),
+            "task_type": (self._plan.task_type if self._plan is not None else infer_task_type(task_text)),
+            "plan": plan_summary,
+            "unmet": list(gaps or []),
+            "deliverables": [
+                {"name": d.get("name"), "path": d.get("path"), "kind": d.get("kind")}
+                for d in (deliverables or [])[:12]
+            ],
+            "tools": dict(sorted(tool_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "tool_calls": len([i for i in invocations if i.get("status") == "succeeded"]),
+            "sources": sources,
+            "quality": quality,
+            "iterations": iterations,
+            "tokens": dict(self._tokens),
+            "elapsed_s": round(time.monotonic() - self._run_started, 1),
+        }
 
     async def _handle_plan_update(self, run_id: str, inv: dict[str, Any], fence: int) -> str:
         """plan_update 内部工具：Runner 拦截，不走 executor / 审批，无副作用。"""

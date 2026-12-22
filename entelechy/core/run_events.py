@@ -180,6 +180,18 @@ class LegacyEventAdapter:
                 "event": "plan_skipped",
                 "reason": payload.get("reason") or "",
             })]
+        if event_type == "run.rubric_gate":
+            return [out({
+                "type": "quality",
+                "event": "rubric_gate",
+                "attempt": payload.get("attempt"),
+                "task_type": payload.get("task_type"),
+                "score": payload.get("score"),
+                "failed": payload.get("failed") or [],
+            })]
+        if event_type == "run.quality_report":
+            report = {k: v for k, v in payload.items() if k != "run_id"}
+            return [out({"type": "quality", "event": "quality_report", "report": report})]
         if event_type == "tool.progress":
             done = payload.get("done")
             total = payload.get("total")
@@ -308,16 +320,27 @@ class LegacyEventAdapter:
             answer = str(answer or self._answer_buffers.get(run_id, ""))
             self._answer_buffers[run_id] = answer
             deliverables: list[str] = []
+            quality = None
+            execution_report = None
             if isinstance(result, dict):
                 for item in result.get("deliverables") or []:
                     if isinstance(item, dict) and item.get("name"):
                         deliverables.append(str(item["name"]))
+                quality = result.get("quality_report")
+                execution_report = result.get("execution_report")
+            done_payload: dict[str, Any] = {
+                "type": "done", "done": True, "status": "succeeded", "run_id": run_id,
+                "session_id": run.get("session_id"), "deliverables": deliverables,
+            }
+            if quality:
+                done_payload["quality"] = quality
+            if execution_report:
+                done_payload["execution_report"] = execution_report
             return [
                 out({"type": "phase", "phase": "delivering", "detail": "正在整理最终交付"}),
                 out({"type": "answer", "content": answer}),
                 out({"type": "phase", "phase": "completed", "detail": "任务已完成"}),
-                out({"type": "done", "done": True, "status": "succeeded", "run_id": run_id,
-                     "session_id": run.get("session_id"), "deliverables": deliverables}),
+                out(done_payload),
             ]
         return []
 

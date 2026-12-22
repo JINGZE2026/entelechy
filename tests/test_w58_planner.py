@@ -85,11 +85,15 @@ def _plan_update_call(mid, status="done", evidence="report.docx"):
 def _runner(tmp_path, gateway, executor=None, policy=None, **kwargs):
     store = RunStore(tmp_path / "entelechy.db")
     context = kwargs.pop("context", None) or {"workspace": str(tmp_path)}
+    # C3 rubric gate is covered by tests/test_w60_quality_rubric.py; C1 tests
+    # focus on planning/gate behaviour only.
+    policy = policy or AgentRuntimePolicy(max_tool_calls=20)
+    policy.enable_rubric_gate = False
     return NativeAgentRunner(
         store=store,
         gateway=gateway,
         executor=executor or FakeExecutor(),
-        policy=policy or AgentRuntimePolicy(max_tool_calls=20),
+        policy=policy,
         context=context,
         **kwargs,
     )

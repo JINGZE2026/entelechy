@@ -693,6 +693,19 @@ class AgentConfig(BaseModel):
         le=12,
         description="计划里程碑数量上限",
     )
+    enable_quality_rubric: bool = Field(
+        default=True,
+        description="C3 分域质量 rubric：交付前按域确定性检查产物质量，失败项自动注入修复反馈",
+    )
+    rubric_repair_limit: int = Field(
+        default=2,
+        ge=0,
+        description="质量 rubric 未通过时的定向修复轮数上限",
+    )
+    rubric_llm_review: bool = Field(
+        default=False,
+        description="C3 可选：rubric 未通过时追加一次 LLM 评审建议（辅助，不阻塞交付）",
+    )
     attachment_budget_chars: int = Field(
         default=12000,
         ge=1000,

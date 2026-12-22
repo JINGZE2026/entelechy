@@ -253,14 +253,28 @@ def project_run(store: Any, run: dict[str, Any]) -> dict[str, Any]:
         error = run.get("termination_reason")
 
     deliverables: list[dict[str, Any]] = []
+    quality_report: dict[str, Any] | None = None
+    execution_report: dict[str, Any] | None = None
     result_obj = run.get("result")
     if isinstance(result_obj, str):
         try:
             result_obj = json.loads(result_obj)
         except Exception:  # noqa: BLE001
             result_obj = None
-    if isinstance(result_obj, dict) and isinstance(result_obj.get("deliverables"), list):
-        deliverables = [d for d in result_obj["deliverables"] if isinstance(d, dict)]
+    if isinstance(result_obj, dict):
+        if isinstance(result_obj.get("deliverables"), list):
+            deliverables = [d for d in result_obj["deliverables"] if isinstance(d, dict)]
+        if isinstance(result_obj.get("quality_report"), dict):
+            quality_report = result_obj["quality_report"]
+        if isinstance(result_obj.get("execution_report"), dict):
+            execution_report = result_obj["execution_report"]
+    if quality_report is None:
+        for event in reversed(events):
+            if str(event.get("type") or "") != "run.quality_report":
+                continue
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            quality_report = {k: v for k, v in payload.items() if k != "run_id"}
+            break
 
     return {
         "run_id": run_id,
@@ -269,6 +283,8 @@ def project_run(store: Any, run: dict[str, Any]) -> dict[str, Any]:
         "task": _task_from_run(run, transcript),
         "answer": _answer_from_run(run, transcript),
         "deliverables": deliverables,
+        "quality_report": quality_report,
+        "execution_report": execution_report,
         "error": error,
         "termination_reason": run.get("termination_reason"),
         "created_at": run.get("created_at"),
