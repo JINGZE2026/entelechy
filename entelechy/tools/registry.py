@@ -46,6 +46,9 @@ class ToolSpec:
     # flagship tools (deep_research) must declare their own budget instead of
     # being cut off by the 60s default.
     timeout: float | None = None
+    # C2: per-tool token budget for the result replayed to the model.
+    # None falls back to the run policy's ``result_token_budget``.
+    result_token_budget: int | None = None
 
     def to_openai_function(self) -> dict:
         """Convert to OpenAI function-calling format."""

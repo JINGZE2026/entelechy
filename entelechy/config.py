@@ -668,6 +668,31 @@ class AgentConfig(BaseModel):
         ge=1,
         description="上下文压缩时保留的最近轮数",
     )
+    tool_result_token_budget: int = Field(
+        default=8000,
+        ge=0,
+        description="单个工具结果回放进模型上下文的 token 预算；超出时头尾截断并保留关键字段（0=关闭）",
+    )
+    enable_task_planning: bool = Field(
+        default=True,
+        description="C1 意图拆解：任务开始前生成结构化里程碑计划（失败静默降级为自由执行）",
+    )
+    plan_repair_limit: int = Field(
+        default=2,
+        ge=0,
+        description="收尾验收未达标时的自动补做次数上限（超限如实带未完成项收尾）",
+    )
+    plan_model_timeout: float = Field(
+        default=60.0,
+        gt=0.0,
+        description="规划模型调用超时（秒），超时降级为自由执行",
+    )
+    plan_max_milestones: int = Field(
+        default=7,
+        ge=1,
+        le=12,
+        description="计划里程碑数量上限",
+    )
     attachment_budget_chars: int = Field(
         default=12000,
         ge=1000,

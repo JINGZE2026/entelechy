@@ -1,0 +1,62 @@
+"""C1: 五域执行契约（提示词资产）。
+
+按任务类型给规划与执行注入领域纪律，内容浓缩自 ``runner_prompt.py``
+既有契约，可独立迭代。规划提示引用摘要，执行上下文按 task_type 注入全文。
+"""
+from __future__ import annotations
+
+CONTRACTS: dict[str, str] = {
+    "research": (
+        "【研究报告契约】必须真实检索：用 web_search / web_fetch / deep_research 获取可核验来源，"
+        "禁止凭记忆编造事实与数字；正文用 [n] 引注，文末参考文献必须对应真实检索到的来源（带 URL/DOI 与年份）；"
+        "报告结构完整（背景/进展/对比分析/结论），关键 claim 与证据对齐；"
+        "最终用 make_docx 或 make_html 产出报告文件并 artifact_export 导出。"
+    ),
+    "data": (
+        "【数据分析契约】分析/统计/画图一律用 run_python_analysis（持久内核，变量跨轮保留）；"
+        "传入数据路径用 input_data，代码里读 input_data.csv / input_data.xlsx；"
+        "图表用 matplotlib savefig 真实落盘；结论必须有图表或统计量支撑，说明异常值处理；"
+        "关键数字全文唯一口径；报告用 make_docx，图表走 sections[].images、表格用结构化 tables 参数；"
+        "verified_success:false 必须按失败项修复后重新生成。"
+    ),
+    "app": (
+        "【应用开发契约】先搭可运行骨架再迭代；大文件分块写入（单次 file_write ≤6000 字符，先 write 后 append）；"
+        "HTML/JS 写入后按 web_verification 校验结果修复到 ok；交付前必须真实运行冒烟验证"
+        "（测试/默认参数启动/import 入口），失败按报错修复重跑；"
+        "网页用 browser_navigate + browser_extract/browser_screenshot 自检关键区块与交互后才交付。"
+    ),
+    "paper": (
+        "【论文撰写契约】流程：大纲→分节撰写→引用→导出；结构必须完整"
+        "（摘要/引言/相关工作/方法/结果讨论/结论/参考文献）；"
+        "参考文献必须来自真实检索（web_search / deep_research），带 URL/DOI，禁止编造文献；"
+        "正文 [n] 引注与文献列表一致；用 make_docx 结构化参数分节生成（图表走 sections[].images），"
+        "长文分多次调用避免截断；verified_success:false 必须修复。"
+    ),
+    "ppt": (
+        "【PPT 契约】填数据前必须先真实检索（web_search / web_fetch / deep_research）取得可核验来源，"
+        "用户自带材料也要页内标注出处；封面由 make_pptx 自动生成，slides 只放内容页，"
+        "总页数=1+len(slides) 严格对齐要求；版式多样（内容页≥6 时 bullets 不超过一半，"
+        "按语义用 agenda/kpi/timeline/steps/cards/compare/table/chart）；"
+        "每页 bullets ≤5 条、每条 ≤28 字；至少 1–2 个 chart/kpi/table 页且数字与正文一致；"
+        "按返回的 design_audit / warnings 重排后再交付。"
+    ),
+}
+
+# 规划提示里的摘要版（每域一行，控制规划调用 token）。
+CONTRACT_SUMMARIES: dict[str, str] = {
+    "research": "研究：真实检索+[n]引注+可溯源参考文献（URL/DOI）+结构化报告文件",
+    "data": "数据：run_python_analysis 持久内核+真实图表+统计支撑结论+make_docx 报告",
+    "app": "应用：可运行骨架+分块写入+冒烟测试+浏览器自检后交付",
+    "paper": "论文：大纲→分节→真实检索引用→make_docx 导出，结构完整",
+    "ppt": "PPT：先检索后制作，页数/版式/文字密度纪律，design_audit 自查",
+}
+
+
+def contract_for(task_type: str) -> str:
+    """返回该任务类型的执行契约；未知/混合类型返回组合契约。"""
+    key = str(task_type or "").strip().lower()
+    if key in CONTRACTS:
+        return CONTRACTS[key]
+    if key == "mixed":
+        return "\n".join(CONTRACTS.values())
+    return ""

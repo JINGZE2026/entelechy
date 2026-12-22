@@ -224,6 +224,25 @@ class ReactStreamChunk:
     finish_reason: str | None = None
 
 
+# C2: 真实 token 计量 — 优先 tiktoken（cl100k_base，可选依赖），
+# 不可用时回退到原有 CJK/Latin 启发式。
+_TIKTOKEN_ENCODER: Any = None
+_TIKTOKEN_TRIED = False
+
+
+def _tiktoken_encoder() -> Any:
+    global _TIKTOKEN_ENCODER, _TIKTOKEN_TRIED
+    if not _TIKTOKEN_TRIED:
+        _TIKTOKEN_TRIED = True
+        try:
+            import tiktoken
+
+            _TIKTOKEN_ENCODER = tiktoken.get_encoding("cl100k_base")
+        except Exception:  # noqa: BLE001 - 可选依赖缺失/离线环境
+            _TIKTOKEN_ENCODER = None
+    return _TIKTOKEN_ENCODER
+
+
 class LLMAdapter:
     """Unified adapter for multiple LLM providers via OpenAI-compatible API."""
 
@@ -315,18 +334,23 @@ class LLMAdapter:
                 "blocks). Falling back to OpenAI-compatible format is likely to fail."
             )
 
+    @classmethod
+    def window_for_model(cls, model: str | None) -> int | None:
+        """Known context window for a model name; None when unknown."""
+        name = model or ""
+        # Check exact match first
+        if name in cls.CONTEXT_WINDOWS:
+            return cls.CONTEXT_WINDOWS[name]
+        # Check prefix match (e.g. "gpt-4o-2024-05-13" → "gpt-4o")
+        for prefix, size in cls.CONTEXT_WINDOWS.items():
+            if name.startswith(prefix):
+                return size
+        return None
+
     @property
     def context_window(self) -> int:
         """Return the context window size for the current model."""
-        model = self.cfg.model or ""
-        # Check exact match first
-        if model in self.CONTEXT_WINDOWS:
-            return self.CONTEXT_WINDOWS[model]
-        # Check prefix match (e.g. "gpt-4o-2024-05-13" → "gpt-4o")
-        for prefix, size in self.CONTEXT_WINDOWS.items():
-            if model.startswith(prefix):
-                return size
-        return self.DEFAULT_CONTEXT_WINDOW
+        return self.window_for_model(self.cfg.model) or self.DEFAULT_CONTEXT_WINDOW
 
     @property
     def max_input_tokens(self) -> int:
@@ -336,15 +360,21 @@ class LLMAdapter:
 
     @staticmethod
     def estimate_tokens(text: Any) -> int:
-        """Rough token count estimation.
+        """Token count estimate.
 
-        Uses the ~4 chars per token heuristic. For production use,
-        integrate tiktoken, but this avoids an extra dependency.
+        Prefers tiktoken cl100k_base when available; falls back to the
+        CJK/Latin heuristic otherwise.
         Accepts multimodal content-block lists by measuring their text blocks.
         """
         text = message_text(text)
         if not text:
             return 0
+        encoder = _tiktoken_encoder()
+        if encoder is not None:
+            try:
+                return len(encoder.encode(text, disallowed_special=())) + 1
+            except Exception:  # noqa: BLE001
+                pass
         # CJK characters are ~1.5 tokens each, Latin ~0.25 tokens each
         cjk = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
         latin = len(text) - cjk

@@ -113,6 +113,9 @@ class LegacyEventAdapter:
     def __init__(self, store: RunStore | None = None) -> None:
         self.store = store
         self._answer_buffers: dict[str, str] = {}
+        # C1: runs that emitted real run.phase events; the model.response
+        # "planning" heuristic must not overwrite their true phase.
+        self._real_phase_runs: set[str] = set()
 
     def _run(self, run_id: str) -> dict[str, Any]:
         if self.store is None:
@@ -143,9 +146,40 @@ class LegacyEventAdapter:
         if event_type == "run.resumed":
             return [out({"type": "phase", "phase": "executing", "detail": "继续执行任务"})]
         if event_type == "model.response":
-            if int(payload.get("tool_call_count") or 0) > 0:
+            if run_id not in self._real_phase_runs and int(payload.get("tool_call_count") or 0) > 0:
                 return [out({"type": "phase", "phase": "planning", "detail": "模型请求调用工具"})]
             return []
+        if event_type == "run.phase":
+            self._real_phase_runs.add(run_id)
+            return [out({
+                "type": "phase",
+                "phase": payload.get("phase") or "executing",
+                "detail": payload.get("detail"),
+            })]
+        if event_type == "run.plan_created":
+            plan = {k: v for k, v in payload.items() if k != "run_id"}
+            return [out({"type": "plan", "event": "plan_created", "plan": plan})]
+        if event_type == "run.plan_progress":
+            return [out({
+                "type": "plan",
+                "event": "plan_progress",
+                "milestone_id": payload.get("milestone_id"),
+                "status": payload.get("status"),
+                "evidence": payload.get("evidence") or "",
+            })]
+        if event_type == "run.plan_gate":
+            return [out({
+                "type": "plan",
+                "event": "plan_gate",
+                "attempt": payload.get("attempt"),
+                "gaps": payload.get("gaps") or [],
+            })]
+        if event_type == "run.plan_skipped":
+            return [out({
+                "type": "plan",
+                "event": "plan_skipped",
+                "reason": payload.get("reason") or "",
+            })]
         if event_type == "tool.progress":
             done = payload.get("done")
             total = payload.get("total")

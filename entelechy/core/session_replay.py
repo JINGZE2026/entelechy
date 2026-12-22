@@ -127,11 +127,23 @@ def _build_phase_history(
             entry["at"] = at
         history.append(entry)
 
+    # C1: runner 已发真实 run.phase 事件时，跳过 run.claimed 与
+    # model.response 的 legacy 启发式，阶段以真实事件为准。
+    has_real_phases = any(str(e.get("type") or "") == "run.phase" for e in events)
     for event in events:
         event_type = str(event.get("type") or "")
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
         at = _iso(event.get("created_at"))
+        if event_type == "run.phase":
+            push(
+                str(payload.get("phase") or ""),
+                str(payload.get("detail") or "") or None,
+                at,
+            )
+            continue
         if event_type in _EVENT_PHASES:
+            if has_real_phases and event_type == "run.claimed":
+                continue
             phase, detail = _EVENT_PHASES[event_type]
             if event_type in {"run.failed", "run.cancelled"}:
                 detail = str(payload.get("error") or payload.get("reason") or detail)
@@ -140,7 +152,7 @@ def _build_phase_history(
         if event_type == "approval.requested":
             push("authorization", "等待用户授权", at)
         elif event_type == "model.response":
-            if int(payload.get("tool_call_count") or 0) > 0:
+            if not has_real_phases and int(payload.get("tool_call_count") or 0) > 0:
                 push("planning", "模型请求调用工具", at)
         elif event_type == "tool.unknown":
             push("unknown", "工具执行结果未知，需核查", at)
@@ -155,6 +167,35 @@ def _build_phase_history(
             detail = str(run.get("termination_reason") or detail)
         push(final_phase, detail, _iso(run.get("finished_at") or run.get("updated_at")))
     return final_phase, history
+
+
+def _plan_from_events(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """C1: 从 run.plan_created / run.plan_progress / run.plan_gate 重建计划终态。"""
+    plan: dict[str, Any] | None = None
+    gaps: list[str] = []
+    for event in events:
+        event_type = str(event.get("type") or "")
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        if event_type == "run.plan_created":
+            plan = {k: v for k, v in payload.items() if k != "run_id"}
+            milestones = plan.get("milestones")
+            if isinstance(milestones, list):
+                for m in milestones:
+                    if isinstance(m, dict):
+                        m.setdefault("status", "pending")
+                        m.setdefault("evidence", "")
+        elif event_type == "run.plan_progress" and plan is not None:
+            for m in plan.get("milestones") or []:
+                if isinstance(m, dict) and m.get("id") == payload.get("milestone_id"):
+                    if payload.get("status"):
+                        m["status"] = payload["status"]
+                    if payload.get("evidence"):
+                        m["evidence"] = payload["evidence"]
+        elif event_type == "run.plan_gate" and plan is not None:
+            gaps = [str(g) for g in (payload.get("gaps") or [])]
+    if plan is not None:
+        plan["gaps"] = gaps
+    return plan
 
 
 def _project_approval(approval: dict[str, Any], args: dict[str, Any] | None) -> dict[str, Any]:
@@ -235,6 +276,7 @@ def project_run(store: Any, run: dict[str, Any]) -> dict[str, Any]:
         "finished_at": run.get("finished_at"),
         "phase": phase,
         "phase_history": phase_history,
+        "plan": _plan_from_events(events),
         "tools": tools,
         "approvals": approvals_out,
     }

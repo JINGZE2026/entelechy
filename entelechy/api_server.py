@@ -1095,6 +1095,34 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
         {"role": m.role, "content": m.content}
         for m in _session_history_messages(session_id, limit=20, exclude_run_id=run_id)
     ]
+    # C2: 跨 run 交付物摘要 — 注入本会话最近成功 run 的真实交付物路径，
+    # 让后续任务直接复用先前产物而不是重新生成。
+    try:
+        prior_lines: list[str] = []
+        for prior_run in store.list_runs(session_id=session_id, status="succeeded", limit=6):
+            if prior_run.get("run_id") == run_id:
+                continue
+            prior_result = prior_run.get("result")
+            deliverables = prior_result.get("deliverables") if isinstance(prior_result, dict) else None
+            if not isinstance(deliverables, list):
+                continue
+            for item in deliverables[:8]:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or item.get("title") or "").strip()
+                path = str(item.get("path") or "").strip()
+                kind = str(item.get("kind") or "").strip()
+                if path:
+                    prior_lines.append(f"- {name or path}（{kind or 'file'}）: {path}")
+            if len(prior_lines) >= 12:
+                break
+        if prior_lines:
+            context["prior_deliverables_text"] = (
+                "【本会话最近任务的交付物（真实路径，可直接读取/复用，勿重复生成）】\n"
+                + "\n".join(prior_lines[:12])
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug("prior deliverables digest skipped for run %s", run_id, exc_info=True)
     # W14: default canonical desktop path reads only explicit memories /
     # accepted corrections scoped to the session workspace (not five-layer memory).
     try:

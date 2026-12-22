@@ -106,7 +106,11 @@ async def run_task_in_worktree(
     )
 
     store = RunStore(cfg.memory.db_path)
-    policy = AgentRuntimePolicy(max_tool_calls=int(getattr(cfg, "max_tool_calls", 50)))
+    # C1: CodeAgent 单编辑任务自带外层验证/修复循环，不叠加意图规划。
+    policy = AgentRuntimePolicy(
+        max_tool_calls=int(getattr(cfg, "max_tool_calls", 50)),
+        enable_planning=False,
+    )
     trusted = WorkspaceTrustStore().is_trusted(str(worktree_path))
     runner = NativeAgentRunner(
         store=store,

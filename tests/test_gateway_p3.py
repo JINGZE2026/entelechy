@@ -922,8 +922,9 @@ class TestAttentionWeightedCompressor:
         # Light usage
         msgs_light = [Message(role="user", content="hi")] * 2
         assert compressor.get_compression_level(msgs_light) == "none"
-        # Heavy usage
-        msgs_heavy = [Message(role="user", content="x" * 100)] * 50
+        # Heavy usage（C2 真实计量：重复 ASCII 的 BPE token 很少，
+        # 用中文内容构造真正超窗的上下文，约 50 token/条 × 50 条 ≫ 1000）
+        msgs_heavy = [Message(role="user", content="测试内容" * 25)] * 50
         level = compressor.get_compression_level(msgs_heavy)
         assert level in ("medium", "aggressive")
 

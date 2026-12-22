@@ -37,7 +37,17 @@ from entelechy.core.run_store import (
     RunStore,
     TERMINAL_RUN_STATES,
 )
-from entelechy.models.llm_adapter import Message
+from entelechy.core.result_budget import budget_tool_result
+from entelechy.core.task_planner import (
+    PLAN_UPDATE_TOOL_SCHEMA,
+    Plan,
+    generate_plan,
+    plan_execution_context,
+    plan_from_dict,
+    plan_gaps,
+    render_plan_markdown,
+)
+from entelechy.models.llm_adapter import LLMAdapter, Message
 
 logger = logging.getLogger(__name__)
 EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
@@ -132,6 +142,13 @@ class AgentRuntimePolicy:
     compress_keep_turns: int = 4
     cost_per_1k_input: float = 0.0
     cost_per_1k_output: float = 0.0
+    # C2: token budget for one tool result replayed to the model (0=off).
+    result_token_budget: int = 8000
+    # C1: intent planning + acceptance gate.
+    enable_planning: bool = True
+    plan_repair_limit: int = 2
+    plan_model_timeout: float = 60.0
+    plan_max_milestones: int = 7
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -146,6 +163,13 @@ class AgentRuntimePolicy:
         )
         tools_cfg = getattr(config, "tools", None)
         llm_cfg = getattr(config, "llm", None)
+        # C2: 未显式配置压缩阈值时按已知模型窗口 ×0.55 动态推导；
+        # 未知模型回退 64000。显式配置（含 0=关闭）原样保留。
+        if "context_compress_at_tokens" in getattr(config, "model_fields_set", set()):
+            compress_at = int(getattr(config, "context_compress_at_tokens", 64000) or 0)
+        else:
+            window = LLMAdapter.window_for_model(getattr(llm_cfg, "model", None))
+            compress_at = int(window * 0.55) if window else 64000
         return cls(
             max_iterations=max(1, max_iterations),
             max_tool_calls=max(1, int(getattr(config, "max_tool_calls", 50))),
@@ -157,10 +181,15 @@ class AgentRuntimePolicy:
             plan_checkpoint_at=int(getattr(config, "planner_auto_threshold", 0) or 0),
             max_total_tokens=getattr(config, "max_total_tokens", None),
             max_cost_usd=getattr(config, "max_cost_usd", None),
-            compress_at_tokens=int(getattr(config, "context_compress_at_tokens", 64000) or 0),
+            compress_at_tokens=compress_at,
             compress_keep_turns=int(getattr(config, "context_compress_keep_turns", 4) or 4),
             cost_per_1k_input=float(getattr(llm_cfg, "cost_per_1k_input", 0.0) or 0.0),
             cost_per_1k_output=float(getattr(llm_cfg, "cost_per_1k_output", 0.0) or 0.0),
+            result_token_budget=int(getattr(config, "tool_result_token_budget", 8000) or 0),
+            enable_planning=bool(getattr(config, "enable_task_planning", True)),
+            plan_repair_limit=int(getattr(config, "plan_repair_limit", 2) or 0),
+            plan_model_timeout=float(getattr(config, "plan_model_timeout", 60.0) or 60.0),
+            plan_max_milestones=int(getattr(config, "plan_max_milestones", 7) or 7),
         )
 
 
@@ -248,12 +277,20 @@ class NativeAgentRunner:
         self._cost_usd = 0.0
         self._compressor: Any = None
         self._compression_count = 0
+        # C2: 估算校准 — 上次主模型调用的输入估算与真实 usage 的比值。
+        self._last_input_estimate: int | None = None
+        self._estimate_error: float | None = None
         self._run_started = time.monotonic()
         # B8/B9: per-run gate state.
         self._ppt_checked = False
         self._coded_smoke_nudged = False
         self._verification_seen_after_write = True
         self._gen_cache: dict[str, dict[str, Any]] = {}
+        # C1: per-run plan / phase state.
+        self._plan: Plan | None = None
+        self._plan_repair_attempts = 0
+        self._phase: str | None = None
+        self._executing_started = False
 
     async def _emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         if self.on_event is None:
@@ -265,30 +302,56 @@ class NativeAgentRunner:
         except Exception:
             logger.debug("Runner event callback failed", exc_info=True)
 
+    async def _set_phase(self, run_id: str, phase: str, detail: str = "") -> None:
+        """C1: 阶段真实化 — 在真实转换点持久化 run.phase 并推送 SSE。"""
+        if self._phase == phase:
+            return
+        self._phase = phase
+        payload: dict[str, Any] = {"run_id": run_id, "phase": phase}
+        if detail:
+            payload["detail"] = detail
+        try:
+            self.store.append_event(run_id, "run.phase", payload)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist run.phase", exc_info=True)
+        await self._emit("run.phase", payload)
+
     def _tool_schemas(self) -> list[dict[str, Any]] | None:
         if self.registry is None:
             return None
         profile = None if self.tool_profile in ("admin", "all") else self.tool_profile
+        schemas: list[dict[str, Any]] | None = None
         try:
-            return self.registry.to_openai_functions(profile=profile)
+            schemas = self.registry.to_openai_functions(profile=profile)
         except TypeError:
             try:
-                return self.registry.to_openai_functions()
+                schemas = self.registry.to_openai_functions()
             except Exception:
                 return None
         except Exception:
             return None
+        # C1: 有计划时才暴露 plan_update 内部工具（Runner 拦截，不走 executor）。
+        if schemas is not None and self._plan is not None:
+            schemas = [*schemas, PLAN_UPDATE_TOOL_SCHEMA]
+        return schemas
 
     def _messages(self, run_id: str) -> list[Message]:
         messages = [Message(role="system", content=self.system_prompt)]
+        # C1: 计划 + 当前里程碑状态 + 域契约，每轮模型调用可见。
+        if self._plan is not None:
+            messages.append(Message(
+                role="system", name="task_planner",
+                content=plan_execution_context(self._plan),
+            ))
         attachment_text = self.context.get("attachment_context_text")
         memory_text = (
             self.context.get("memory_context_text")
             or self.context.get("explicit_memory_text")
         )
         capability_text = self.context.get("capability_context_text")
+        prior_deliverables_text = self.context.get("prior_deliverables_text")
         combined_context_parts = [
-            p for p in (memory_text, capability_text, attachment_text) if p
+            p for p in (memory_text, capability_text, prior_deliverables_text, attachment_text) if p
         ]
         combined_context = "\n\n".join(combined_context_parts) if combined_context_parts else None
         vision_blocks = self.context.get("attachment_vision_blocks") or []
@@ -377,8 +440,12 @@ class NativeAgentRunner:
     def _record_usage(self, response: ModelResponse) -> None:
         usage = getattr(response, "usage", None)
         if not isinstance(usage, dict) or not usage:
+            self._last_input_estimate = None
             return
         input_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
+        if self._last_input_estimate and input_tokens > 0:
+            self._estimate_error = round(input_tokens / self._last_input_estimate, 3)
+        self._last_input_estimate = None
         output_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
         total = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
         if total < input_tokens + output_tokens:
@@ -476,6 +543,8 @@ class NativeAgentRunner:
             "cost_usd": round(self._cost_usd, 6),
             "elapsed_s": round(time.monotonic() - self._run_started, 1),
         }
+        if self._estimate_error is not None:
+            payload["estimate_error"] = self._estimate_error
         try:
             self.store.append_event(run_id, "run.progress", payload)
         except Exception:  # noqa: BLE001
@@ -485,6 +554,9 @@ class NativeAgentRunner:
     async def _model(self, run_id: str) -> ModelResponse:
         messages = self._messages(run_id)
         messages = await self._maybe_compress(run_id, messages)
+        self._last_input_estimate = sum(
+            LLMAdapter.estimate_tokens(m.content) for m in messages
+        )
         tools = self._tool_schemas()
 
         async def _call() -> Any:
@@ -736,8 +808,13 @@ class NativeAgentRunner:
             })
             return "unknown"
         if result.success:
+            # C2: 回放给模型的工具消息按 token 预算截断；完整结果仍存 result_preview。
+            budget = getattr(spec, "result_token_budget", None) if spec else None
+            if budget is None:
+                budget = self.policy.result_token_budget
             self.store.complete_tool_invocation(
-                invocation_id, success=True, result=result.output, fence_token=fence
+                invocation_id, success=True, result=result.output, fence_token=fence,
+                tool_content=budget_tool_result(result.output, budget),
             )
             self._queue_repair_nudge(result.output)
             if inv["tool_name"] in {
@@ -819,6 +896,12 @@ class NativeAgentRunner:
         self._ppt_research_done = False
         self._ppt_research_nudged = False
         self._coded_smoke_nudged = False
+        # C1 per-run state.
+        self._plan = None
+        self._plan_repair_attempts = 0
+        self._phase = None
+        self._executing_started = False
+        self.context.pop("plan_text", None)
         # B1: expose the user's own task wording to tools so generation tools
         # can derive verification constraints by default.
         task_text = str(prompt or "").strip()
@@ -857,6 +940,46 @@ class NativeAgentRunner:
         self._ppt_task = bool(
             _PPT_TASK_RE.search(task_text)
         ) and not bool(_PPT_RESEARCH_SKIP_RE.search(task_text))
+
+        # C1: 意图拆解 — 结构化规划；resume 恢复原计划与进度；
+        # 规划失败静默降级为现行自由执行，绝不阻塞任务。
+        try:
+            is_resume = any(
+                m.get("role") == "assistant" for m in self.store.get_transcript(run_id)
+            )
+        except Exception:  # noqa: BLE001
+            is_resume = False
+        if is_resume:
+            self._restore_plan(run_id)
+        elif self.policy.enable_planning and len(task_text) >= 12:
+            await self._set_phase(run_id, "planning", "正在拆解任务")
+            try:
+                plan = await self._lease_guarded(generate_plan(
+                    self.gateway, task_text,
+                    workspace=str(self.context.get("workspace") or ""),
+                    tool_profile=self.tool_profile,
+                    timeout=self.policy.plan_model_timeout,
+                    max_milestones=self.policy.plan_max_milestones,
+                ))
+            except Exception:  # noqa: BLE001
+                logger.debug("task planning failed", exc_info=True)
+                plan = None
+            if plan is not None:
+                self._plan = plan
+                self.context["plan_text"] = render_plan_markdown(plan)
+                payload = {"run_id": run_id, **plan.to_dict()}
+                try:
+                    self.store.append_event(run_id, "run.plan_created", payload)
+                except Exception:  # noqa: BLE001
+                    logger.debug("failed to persist plan_created", exc_info=True)
+                await self._emit("run.plan_created", payload)
+            else:
+                skip_payload = {"run_id": run_id, "reason": "plan_generation_failed"}
+                try:
+                    self.store.append_event(run_id, "run.plan_skipped", skip_payload)
+                except Exception:  # noqa: BLE001
+                    pass
+                await self._emit("run.plan_skipped", skip_payload)
 
         while True:
             run = self.store.get_run(run_id)
@@ -910,9 +1033,12 @@ class NativeAgentRunner:
                         except RunConflictError:
                             paused = self.store.get_run(run_id) or current
                         return self._result(paused)
-                    outcome = await self._lease_guarded(
-                        self._execute_tool(run_id, inv, fence)
-                    )
+                    if inv["tool_name"] == "plan_update" and self._plan is not None:
+                        outcome = await self._handle_plan_update(run_id, inv, fence)
+                    else:
+                        outcome = await self._lease_guarded(
+                            self._execute_tool(run_id, inv, fence)
+                        )
                     if outcome in {"waiting_approval", "unknown"}:
                         break
                     if outcome == "failed":
@@ -996,6 +1122,9 @@ class NativeAgentRunner:
                     "run_id": run_id, "iteration": model_calls,
                 })
 
+            if not self._executing_started:
+                self._executing_started = True
+                await self._set_phase(run_id, "executing", "正在执行任务")
             try:
                 resp = await self._model(run_id)
             except ModelCallError as exc:
@@ -1091,6 +1220,7 @@ class NativeAgentRunner:
             if not self._coded_smoke_nudged and self._needs_coding_smoke(run_id):
                 self._coded_smoke_nudged = True
                 self._pending_nudges.append(_CODING_SMOKE_NUDGE)
+                await self._set_phase(run_id, "verifying", "正在验证代码产物")
                 try:
                     self.store.append_event(run_id, "run.smoke_gate", {
                         "run_id": run_id, "iteration": model_calls + 1,
@@ -1101,6 +1231,32 @@ class NativeAgentRunner:
                     "run_id": run_id, "iteration": model_calls + 1,
                 })
                 continue
+            # C1: 收尾验收门 — 里程碑全 done/skipped 且交付物文件存在；
+            # 未达标在预算内自动补做，超限如实带未完成项收尾（不伪造完成）。
+            gaps: list[str] = []
+            if self._plan is not None:
+                gaps = plan_gaps(
+                    self._plan, workspace=str(self.context.get("workspace") or "")
+                )
+                if gaps and self._plan_repair_attempts < self.policy.plan_repair_limit:
+                    self._plan_repair_attempts += 1
+                    await self._set_phase(run_id, "verifying", "正在核对里程碑验收")
+                    self._pending_nudges.append(
+                        "【系统提示】收尾验收未通过，以下事项尚未完成：\n"
+                        + "\n".join(f"- {g}" for g in gaps)
+                        + "\n请继续调用工具补做/修复这些事项，完成后用 plan_update 汇报，"
+                        "再给最终回答；确实无法完成的项如实说明原因，不要声称已完成。"
+                    )
+                    gate_payload = {
+                        "run_id": run_id, "attempt": self._plan_repair_attempts, "gaps": gaps,
+                    }
+                    try:
+                        self.store.append_event(run_id, "run.plan_gate", gate_payload)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    await self._emit("run.plan_gate", gate_payload)
+                    continue
+            await self._set_phase(run_id, "delivering", "正在整理交付物")
             rescued = self._autosave(run_id)
             if rescued:
                 answer = (
@@ -1110,10 +1266,20 @@ class NativeAgentRunner:
                     + "）"
                 )
             deliverables = self._collect_deliverables(run_id, rescued)
+            if self._plan is not None and gaps:
+                answer = (
+                    answer
+                    + "\n\n（计划验收未完全通过，以下事项未完成：\n"
+                    + "\n".join(f"- {g}" for g in gaps)
+                    + "）"
+                )
+            result_payload: dict[str, Any] = {"answer": answer, "deliverables": deliverables}
+            if self._plan is not None:
+                result_payload["plan_summary"] = self._plan.summary(gaps)
             try:
                 final = self.store.finish_run(
                     run_id, status="succeeded",
-                    result={"answer": answer, "deliverables": deliverables},
+                    result=result_payload,
                     fence_token=fence, assistant_message={"content": answer},
                     extra_events=[{"type": "model.response", "payload": {
                         "iteration": model_calls + 1, "tool_call_count": 0,
@@ -1126,6 +1292,81 @@ class NativeAgentRunner:
                 "run_id": run_id, "status": final.get("status"), "answer": answer,
             })
             return self._result(final, answer=answer, iterations=model_calls + 1)
+
+    # ---- C1 helpers -------------------------------------------------------
+
+    def _restore_plan(self, run_id: str) -> None:
+        """resume：从持久化事件恢复计划与里程碑进度。"""
+        try:
+            events = self.store.get_events(run_id, limit=100000)
+        except Exception:  # noqa: BLE001
+            return
+        plan: Plan | None = None
+        for event in events:
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            if event.get("type") == "run.plan_created":
+                restored = plan_from_dict(payload)
+                if restored is not None:
+                    plan = restored
+            elif event.get("type") == "run.plan_progress" and plan is not None:
+                milestone = plan.milestone(str(payload.get("milestone_id") or ""))
+                status = str(payload.get("status") or "")
+                if milestone is not None and status in {"done", "blocked", "skipped"}:
+                    milestone.status = status
+                    milestone.evidence = str(payload.get("evidence") or "")
+        if plan is not None:
+            self._plan = plan
+            self.context["plan_text"] = render_plan_markdown(plan)
+
+    async def _handle_plan_update(self, run_id: str, inv: dict[str, Any], fence: int) -> str:
+        """plan_update 内部工具：Runner 拦截，不走 executor / 审批，无副作用。"""
+        invocation_id = inv["invocation_id"]
+        args = inv.get("arguments") if isinstance(inv.get("arguments"), dict) else {}
+        milestone_id = str(args.get("milestone_id") or "")
+        status = str(args.get("status") or "")
+        evidence = str(args.get("evidence") or "")[:500]
+        plan = self._plan
+        milestone = plan.milestone(milestone_id) if plan is not None else None
+        if plan is not None and milestone is not None and status in {"done", "blocked", "skipped"}:
+            milestone.status = status
+            milestone.evidence = evidence
+            output: dict[str, Any] = {
+                "success": True, "milestone_id": milestone_id, "status": status,
+                "milestones_done": sum(
+                    1 for m in plan.milestones if m.status in {"done", "skipped"}
+                ),
+                "milestones_total": len(plan.milestones),
+            }
+            progress = {
+                "run_id": run_id, "milestone_id": milestone_id,
+                "status": status, "evidence": evidence,
+            }
+            try:
+                self.store.append_event(run_id, "run.plan_progress", progress)
+            except Exception:  # noqa: BLE001
+                logger.debug("failed to persist plan_progress", exc_info=True)
+            await self._emit("run.plan_progress", progress)
+        else:
+            valid = [m.id for m in plan.milestones] if plan is not None else []
+            output = {
+                "success": False,
+                "error": (
+                    f"无效的 milestone_id/status（有效 id：{valid}；"
+                    "status∈done/blocked/skipped）"
+                ),
+            }
+        if inv["status"] == "proposed":
+            self.store.transition_tool_invocation(invocation_id, "ready")
+        self.store.transition_tool_invocation(invocation_id, "executing")
+        self.store.complete_tool_invocation(
+            invocation_id, success=True, result=output, fence_token=fence,
+            tool_content=json.dumps(output, ensure_ascii=False),
+        )
+        await self._emit("tool.completed", {
+            "run_id": run_id, "invocation_id": invocation_id,
+            "tool": "plan_update", "success": bool(output.get("success")),
+        })
+        return "succeeded"
 
     # ---- A3 helpers -------------------------------------------------------
 

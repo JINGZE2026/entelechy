@@ -39,6 +39,7 @@ dependencies = [
     "prometheus-client>=0.20.0",  # Metrics
     "structlog>=24.0.0",  # Structured logging
     "cryptography>=42.0.0",  # WeCom/iLink media encryption
+    "tiktoken>=0.7.0",  # C2: real token counting for context/result budgets
 ]
 
 [project.optional-dependencies]
