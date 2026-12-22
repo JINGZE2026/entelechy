@@ -1,0 +1,164 @@
+name: release-desktop
+
+# Builds the Entelechy desktop client for macOS (arm64 + x86_64), Windows and
+# Linux, and attaches the installers to a draft GitHub Release.
+#
+# Trigger:
+#   git tag v0.1.1 && git push origin v0.1.1
+# or run manually from the Actions tab.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - label: macos-x64
+            os: macos-13
+            target: x86_64-apple-darwin
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - label: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ------------------------------------------------------------------
+      # Toolchains
+      # ------------------------------------------------------------------
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - name: Install Linux system dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf build-essential curl wget file libssl-dev libxdo-dev
+
+      # ------------------------------------------------------------------
+      # Backend sidecar (PyInstaller)
+      #
+      # The dependency list is the minimal set required by the API import
+      # graph — pyproject.toml alone is NOT enough (fastapi/uvicorn/bs4 are
+      # unguarded top-level imports that are not declared there).
+      # ------------------------------------------------------------------
+      - name: Install backend build dependencies
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install \
+            openai httpx pydantic typer rich aiofiles python-docx \
+            eval_type_backport prometheus-client structlog \
+            fastapi uvicorn python-multipart \
+            beautifulsoup4 aiohttp PyYAML toml psutil \
+            PyPDF2 Pillow python-pptx openpyxl \
+            pyinstaller
+
+      - name: Freeze backend sidecar
+        shell: bash
+        env:
+          CLEAN: '1'
+        run: |
+          PYTHON="$(python -c 'import sys; print(sys.executable)')" \
+            ./client/packaging/build_backend.sh
+
+      # ------------------------------------------------------------------
+      # Frontend + desktop bundle
+      # ------------------------------------------------------------------
+      - name: Install frontend dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Type-check frontend
+        working-directory: client
+        run: npx tsc --noEmit
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # macOS signing + notarization (optional; unsigned builds still work
+          # but users must clear the quarantine attribute manually)
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Windows code signing (optional)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: client
+          args: --target ${{ matrix.target }}
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Entelechy ${{ github.ref_name }}'
+          releaseBody: |
+            Entelechy 桌面客户端 ${{ github.ref_name }}
+
+            下载对应平台的安装包，双击即可运行 —— 无需安装 Python 或 Node。
+
+            - macOS (Apple Silicon): `*_aarch64.dmg`
+            - macOS (Intel): `*_x64.dmg`
+            - Windows: `*-setup.exe`
+            - Linux: `*.AppImage` / `*.deb`
+          releaseDraft: true
+          prerelease: false
+
+      # ------------------------------------------------------------------
+      # macOS: headless DMG fallback
+      #
+      # tauri-action's DMG step drives Finder via AppleScript, which can fail on
+      # runners without a GUI session. Produce a hdiutil-based DMG as a backup
+      # so the release never ends up without a macOS artifact.
+      # ------------------------------------------------------------------
+      - name: DMG fallback (macOS)
+        if: runner.os == 'macOS' && failure()
+        shell: bash
+        run: ./client/packaging/package_dmg.sh
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entelechy-${{ matrix.label }}
+          if-no-files-found: ignore
+          path: |
+            client/src-tauri/target/**/release/bundle/dmg/*.dmg
+            client/src-tauri/target/**/release/bundle/nsis/*.exe
+            client/src-tauri/target/**/release/bundle/msi/*.msi
+            client/src-tauri/target/**/release/bundle/deb/*.deb
+            client/src-tauri/target/**/release/bundle/appimage/*.AppImage

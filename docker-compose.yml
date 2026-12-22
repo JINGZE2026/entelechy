@@ -1,0 +1,65 @@
+# L6 Engineering: Docker Compose for local development
+
+services:
+  # Entelechy API Server
+  api:
+    image: entelechy-agent:latest
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ${ENTELECHY_SECRETS_DIR:-./secrets}:/run/secrets:ro
+    environment:
+      - ENTELECHY_ENV=development
+      - OPENAI_API_KEY_FILE=/run/secrets/openai_api_key
+      - ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic_api_key
+      - ENTELECHY_DEVICE_TOKEN_FILE=/run/secrets/device_token
+      - ENTELECHY_LOG_LEVEL=DEBUG
+    command: ["python", "-m", "entelechy.main", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # SQLite for development (optional, can use file-based)
+  # db:
+  #   image: sqlite:latest
+  #   volumes:
+  #     - ./data:/data
+
+  # Redis for caching (optional)
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+  # Prometheus for metrics (optional)
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    command: --config.file=/etc/prometheus/prometheus.yml
+
+  # Grafana for metrics visualization (optional)
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
+
+volumes:
+  redis_data:
+  grafana_data:

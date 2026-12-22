@@ -1,0 +1,193 @@
+# L6 Engineering: CI/CD Pipeline
+# Triggers on push and pull request to main/master
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  test:
+    name: Test & Quality
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install -r requirements.txt || true
+
+      - name: Check version parity
+        run: python scripts/bump_version.py --check
+
+      - name: Ruff blocking gate (syntax + undefined names)
+        run: |
+          ruff check --select E9,F63,F7,F82 entelechy/ scripts/
+
+      - name: Ruff style / format (advisory)
+        continue-on-error: true
+        run: |
+          ruff check entelechy/
+          ruff format --check entelechy/
+
+      - name: Run mypy (type checker, advisory)
+        continue-on-error: true
+        run: |
+          mypy entelechy/ --ignore-missing-imports
+
+      - name: Run safety (dependency vulnerability scan, advisory)
+        continue-on-error: true
+        run: |
+          safety scan --api-key ${{ secrets.SAFETY_API_KEY }}
+
+      - name: Run bandit (security lint, advisory)
+        continue-on-error: true
+        run: |
+          bandit -r entelechy/ -ll
+
+      - name: Run tests with coverage
+        run: |
+          pytest tests/ -v --cov=entelechy --cov-report=xml --cov-report=html
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          file: ./coverage.xml
+          fail_ci_if_error: false
+
+  agent-eval:
+    name: Agent Eval Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Entelechy
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Run deterministic agent benchmark
+        run: |
+          python -m entelechy.main eval benchmarks/core-smoke.jsonl --output agent-eval-report.json
+
+      - name: Upload agent benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-report
+          path: agent-eval-report.json
+          if-no-files-found: error
+
+  client:
+    name: Client Typecheck & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Static accessibility & readability audit
+        run: python3 scripts/a11y_audit.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Typecheck client
+        working-directory: client
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: client
+        run: npm test
+
+      - name: Lint client
+        working-directory: client
+        run: npm run lint
+
+      - name: Build client
+        working-directory: client
+        run: npm run build
+
+  build:
+    name: Build Package
+    needs: [test, agent-eval, client]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+
+      - name: Build package
+        run: |
+          python -m build
+
+      - name: Check package
+        run: |
+          twine check dist/*
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  release:
+    name: Release to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: production
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          user: __token__
+          password: ${{ secrets.PYPI_API_TOKEN }}

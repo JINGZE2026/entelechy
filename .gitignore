@@ -1,1 +1,44 @@
-evo_agent.db
+# --- local runtime, secrets & caches ---
+.DS_Store
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+secrets/
+uploads/
+.preview/
+.workbuddy/
+.zcode/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.benchmarks/
+.coverage
+coverage.xml
+htmlcov/
+*.log
+
+# --- frontend / desktop build artifacts ---
+client/node_modules/
+client/dist/
+client/.build/
+client/src-tauri/target/
+client/src-tauri/binaries/
+client/src-tauri/backend/*
+!client/src-tauri/backend/.gitkeep
+client/src-tauri/backend.bak*/
+*.vsix
+*.bak
+
+# --- benchmark outputs & caches ---
+benchmarks/task_suite/out*
+benchmarks/industry/cache/
+
+# --- local archive of historical docs & submission materials ---
+archive/

@@ -1,7 +1,7 @@
 # Entelechy Coordination Spec
 
 ## User Goal
-Build a self-evolving AI Agent system called "Entelechy" with dual-engine architecture: Memory + Skill Evolution, inspired by Hermes Agent.
+Build a self-evolving AI Agent system called "Entelechy" with dual-engine architecture: Memory + Skill Evolution, featuring autonomous memory and skill evolution.
 
 ## Architecture Overview
 
