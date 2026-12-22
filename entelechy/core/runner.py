@@ -126,6 +126,17 @@ _CODE_VERIFY_SIGNALS = (
     "make ", "dotnet ", "tsc", "eslint", "ruff", "mypy", "flake8",
 )
 
+# C5: read-only tools safe to run concurrently within one model batch.
+# Write/stateful tools (file_write, shell_execute, browser_navigate/click,
+# code_execute, generation tools...) stay strictly serial.
+_PARALLEL_READONLY_TOOLS = frozenset({
+    "web_search", "web_fetch", "web_extract_structured", "web_take_snapshot",
+    "file_read", "read_file", "file_list", "get_file_info", "get_directory_tree",
+    "analyze_spreadsheet", "process_document", "json_query", "csv_to_json",
+    "yaml_to_json", "git_status", "git_diff", "git_log", "git_show",
+    "memory_search", "skill_search", "skill_list",
+})
+
 # C5: generation tools whose identical repeat call is suppressed within a run.
 _GENERATION_TOOLS = frozenset({
     "make_docx", "make_pptx", "make_xlsx", "make_html", "artifact_generate",
@@ -165,6 +176,9 @@ class AgentRuntimePolicy:
     enable_rubric_gate: bool = True
     rubric_repair_limit: int = 2
     rubric_llm_review: bool = False
+    # C5: parallel execution of read-only tools (write tools remain serial).
+    enable_parallel_readonly: bool = True
+    parallel_readonly_limit: int = 4
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -209,6 +223,10 @@ class AgentRuntimePolicy:
             enable_rubric_gate=bool(getattr(config, "enable_quality_rubric", True)),
             rubric_repair_limit=int(getattr(config, "rubric_repair_limit", 2) or 0),
             rubric_llm_review=bool(getattr(config, "rubric_llm_review", False)),
+            enable_parallel_readonly=bool(getattr(config, "enable_parallel_readonly", True)),
+            parallel_readonly_limit=max(
+                1, int(getattr(config, "parallel_readonly_limit", 4) or 4)
+            ),
         )
 
 
@@ -314,6 +332,10 @@ class NativeAgentRunner:
         self._rubric_repair_attempts = 0
         self._rubric_report: RubricReport | None = None
         self._rubric_review_note = ""
+        # C6: last model identity / fallback trace attached to events.
+        self._last_model_info: dict[str, Any] = {}
+        # C7: goal persistence (lazy GoalStore on the same RunStore db).
+        self._goal_store: Any = None
 
     async def _emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         if self.on_event is None:
@@ -324,6 +346,14 @@ class NativeAgentRunner:
                 await maybe
         except Exception:
             logger.debug("Runner event callback failed", exc_info=True)
+
+    async def _record_model_fallback(self, run_id: str, payload: dict[str, Any]) -> None:
+        """C6: 主模型失败自动降级后记录 trace（事件 + SSE）。"""
+        try:
+            self.store.append_event(run_id, "run.model_fallback", payload)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist model_fallback", exc_info=True)
+        await self._emit("run.model_fallback", payload)
 
     async def _set_phase(self, run_id: str, phase: str, detail: str = "") -> None:
         """C1: 阶段真实化 — 在真实转换点持久化 run.phase 并推送 SSE。"""
@@ -553,11 +583,13 @@ class NativeAgentRunner:
     async def _summarize_complete(self, messages: list[Message]) -> ModelResponse:
         """One auxiliary model call used by the compressor (no tools)."""
         timeout = min(float(self.policy.model_call_timeout or 120.0), 120.0)
-        coro = (
-            self.gateway.complete(messages)
-            if hasattr(self.gateway, "complete")
-            else self.gateway(messages, None)
-        )
+        # C6: summarization is a light task — routed to the cheap model when available.
+        if hasattr(self.gateway, "light_complete"):
+            coro = self.gateway.light_complete(messages)
+        elif hasattr(self.gateway, "complete"):
+            coro = self.gateway.complete(messages)
+        else:
+            coro = self.gateway(messages, None)
         resp = await self._lease_guarded(asyncio.wait_for(coro, timeout=timeout))
         normalized = normalize_response(resp)
         self._record_usage(normalized)
@@ -622,6 +654,10 @@ class NativeAgentRunner:
         }
         if self._estimate_error is not None:
             payload["estimate_error"] = self._estimate_error
+        if self._last_model_info.get("model"):
+            payload["model"] = self._last_model_info["model"]
+        if self._last_model_info.get("fallback_from"):
+            payload["fallback_from"] = self._last_model_info["fallback_from"]
         try:
             self.store.append_event(run_id, "run.progress", payload)
         except Exception:  # noqa: BLE001
@@ -653,6 +689,21 @@ class NativeAgentRunner:
                 resp = await self._lease_guarded(coro)
                 normalized = normalize_response(resp)
                 self._record_usage(normalized)
+                model_info: dict[str, Any] = {"profile": self.tool_profile}
+                if normalized.model:
+                    model_info["model"] = normalized.model
+                fallback_from = getattr(normalized, "fallback_from", None)
+                if fallback_from:
+                    fallback_model = getattr(normalized, "fallback_model", None) or normalized.model
+                    model_info["fallback_from"] = fallback_from
+                    model_info["fallback_model"] = fallback_model
+                    await self._record_model_fallback(run_id, {
+                        "run_id": run_id,
+                        "from": fallback_from,
+                        "to": fallback_model,
+                        "attempt": attempt + 1,
+                    })
+                self._last_model_info = model_info
                 return normalized
             except asyncio.TimeoutError as exc:
                 last_error = exc
@@ -759,13 +810,26 @@ class NativeAgentRunner:
 
     def _fail_run(self, run_id: str, fence: int, detail: str, reason: str, status: str = "failed") -> dict[str, Any]:
         try:
-            return self.store.transition_run(
+            failed = self.store.transition_run(
                 run_id, status, fence_token=fence,
                 fields={"error": detail, "termination_reason": reason},
                 event_type=f"run.{status}",
             )
         except RunConflictError:
-            return self.store.get_run(run_id) or {"run_id": run_id, "status": status, "error": detail}
+            failed = self.store.get_run(run_id) or {"run_id": run_id, "status": status, "error": detail}
+        self._sync_goal(run_id, status)
+        return failed
+
+    def _sync_goal(self, run_id: str, status: str | None = None) -> None:
+        """C7: 持久化 goal（目标/里程碑/进度），供中断、预算超限、关机后续跑。"""
+        try:
+            from entelechy.core.goal_store import GoalStore
+
+            if self._goal_store is None:
+                self._goal_store = GoalStore(self.store.db_path)
+            self._goal_store.upsert_from_run(self.store, run_id, status=status)
+        except Exception:  # noqa: BLE001
+            logger.debug("goal sync failed for run %s", run_id, exc_info=True)
 
     def _approval_required(self, inv: dict[str, Any], context: dict[str, Any]) -> bool:
         """Return True when this invocation must wait for a persistent approval."""
@@ -940,6 +1004,64 @@ class NativeAgentRunner:
             return "unknown_tool"
         return "failed"
 
+    def _is_parallel_safe(self, run_id: str, inv: dict[str, Any]) -> bool:
+        """C5: 只读白名单 + 无需审批 + 并发开启 → 可与其他只读调用并发。"""
+        if not self.policy.enable_parallel_readonly:
+            return False
+        if int(self.policy.parallel_readonly_limit or 1) <= 1:
+            return False
+        name = str(inv.get("tool_name") or "")
+        if name not in _PARALLEL_READONLY_TOOLS:
+            return False
+        try:
+            preflight_context = {
+                **self.context,
+                "run_id": run_id,
+                "invocation_id": inv.get("invocation_id"),
+                "tool_call_id": inv.get("provider_call_id"),
+                "untrusted_content": self._untrusted_content_seen,
+            }
+            return not self._approval_required(inv, preflight_context)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _collect_parallel_group(
+        self, run_id: str, pending: list[dict[str, Any]], start: int
+    ) -> list[dict[str, Any]]:
+        """C5: 从 start 起收集连续的安全只读调用（最多 N 路，写工具/审批项切断分组）。"""
+        limit = max(1, int(self.policy.parallel_readonly_limit or 4))
+        group: list[dict[str, Any]] = []
+        for inv in pending[start:]:
+            if not self._is_parallel_safe(run_id, inv):
+                break
+            group.append(inv)
+            if len(group) >= limit:
+                break
+        return group
+
+    async def _execute_parallel_group(
+        self, run_id: str, group: list[dict[str, Any]], fence: int
+    ) -> list[str]:
+        """C5: 并发执行一组只读调用；结果按批次原始顺序返回，事件由 RunStore 定序。"""
+        limit = max(1, int(self.policy.parallel_readonly_limit or 4))
+        sem = asyncio.Semaphore(limit)
+
+        async def _one(inv: dict[str, Any]) -> str:
+            async with sem:
+                return await self._execute_tool(run_id, inv, fence)
+
+        results = await asyncio.gather(*(_one(inv) for inv in group), return_exceptions=True)
+        outcomes: list[str] = []
+        for item in results:
+            if isinstance(item, asyncio.CancelledError):
+                raise item
+            if isinstance(item, BaseException):
+                logger.warning("parallel read-only tool failed for run %s: %s", run_id, item)
+                outcomes.append("failed")
+            else:
+                outcomes.append(str(item))
+        return outcomes
+
     async def run(
         self,
         prompt: str = "",
@@ -986,7 +1108,10 @@ class NativeAgentRunner:
         self._rubric_repair_attempts = 0
         self._rubric_report = None
         self._rubric_review_note = ""
+        self._last_model_info = {}
         self.context.pop("plan_text", None)
+        # C7: persist goal row early so crashes/interrupts remain resumable.
+        self._sync_goal(run_id, "running")
         # B1: expose the user's own task wording to tools so generation tools
         # can derive verification constraints by default.
         task_text = str(prompt or "").strip()
@@ -1061,6 +1186,7 @@ class NativeAgentRunner:
                 except Exception:  # noqa: BLE001
                     logger.debug("failed to persist plan_created", exc_info=True)
                 await self._emit("run.plan_created", payload)
+                self._sync_goal(run_id, "running")
             else:
                 skip_payload = {"run_id": run_id, "reason": "plan_generation_failed"}
                 try:
@@ -1086,6 +1212,7 @@ class NativeAgentRunner:
                     )
                 except RunConflictError:
                     paused = self.store.get_run(run_id) or run
+                self._sync_goal(run_id, "paused")
                 return self._result(paused)
 
             if not self.store.heartbeat_run(
@@ -1105,11 +1232,14 @@ class NativeAgentRunner:
                     run = self.store.transition_run(run_id, "waiting_approval", fence_token=fence)
                 except RunConflictError:
                     run = self.store.get_run(run_id) or run
+                self._sync_goal(run_id, "waiting_approval")
                 return self._result(run)
 
             pending = [inv for inv in invocations if inv["status"] in {"proposed", "ready"}]
             if pending:
-                for inv in pending:
+                idx = 0
+                while idx < len(pending):
+                    inv = pending[idx]
                     current = self.store.get_run(run_id) or run
                     if current["status"] == "cancelling" or current.get("cancel_requested"):
                         break
@@ -1120,19 +1250,31 @@ class NativeAgentRunner:
                             )
                         except RunConflictError:
                             paused = self.store.get_run(run_id) or current
+                        self._sync_goal(run_id, "paused")
                         return self._result(paused)
                     if inv["tool_name"] == "plan_update" and self._plan is not None:
-                        outcome = await self._handle_plan_update(run_id, inv, fence)
+                        outcomes = [await self._handle_plan_update(run_id, inv, fence)]
+                        idx += 1
                     else:
-                        outcome = await self._lease_guarded(
-                            self._execute_tool(run_id, inv, fence)
-                        )
-                    if outcome in {"waiting_approval", "unknown"}:
+                        # C5: 同一批只读白名单调用并发执行（≤N 路），写工具保持串行。
+                        group = self._collect_parallel_group(run_id, pending, idx)
+                        if len(group) > 1:
+                            outcomes = list(await self._lease_guarded(
+                                self._execute_parallel_group(run_id, group, fence)
+                            ))
+                            idx += len(group)
+                        else:
+                            outcomes = [await self._lease_guarded(
+                                self._execute_tool(run_id, inv, fence)
+                            )]
+                            idx += 1
+                    if any(o in {"waiting_approval", "unknown"} for o in outcomes):
                         break
-                    if outcome == "failed":
-                        consecutive_failures += 1
-                    elif outcome == "succeeded":
-                        consecutive_failures = 0
+                    for outcome in outcomes:
+                        if outcome == "failed":
+                            consecutive_failures += 1
+                        elif outcome == "succeeded":
+                            consecutive_failures = 0
                     # "untrusted"/"denied"/"unknown_tool" neither increment nor reset the failure streak
                     if not self.store.heartbeat_run(
                         run_id, self.worker_id, fence, lease_seconds=self.policy.lease_seconds
@@ -1274,7 +1416,7 @@ class NativeAgentRunner:
                     committed = self.store.commit_assistant_batch(
                         run_id, resp.content or "", batch,
                         iteration=model_calls + 1, fence_token=fence,
-                        model_info={"profile": self.tool_profile},
+                        model_info=dict(self._last_model_info or {"profile": self.tool_profile}),
                     )
                 except RunConflictError:
                     return self._result(self.store.get_run(run_id) or current)
@@ -1424,11 +1566,12 @@ class NativeAgentRunner:
                     fence_token=fence, assistant_message={"content": answer},
                     extra_events=[{"type": "model.response", "payload": {
                         "iteration": model_calls + 1, "tool_call_count": 0,
-                        "model_info": {"profile": self.tool_profile},
+                        "model_info": dict(self._last_model_info or {"profile": self.tool_profile}),
                     }}],
                 )
             except RunConflictError:
                 final = self.store.get_run(run_id) or current
+            self._sync_goal(run_id, "completed")
             await self._emit("run.finished", {
                 "run_id": run_id, "status": final.get("status"), "answer": answer,
             })
@@ -1579,6 +1722,7 @@ class NativeAgentRunner:
             except Exception:  # noqa: BLE001
                 logger.debug("failed to persist plan_progress", exc_info=True)
             await self._emit("run.plan_progress", progress)
+            self._sync_goal(run_id, "running")
         else:
             valid = [m.id for m in plan.milestones] if plan is not None else []
             output = {

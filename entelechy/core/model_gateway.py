@@ -46,6 +46,9 @@ class ModelResponse:
     attempt: int = 1
     raw: Any = None
     truncated: bool = False
+    # C6: trace annotation when a fallback model answered after primary failure.
+    fallback_from: str | None = None
+    fallback_model: str | None = None
 
 
 @runtime_checkable
@@ -234,6 +237,132 @@ class AdapterModelGateway:
             f"{finish_reason or 'unknown'}）：未调用工具且没有最终答案"
         )
         raise ModelCallError(self.last_error, retryable=True, raw=last_normalized)
+
+
+def _as_gateway(obj: Any, name: str = "") -> Any:
+    """Wrap an adapter as a gateway; pass through objects exposing complete()."""
+    if obj is None:
+        return None
+    if hasattr(obj, "complete"):
+        return obj
+    if hasattr(obj, "chat"):
+        gateway = AdapterModelGateway(obj)
+        gateway.name = name or getattr(gateway, "name", "") or "fallback"
+        return gateway
+    if callable(obj):
+        return obj
+    raise TypeError(f"unsupported gateway object: {type(obj).__name__}")
+
+
+class FallbackModelGateway:
+    """C6: 主模型 + 备用链路网关。
+
+    - ``complete``：主网关失败（任何非取消异常）时按顺序尝试备用网关，
+      返回的 ``ModelResponse`` 标注 ``fallback_from`` / ``fallback_model``；
+    - ``light_complete``：轻任务（意图规划、上下文摘要等无工具调用）优先走
+      便宜模型 ``light``，失败自动回落到主链路。
+    """
+
+    def __init__(
+        self,
+        primary: Any,
+        fallbacks: Any = (),
+        *,
+        light: Any | None = None,
+        on_fallback: Any | None = None,
+        primary_name: str = "primary",
+        fallback_names: list[str] | None = None,
+    ) -> None:
+        self.primary = _as_gateway(primary, primary_name)
+        self.primary_name = str(primary_name or "primary")
+        self.fallbacks: list[tuple[str, Any]] = []
+        names = list(fallback_names or [])
+        for idx, item in enumerate(list(fallbacks or [])):
+            name = names[idx] if idx < len(names) and names[idx] else f"fallback_{idx + 1}"
+            self.fallbacks.append((name, _as_gateway(item, name)))
+        self.light = _as_gateway(light, "light") if light is not None else None
+        self.on_fallback = on_fallback
+        self.fallback_count = 0
+        self.light_calls = 0
+
+    @property
+    def adapter(self) -> Any:
+        return getattr(self.primary, "adapter", None)
+
+    async def _notify(self, payload: dict[str, Any]) -> None:
+        if self.on_fallback is None:
+            return
+        try:
+            import asyncio
+
+            maybe = self.on_fallback(payload)
+            if asyncio.iscoroutine(maybe):
+                await maybe
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def complete(
+        self,
+        messages: list[Any],
+        tools: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        try:
+            resp = await self._call(self.primary, messages, tools, kwargs)
+            return normalize_response(resp)
+        except ModelCallError as exc:
+            # 输出被长度截断不是模型故障：交给 Runner 的分块恢复逻辑处理。
+            if getattr(exc, "truncated", False):
+                raise
+            primary_error = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # noqa: BLE001 - primary failure → fallback chain
+            primary_error = f"{type(exc).__name__}: {exc}"
+        last_error = primary_error
+        for name, gateway in self.fallbacks:
+            try:
+                resp = await self._call(gateway, messages, tools, kwargs)
+                normalized = normalize_response(resp)
+                normalized.fallback_from = self.primary_name
+                normalized.fallback_model = name
+                if normalized.model is None:
+                    normalized.model = name
+                self.fallback_count += 1
+                await self._notify({
+                    "from": self.primary_name,
+                    "to": name,
+                    "error": primary_error[:300],
+                })
+                return normalized
+            except Exception as exc:  # noqa: BLE001
+                last_error = f"{name}: {type(exc).__name__}: {exc}"
+                continue
+        raise ModelCallError(
+            f"主模型与备用模型均失败（{last_error}）",
+            retryable=True,
+        )
+
+    async def light_complete(
+        self,
+        messages: list[Any],
+        tools: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        """Lightweight task call (planning/summarization): cheap model preferred."""
+        if self.light is not None:
+            self.light_calls += 1
+            try:
+                return normalize_response(
+                    await self._call(self.light, messages, tools, kwargs)
+                )
+            except Exception:  # noqa: BLE001 - fall through to main chain
+                pass
+        return await self.complete(messages, tools, **kwargs)
+
+    @staticmethod
+    async def _call(gateway: Any, messages: Any, tools: Any, kwargs: dict[str, Any]) -> Any:
+        if hasattr(gateway, "complete"):
+            return await gateway.complete(messages, tools, **kwargs)
+        return await gateway(messages, tools)
 
 
 _WRITE_HEAVY_TOOLS = {

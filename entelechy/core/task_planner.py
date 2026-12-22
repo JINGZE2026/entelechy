@@ -272,7 +272,9 @@ async def generate_plan(
                 content=f"上次输出无法解析（{last_error}）。请重新只输出符合结构要求的 JSON 对象。",
             ))
         try:
-            if hasattr(gateway, "complete"):
+            if hasattr(gateway, "light_complete"):
+                coro = gateway.light_complete(messages, None, temperature=0.2, max_tokens=2048)
+            elif hasattr(gateway, "complete"):
                 coro = gateway.complete(messages, None, temperature=0.2, max_tokens=2048)
             else:
                 coro = gateway(messages, None)

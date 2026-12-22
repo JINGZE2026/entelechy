@@ -34,7 +34,7 @@ RUN_TRANSITIONS: dict[str, set[str]] = {
     "waiting_approval": {"running", "cancelled", "failed"},
     "paused": {"queued", "cancelled"},
     "cancelling": {"cancelled", "failed"},
-    "budget_exceeded": {"running", "failed", "cancelled"},
+    "budget_exceeded": {"running", "queued", "failed", "cancelled"},
     "succeeded": set(),
     "failed": set(),
     "cancelled": set(),
@@ -984,7 +984,7 @@ class RunStore:
         return self._decode_run(updated)  # type: ignore[return-value]
 
     def resume_run(self, run_id: str) -> dict[str, Any]:
-        """Resume a paused run into the queue, preserving the same Run/event seq."""
+        """Resume a paused / budget-exceeded run, preserving the same Run/event seq."""
         now = time.time()
         with self._tx() as conn:
             row = conn.execute(
@@ -995,7 +995,7 @@ class RunStore:
             current = row["status"]
             if current == "queued":
                 return self._decode_run(row)  # type: ignore[return-value]
-            if current != "paused":
+            if current not in {"paused", "budget_exceeded"}:
                 raise RunConflictError(f"cannot resume run {run_id} in status {current}")
             conn.execute(
                 "UPDATE agent_runs SET status = 'queued', pause_requested = 0, "
@@ -1005,7 +1005,7 @@ class RunStore:
             )
             self._append_event(
                 conn, run_id, "run.resumed",
-                {"from": "paused", "to": "queued"},
+                {"from": current, "to": "queued"},
             )
             updated = conn.execute(
                 "SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)

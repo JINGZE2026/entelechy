@@ -557,6 +557,14 @@ class ModelRoutingConfig(BaseModel):
         default_factory=list,
         description="Task types that should prefer the cheapest healthy model",
     )
+    auto_fallback: bool = Field(
+        default=True,
+        description="C6: 主模型调用失败时自动降级到下一个健康 profile 继续执行（trace 标注 run.model_fallback）",
+    )
+    light_profile: str = Field(
+        default="",
+        description="C6: 轻任务（任务规划/上下文摘要）使用的便宜模型 profile 名；空=复用主模型",
+    )
 
 
 class MarketplaceConfig(BaseModel):
@@ -705,6 +713,16 @@ class AgentConfig(BaseModel):
     rubric_llm_review: bool = Field(
         default=False,
         description="C3 可选：rubric 未通过时追加一次 LLM 评审建议（辅助，不阻塞交付）",
+    )
+    enable_parallel_readonly: bool = Field(
+        default=True,
+        description="C5 只读工具并行：同一批检索/读文件/web_fetch 白名单调用并发执行（写工具保持串行）",
+    )
+    parallel_readonly_limit: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="C5 只读工具并发路数上限",
     )
     attachment_budget_chars: int = Field(
         default=12000,

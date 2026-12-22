@@ -947,6 +947,47 @@ def _get_or_create_run_store():
     return store
 
 
+def _get_goal_store():
+    """C7: GoalStore bound to the same database file as the RunStore."""
+    from entelechy.core.goal_store import GoalStore
+
+    store = _get_or_create_run_store()
+    goal_store = _api_state.get("goal_store")
+    if goal_store is None or Path(goal_store.db_path) != Path(store.db_path):
+        goal_store = GoalStore(store.db_path)
+        _api_state["goal_store"] = goal_store
+    return goal_store, store
+
+
+def build_goal_resume_prompt(goal: dict[str, Any]) -> str:
+    """C7: 由持久化 goal 生成「继续上次未完成任务」的续跑任务文本。"""
+    task = str(goal.get("task") or goal.get("goal") or "").strip()
+    lines = [f"继续完成上次未完成的任务：{task}"]
+    milestones = goal.get("milestones") or []
+    if isinstance(milestones, list) and milestones:
+        lines.append("上次执行计划与进度：")
+        marks = {"done": "已完成", "skipped": "已跳过", "blocked": "受阻", "pending": "未完成"}
+        for m in milestones[:10]:
+            if not isinstance(m, dict):
+                continue
+            mark = marks.get(str(m.get("status") or ""), str(m.get("status") or "未完成"))
+            evidence = f"（证据：{m.get('evidence')}）" if m.get("evidence") else ""
+            lines.append(f"- [{mark}] {m.get('id')} {m.get('title')}{evidence}")
+    progress = goal.get("progress") if isinstance(goal.get("progress"), dict) else {}
+    gaps = progress.get("gaps") or []
+    if gaps:
+        lines.append("上次未满足的验收项：")
+        lines.extend(f"- {g}" for g in gaps[:8])
+    deliverables = progress.get("deliverables") or []
+    if deliverables:
+        lines.append("已产出交付物（可直接复用/校对，不要重复生成）：")
+        for d in deliverables[:8]:
+            if isinstance(d, dict) and (d.get("path") or d.get("name")):
+                lines.append(f"- {d.get('name')}: {d.get('path')}")
+    lines.append("请从中断处继续推进剩余里程碑并完成交付；已完成的部分不必重做。")
+    return "\n".join(lines)
+
+
 def _get_artifact_store():
     """Return the ArtifactStore bound to the current config DB (W11)."""
     from entelechy.artifacts.store import ArtifactStore
@@ -994,44 +1035,95 @@ def _attachment_context_for(file_ids, query: str, cfg=None):
 
 
 def _select_runner_gateway(agent: Any, task: str) -> tuple[Any, str]:
-    """C7: route the runner to a task-specialised model profile when enabled.
+    """C7/C6: route the runner to a task-specialised model + fallback chain.
 
     Mapping: coding intent -> ``code``; web/research/analysis wording ->
-    ``reasoning``; everything else stays on the default chat model.  Returns
-    ``(gateway, profile_name)``; any failure falls back to ``agent.llm``.
+    ``reasoning``; everything else stays on the default chat model.  The
+    returned gateway is a ``FallbackModelGateway`` when the router has other
+    healthy profiles (primary failure auto-degrades with trace annotation)
+    or an explicit ``routing.light_profile`` is configured for light tasks
+    (planning / summarization).  Returns ``(gateway, profile_name)``; any
+    failure falls back to ``agent.llm``.
     """
     cfg = getattr(agent, "config", None)
     routing = getattr(cfg, "routing", None)
     router = getattr(agent, "model_router", None)
-    if router is None or routing is None or not bool(getattr(routing, "enabled", False)):
+    if router is None:
         return agent.llm, "default"
+    primary: Any = agent.llm
+    profile_name = "default"
+    fallback_names: list[str] = []
+    fallback_adapters: list[Any] = []
+    routing_enabled = routing is not None and bool(getattr(routing, "enabled", False))
     try:
         from entelechy.models.llm_adapter import Message
         from entelechy.models.model_router import TaskType
         from entelechy.tools.profiles import select_tool_profile
 
-        text = str(task or "")
-        profile = select_tool_profile(text)
-        if profile == "coding":
-            task_type = TaskType.CODE
-        elif profile == "web" or any(
-            k in text for k in ("研究", "论文", "综述", "分析", "推理", "调研", "research")
-        ):
-            task_type = TaskType.REASONING
-        else:
-            task_type = TaskType.CHAT
-        decision = router.route([Message(role="user", content=text)], task_type=task_type)
-        chosen = getattr(decision, "profile", None) if decision is not None else None
-        adapter = getattr(chosen, "adapter", None) if chosen is not None else None
-        name = str(getattr(chosen, "name", "") or "")
-        if adapter is not None and name and name != "default":
-            return adapter, name
-        if adapter is not None and not hasattr(agent.llm, "complete") and hasattr(adapter, "chat"):
-            # default profile adapter is equivalent to agent.llm; keep agent.llm
-            pass
+        if routing_enabled:
+            text = str(task or "")
+            profile = select_tool_profile(text)
+            if profile == "coding":
+                task_type = TaskType.CODE
+            elif profile == "web" or any(
+                k in text for k in ("研究", "论文", "综述", "分析", "推理", "调研", "research")
+            ):
+                task_type = TaskType.REASONING
+            else:
+                task_type = TaskType.CHAT
+            decision = router.route([Message(role="user", content=text)], task_type=task_type)
+            chosen = getattr(decision, "profile", None) if decision is not None else None
+            adapter = getattr(chosen, "adapter", None) if chosen is not None else None
+            name = str(getattr(chosen, "name", "") or "")
+            if adapter is not None and name and name != "default":
+                primary = adapter
+                profile_name = name
+            fallback_names = [
+                str(n) for n in (getattr(decision, "fallback_chain", None) or [])
+                if n and str(n) != profile_name and str(n) != "default"
+            ]
+
+        # C6: fallback chain from the router's other healthy profiles.
+        auto_fallback = bool(getattr(routing, "auto_fallback", True)) if routing is not None else False
+        profiles = getattr(router, "_profiles", {}) or {}
+        if auto_fallback and isinstance(profiles, dict):
+            ordered = list(fallback_names) + [n for n in profiles if n not in fallback_names]
+            added: set[str] = set()
+            resolved_names: list[str] = []
+            for fb_name in ordered:
+                if fb_name in {"default", profile_name} or fb_name in added:
+                    continue
+                prof = profiles.get(fb_name)
+                adapter = getattr(prof, "adapter", None)
+                if adapter is not None and adapter is not primary:
+                    added.add(fb_name)
+                    resolved_names.append(fb_name)
+                    fallback_adapters.append(adapter)
+            fallback_names = resolved_names
+
+        # C6: light tasks (planning / summarization) → explicit cheap profile.
+        light_adapter = None
+        light_name = str(getattr(routing, "light_profile", "") or "") if routing is not None else ""
+        if light_name and isinstance(profiles, dict):
+            prof = profiles.get(light_name)
+            light_adapter = getattr(prof, "adapter", None) if prof is not None else None
+            if light_adapter is primary:
+                light_adapter = None
+
+        if fallback_adapters or light_adapter is not None:
+            from entelechy.core.model_gateway import FallbackModelGateway
+
+            gateway = FallbackModelGateway(
+                primary,
+                fallback_adapters,
+                light=light_adapter,
+                primary_name=profile_name,
+                fallback_names=fallback_names,
+            )
+            return gateway, profile_name
     except Exception as exc:  # noqa: BLE001
         logger.debug("task model routing skipped: %s", exc)
-    return agent.llm, "default"
+    return primary, profile_name
 
 
 def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
@@ -4077,6 +4169,82 @@ def create_app():
             except Exception:  # noqa: BLE001
                 logger.exception("Failed to schedule resume for run %s", run_id)
         return resumed
+
+    @app.get("/goals")
+    async def list_goals_endpoint(
+        session_id: str | None = None, resumable_only: bool = False, limit: int = 50
+    ):
+        """C7: list persisted goals (newest first; resumable_only for the continue entry)."""
+        goal_store, store = _get_goal_store()
+        goals = goal_store.list(
+            session_id=session_id, resumable_only=resumable_only, limit=limit
+        )
+        for goal in goals:
+            run = store.get_run(str(goal.get("run_id") or "")) or {}
+            goal["run_status"] = run.get("status")
+        return {"goals": goals, "count": len(goals)}
+
+    @app.post("/goals/{goal_id}/resume")
+    async def resume_goal_endpoint(goal_id: str):
+        """C7: 断点续跑 — 暂停/预算超限复用原 run；失败/中断新建续跑 run。"""
+        from entelechy.core.run_store import RunConflictError
+        from entelechy.core.runner import AgentRuntimePolicy
+        from entelechy.tools.profiles import resolve_task_profile
+
+        goal_store, store = _get_goal_store()
+        goal = goal_store.get(goal_id)
+        if goal is None:
+            raise HTTPException(status_code=404, detail=f"Goal not found: {goal_id}")
+        if goal.get("status") == "completed":
+            raise HTTPException(status_code=409, detail="goal already completed")
+        session_id = str(goal.get("session_id") or "default")
+        folder = str(goal.get("folder") or "")
+        run_id = str(goal.get("run_id") or "")
+        run = store.get_run(run_id) or {}
+        status = str(run.get("status") or "")
+        mode = "same_run"
+        if status in {"paused", "budget_exceeded"}:
+            try:
+                store.resume_run(run_id)
+            except RunConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc))
+            goal_store.mark_resumed(goal_id, status="running")
+        elif status in {"queued", "running", "waiting_approval"}:
+            goal_store.mark_resumed(goal_id, status="running")
+        else:
+            # failed / cancelled / missing run → 新建续跑 run（保留原 goal 行，指向新 run）。
+            mode = "new_run"
+            prompt = build_goal_resume_prompt(goal)
+            cfg = _api_state.get("config")
+            policy_dict = (
+                AgentRuntimePolicy.from_config(cfg).to_dict()
+                if cfg is not None else AgentRuntimePolicy().to_dict()
+            )
+            selected_profile = resolve_task_profile(prompt, policy_dict, None)
+            spec = {
+                "task": prompt,
+                "project": "default",
+                "folder": folder,
+                "file_ids": [],
+                "tool_profile": selected_profile,
+                "resumed_from_goal": goal_id,
+            }
+            new_run = store.create_run(
+                session_id=session_id, kind="native_agent", spec=spec, policy=policy_dict
+            )
+            run_id = new_run["run_id"]
+            store.add_run_message(run_id, session_id, "user", prompt)
+            goal_store.mark_resumed(goal_id, new_run_id=run_id, status="running")
+        try:
+            await _ensure_run_task(run_id, session_id, folder=folder, auto_confirm=False)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to schedule resumed goal run %s", run_id)
+        return {
+            "goal": goal_store.get(goal_id),
+            "run_id": run_id,
+            "mode": mode,
+            "run": store.get_run(run_id),
+        }
 
     @app.post("/task/stream")
     async def task_stream(req: TaskRequest, request: Request):
