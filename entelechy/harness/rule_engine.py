@@ -55,7 +55,7 @@ class RuleEngine:
                         Violation(
                             constraint=constraint.name,
                             severity=constraint.severity,
-                            message=f"Constraint '{constraint.name}' requires confirmation.",
+                            message=f"Constraint '{constraint.name}' requires user confirmation before proceeding.",
                             suggestion="User confirmation is required before proceeding.",
                         )
                     )
@@ -66,7 +66,14 @@ class RuleEngine:
 
         # Clamp score to 0-1
         score = max(0.0, min(1.0, score))
-        passed = not any(v.severity == "critical" for v in violations) and score > 0.0
+        # confirm violations require user sign-off but don't block unless critical
+        has_confirm = any(v.constraint in [
+            c.name for c in self.constraints if c.action == "confirm"
+        ] for v in violations)
+        has_critical_deny = any(v.severity == "critical" for v in violations)
+        # 'confirm' action: passed=True (allows execution but flags for confirmation)
+        # 'deny' action with critical severity: passed=False (blocks execution)
+        passed = not has_critical_deny and score > 0.0
 
         return HarnessResult(passed=passed, violations=violations, score=score)
 

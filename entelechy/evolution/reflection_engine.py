@@ -5,7 +5,7 @@ import json
 import logging
 
 from entelechy.config import EvolutionConfig
-from entelechy.core.agent import AgentResult
+from entelechy.core.result import AgentResult
 from entelechy.evolution.anti_pattern import AntiPatternLibrary
 from entelechy.memory.episodic_store import EpisodicStore
 from entelechy.models.llm_adapter import LLMAdapter, Message

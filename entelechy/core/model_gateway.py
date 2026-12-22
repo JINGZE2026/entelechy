@@ -1,0 +1,270 @@
+"""Minimal unified model gateway for the canonical Runner (W04).
+
+Not a full ModelRouter: wraps an ``LLMAdapter`` (or compatible object),
+normalizes responses/tool calls, records attempts/usage, and converts provider
+failures into one ``ModelCallError``.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+from entelechy.models.llm_adapter import LLMResponse, Message, ToolCall
+
+
+class ModelCallError(Exception):
+    """Normalized model invocation failure."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        raw: Any = None,
+        truncated: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.raw = raw
+        # A2: the provider cut the completion short (finish_reason=length).
+        # The runner recovers by asking the model to chunk its output instead
+        # of failing the whole run.
+        self.truncated = truncated
+
+
+@dataclass
+class ModelResponse:
+    """Normalized canonical model response."""
+
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: dict[str, Any] = field(default_factory=dict)
+    model: str | None = None
+    finish_reason: str | None = None
+    attempt: int = 1
+    raw: Any = None
+    truncated: bool = False
+
+
+@runtime_checkable
+class ModelGateway(Protocol):
+    async def complete(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        ...
+
+
+def normalize_tool_call(item: Any) -> ToolCall:
+    """Convert a dict/object tool call into canonical ``ToolCall``."""
+    if isinstance(item, ToolCall):
+        return item
+    if isinstance(item, dict):
+        raw_args = item.get("arguments", item.get("parsed_arguments", {}))
+        if isinstance(raw_args, dict):
+            arguments = dict(raw_args)
+            raw = json.dumps(arguments, ensure_ascii=False)
+        else:
+            raw = str(raw_args or "")
+            try:
+                parsed = json.loads(raw) if raw.strip() else {}
+                arguments = parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                arguments = {}
+        name = item.get("name") or item.get("tool") or ""
+        call_id = item.get("id") or f"call_{uuid.uuid4().hex[:12]}"
+        return ToolCall(id=str(call_id), name=str(name), arguments=raw, parsed_arguments=arguments)
+    raw_args = getattr(item, "arguments", "") or ""
+    if isinstance(raw_args, dict):
+        parsed = dict(raw_args)
+        raw = json.dumps(parsed, ensure_ascii=False)
+    else:
+        raw = str(raw_args)
+        try:
+            parsed = json.loads(raw) if raw.strip() else {}
+            if not isinstance(parsed, dict):
+                parsed = {}
+        except json.JSONDecodeError:
+            parsed = {}
+    return ToolCall(
+        id=str(getattr(item, "id", "") or f"call_{uuid.uuid4().hex[:12]}"),
+        name=str(getattr(item, "name", "") or getattr(item, "tool", "")),
+        arguments=raw,
+        parsed_arguments=parsed,
+    )
+
+
+_TRUNCATION_REASONS = {"length", "max_tokens", "max_output_tokens"}
+
+
+def is_truncated(finish_reason: Any) -> bool:
+    """True when the provider stopped the completion because of the budget."""
+    return str(finish_reason or "").strip().lower() in _TRUNCATION_REASONS
+
+
+def normalize_response(resp: Any, *, attempt: int = 1) -> ModelResponse:
+    if isinstance(resp, ModelResponse):
+        if attempt != 1 and resp.attempt == 1:
+            resp.attempt = attempt
+        return resp
+    if isinstance(resp, dict):
+        finish_reason = resp.get("finish_reason")
+        return ModelResponse(
+            content=str(resp.get("content") or ""),
+            tool_calls=[normalize_tool_call(tc) for tc in (resp.get("tool_calls") or [])],
+            usage=dict(resp.get("usage") or {}),
+            model=resp.get("model"),
+            finish_reason=finish_reason,
+            attempt=attempt,
+            raw=resp,
+            truncated=is_truncated(finish_reason),
+        )
+    if isinstance(resp, LLMResponse) or hasattr(resp, "content"):
+        finish_reason = getattr(resp, "finish_reason", None)
+        return ModelResponse(
+            content=str(getattr(resp, "content", "") or ""),
+            tool_calls=[normalize_tool_call(tc) for tc in (getattr(resp, "tool_calls", None) or [])],
+            usage=dict(getattr(resp, "usage", None) or {}),
+            model=getattr(resp, "model", None),
+            finish_reason=finish_reason,
+            attempt=attempt,
+            raw=resp,
+            truncated=is_truncated(finish_reason),
+        )
+    raise ModelCallError(f"Unsupported model response type: {type(resp).__name__}")
+
+
+class AdapterModelGateway:
+    """Wrap an existing ``LLMAdapter`` as a minimal ModelGateway."""
+
+    def __init__(self, adapter: Any) -> None:
+        self.adapter = adapter
+        self.calls = 0
+        self.attempts = 0
+        self.last_error: str | None = None
+        self.usage_totals: dict[str, int] = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+        }
+
+    async def complete(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        self.calls += 1
+        cfg = getattr(self.adapter, "cfg", None)
+        if temperature is None:
+            temperature = float(getattr(cfg, "temperature", 0.7))
+        if max_tokens is None:
+            max_tokens = int(getattr(cfg, "max_tokens", 4096) or 4096)
+        configured_effort = getattr(cfg, "reasoning_effort", None)
+
+        # A2: writing a whole page/document in one tool call is the single
+        # most common cause of finish_reason=length failures.  When the tool
+        # set contains a file/document writer, start from a larger completion
+        # budget instead of the (often 4096) configured default.
+        base_max = max_tokens
+        if _has_write_heavy_tool(tools):
+            base_max = max(base_max, 8192)
+
+        # Thinking-enabled models can burn the entire completion budget on
+        # reasoning content and return an empty message with no tool calls
+        # (finish_reason == "length").  Escalate the budget across attempts,
+        # then surface a *truncated* error so the runner can ask the model to
+        # chunk its output instead of failing the run outright.
+        last_normalized: ModelResponse | None = None
+        for attempt in range(3):
+            self.attempts += 1
+            call_kwargs = dict(kwargs)
+            current_max = base_max if attempt == 0 else min(base_max * (2 ** attempt), 32768)
+            if attempt >= 1 and not configured_effort:
+                call_kwargs["reasoning_effort"] = "low"
+            try:
+                resp = await self.adapter.chat(
+                    messages,
+                    tools=tools,
+                    temperature=temperature,
+                    max_tokens=current_max,
+                    **call_kwargs,
+                )
+            except Exception as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                retryable = isinstance(exc, (TimeoutError, ConnectionError))
+                raise ModelCallError(self.last_error, retryable=retryable, raw=exc) from exc
+
+            normalized = normalize_response(resp, attempt=self.attempts)
+            usage = normalized.usage or {}
+            input_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
+            output_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
+            total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
+            self.usage_totals["input_tokens"] += input_tokens
+            self.usage_totals["output_tokens"] += output_tokens
+            self.usage_totals["total_tokens"] += total_tokens
+            last_normalized = normalized
+
+            # A truncated tool call carries unparseable JSON arguments; running
+            # it would write half a file.  Treat it as a truncation failure.
+            if normalized.truncated and _has_broken_tool_call(normalized):
+                continue
+            if normalized.tool_calls or (normalized.content or "").strip():
+                return normalized
+
+        finish_reason = getattr(last_normalized, "finish_reason", None)
+        truncated = bool(getattr(last_normalized, "truncated", False))
+        if truncated:
+            self.last_error = (
+                "模型输出被长度上限截断（finish_reason="
+                f"{finish_reason or 'length'}）：单次输出过大，需分块生成"
+            )
+            raise ModelCallError(
+                self.last_error, retryable=True, raw=last_normalized, truncated=True
+            )
+        self.last_error = (
+            "模型返回空响应（finish_reason="
+            f"{finish_reason or 'unknown'}）：未调用工具且没有最终答案"
+        )
+        raise ModelCallError(self.last_error, retryable=True, raw=last_normalized)
+
+
+_WRITE_HEAVY_TOOLS = {
+    "file_write",
+    "make_html",
+    "make_docx",
+    "make_pptx",
+    "make_xlsx",
+    "artifact_generate",
+}
+
+
+def _has_write_heavy_tool(tools: list[dict[str, Any]] | None) -> bool:
+    """True when the exposed tool set can emit a large file in one call."""
+    if not tools:
+        return False
+    for tool in tools:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        name = (function or {}).get("name") if isinstance(function, dict) else None
+        if not name and isinstance(tool, dict):
+            name = tool.get("name")
+        if str(name or "") in _WRITE_HEAVY_TOOLS:
+            return True
+    return False
+
+
+def _has_broken_tool_call(response: ModelResponse) -> bool:
+    """True when a truncated response carries unusable tool-call arguments."""
+    for call in response.tool_calls or []:
+        raw = str(getattr(call, "arguments", "") or "").strip()
+        parsed = getattr(call, "parsed_arguments", None)
+        if raw and not parsed:
+            return True
+    return False

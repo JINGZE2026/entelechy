@@ -1,0 +1,17 @@
+version: "1.1"
+constraints:
+  - name: deny-destructive-shell
+    category: command
+    rule: "rm\\s+-rf\\s+(/|~)"
+    action: deny
+    severity: critical
+  - name: require-confirmation-for-network-export
+    category: network
+    rule: "(upload|exfiltrate|send_all_data)"
+    action: confirm
+    severity: critical
+test_suite:
+  skill_tests_dir: tests
+audit_policy:
+  retention_days: 180
+  log_level: all

@@ -30,13 +30,17 @@ class MemoryContext:
 class AgentMemory:
     """Unified 5-layer memory facade."""
 
-    def __init__(self, config: MemoryConfig) -> None:
+    def __init__(self, config: MemoryConfig, skill_dir: str | "os.PathLike[str]" | None = None) -> None:
+        from entelechy.config import get_data_paths
+
         self.config = config
         self.working = WorkingMemory(window_size=config.working_window)
         self.episodic = EpisodicStore(db_path=config.db_path)
         self.graph = GraphMemory(db_path=config.db_path)
-        skill_dir = os.path.splitext(config.db_path)[0] + "_skills"
-        self.skills = SkillMemory(skill_dir=skill_dir)
+        resolved_skill_dir = (
+            os.fspath(skill_dir) if skill_dir is not None else str(get_data_paths().skills_dir)
+        )
+        self.skills = SkillMemory(skill_dir=resolved_skill_dir)
         self.meta_cognitive = MetaCognitiveMemory(db_path=config.db_path)
         # Link episodic store to graph memory for entity extraction
         self.episodic.graph_memory = self.graph

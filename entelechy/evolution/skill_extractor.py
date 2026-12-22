@@ -6,7 +6,8 @@ import logging
 import re
 
 from entelechy.config import EvolutionConfig
-from entelechy.core.agent import AgentResult
+from entelechy.core.result import AgentResult
+from entelechy.evolution.promotion_gate import SkillCandidate
 from entelechy.memory.skill_memory import SkillMemory, SkillRecord
 from entelechy.models.llm_adapter import LLMAdapter, Message
 
@@ -24,14 +25,11 @@ Given a successful task trajectory, generate a concise SKILL.md document that ca
 {trajectory}
 
 ## Instructions
-Produce a Markdown document with the following sections:
-- **Description**: What this skill does.
-- **Trigger Conditions**: When to use this skill (keywords, task types).
-- **Standard Procedure**: Step-by-step instructions.
-- **Required Tools**: List of tools needed.
-- **Example Input/Output**: A concrete example.
-
-Respond ONLY with the Markdown content (no extra commentary)."""
+Return one JSON object only.  It must contain: name, content, preconditions,
+plan, tools, validators, permissions and fallback.  ``content`` must be a
+human-readable SKILL.md; the other fields are the executable release contract.
+Use arrays for every plural field.  Do not propose a permission not present in
+the trajectory.  Give a safe, explicit fallback action."""
 
 
 class SkillExtractor:
@@ -76,8 +74,10 @@ class SkillExtractor:
             logger.exception("Complexity judging failed: %s", exc)
             return False
 
-    async def extract(self, agent_result: AgentResult, original_query: str) -> SkillRecord | None:
-        """Extract a skill from a successful trajectory and save it."""
+    async def extract(
+        self, agent_result: AgentResult, original_query: str
+    ) -> SkillCandidate | SkillRecord | None:
+        """Extract a skill proposal; publication is delegated to PromotionGate."""
         try:
             skill_name = self._generate_skill_name(original_query, agent_result.trace)
             trajectory_text = self._format_trajectory(agent_result)
@@ -91,32 +91,145 @@ class SkillExtractor:
                 Message(role="system", content="You are a skill documentation writer."),
                 Message(role="user", content=prompt),
             ]
-            resp = await self.llm_adapter.chat(messages, temperature=0.3, max_tokens=2048)
-            skill_content = resp.content.strip()
-
-            # Remove markdown code fences if present
-            skill_content = re.sub(r"^```markdown\s*", "", skill_content)
-            skill_content = re.sub(r"^```\s*", "", skill_content)
-            skill_content = re.sub(r"```\s*$", "", skill_content)
-            skill_content = skill_content.strip()
-
-            metadata = {
-                "source_query": original_query,
-                "iterations": agent_result.iterations,
-                "tool_count": len(agent_result.tool_calls),
-                "extracted_at": True,  # marker
-            }
-
-            record = self.skill_memory.create_skill(
-                name=skill_name,
-                content=skill_content,
-                metadata=metadata,
+            cfg = getattr(self.llm_adapter, "cfg", None)
+            max_tokens = getattr(cfg, "max_tokens", 2048)
+            resp = await self.llm_adapter.chat(
+                messages, temperature=0.3,
+                max_tokens=max_tokens,
             )
-            logger.info("Extracted skill '%s' from query: %s", skill_name, original_query)
-            return record
+            raw = self._clean_response(resp.content)
+            try:
+                data = self._parse_json_object(raw)
+            except json.JSONDecodeError:
+                # Older/local models often return the requested SKILL.md rather
+                # than the newer JSON release contract. Keep that integration
+                # working while the JSON protocol remains the secure default.
+                return self._extract_legacy_markdown(raw, agent_result, original_query, skill_name)
+            if not isinstance(data, dict):
+                raise ValueError("skill extraction response must be a JSON object")
+            data["name"] = self._generate_skill_name(str(data.get("name") or skill_name), agent_result.trace)
+            data["content"] = str(data.get("content") or raw)
+            tool_names = self._tool_names(agent_result)
+            data["preconditions"] = self._as_list(data.get("preconditions")) or [
+                "task input and required context are available"
+            ]
+            data["plan"] = self._as_list(data.get("plan")) or [
+                "follow the documented procedure", "verify the resulting output"
+            ]
+            data["tools"] = self._as_list(data.get("tools")) or tool_names
+            data["validators"] = self._as_list(data.get("validators")) or [
+                "verify output against the task requirements"
+            ]
+            data["permissions"] = self._as_list(data.get("permissions")) or [
+                "read:provided_context"
+            ]
+            data["fallback"] = str(data.get("fallback") or "stop and request human review")
+            data["source_task_id"] = str(data.get("source_task_id") or "") or None
+            data["evidence_ids"] = list(data.get("evidence_ids") or [])
+            candidate = SkillCandidate.from_dict(data)
+            logger.info("Extracted isolated skill candidate '%s' from query: %s", candidate.name, original_query)
+            return candidate
         except Exception as exc:
             logger.exception("Skill extraction failed: %s", exc)
             return None
+
+    @staticmethod
+    def _clean_response(content: str) -> str:
+        """Remove an optional Markdown code fence without damaging content."""
+        text = (content or "").strip()
+        match = re.fullmatch(r"```(?:json|markdown|md)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
+        return match.group(1).strip() if match else text
+
+    @staticmethod
+    def _parse_json_object(text: str) -> dict:
+        """Parse JSON even when a model adds a short prose wrapper."""
+        try:
+            value = json.loads(text)
+            if isinstance(value, dict):
+                return value
+        except json.JSONDecodeError:
+            pass
+        start = text.find("{")
+        if start < 0:
+            raise json.JSONDecodeError("no JSON object", text, 0)
+        depth = 0
+        in_string = False
+        escaped = False
+        for index in range(start, len(text)):
+            char = text[index]
+            if escaped:
+                escaped = False
+                continue
+            if char == "\\" and in_string:
+                escaped = True
+                continue
+            if char == '"':
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    value = json.loads(text[start : index + 1])
+                    if isinstance(value, dict):
+                        return value
+                    break
+        raise json.JSONDecodeError("no JSON object", text, start)
+
+    @staticmethod
+    def _as_list(value) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value.strip()] if value.strip() else []
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return [str(value).strip()] if str(value).strip() else []
+
+    @classmethod
+    def _tool_names(cls, agent_result: AgentResult) -> list[str]:
+        names: list[str] = []
+        for call in agent_result.tool_calls or []:
+            if isinstance(call, dict):
+                name = call.get("tool") or call.get("name")
+            else:
+                name = getattr(call, "tool", None) or getattr(call, "name", None)
+            if name and str(name) not in names:
+                names.append(str(name))
+        return names
+
+    def _extract_legacy_markdown(
+        self,
+        content: str,
+        agent_result: AgentResult,
+        original_query: str,
+        skill_name: str,
+    ) -> SkillCandidate:
+        """Route legacy Markdown responses into the isolated candidate area.
+
+        Older/local models sometimes return raw SKILL.md instead of the JSON
+        release contract.  This path must never bypass the promotion gate by
+        writing directly into active SkillMemory.
+        """
+        content = content.strip()
+        if not content:
+            raise ValueError("empty skill extraction response")
+        name = self._generate_skill_name(skill_name, agent_result.trace)
+        return SkillCandidate(
+            name=name,
+            content=content,
+            preconditions=["task input and required context are available"],
+            plan=["follow the documented procedure", "verify the resulting output"],
+            tools=self._tool_names(agent_result),
+            validators=["verify output against the task requirements"],
+            permissions=["read:provided_context"],
+            fallback="stop and request human review",
+            source_task_id=None,
+            evidence_ids=[],
+        )
 
     def _generate_skill_name(self, query: str, trace: list[dict]) -> str:
         """Generate a kebab-case skill name from the query."""

@@ -1,0 +1,1345 @@
+"""Canonical native-tool Agent Runner (W04).
+
+Single native loop backed by ``RunStore`` (verified prerequisites already live
+in ``entelechy/core/run_store.py``: ``list_tool_invocations``, ``list_runs``,
+``commit_assistant_batch``, ``complete_tool_invocation``, ``finish_run``).
+
+Flow: model response -> atomic assistant batch + invocations -> tool
+executing -> atomic tool result + tool message -> next model call -> atomic
+terminal status. Legacy ``ReActAgent`` methods are not rewired here.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import time
+import uuid
+from pathlib import Path
+from dataclasses import asdict, dataclass, field
+from typing import Any, Awaitable, Callable
+
+from entelechy.core.approval_service import ApprovalService
+from entelechy.core.attachments import compose_user_content
+from entelechy.core.executor import ExecutionResult
+from entelechy.core.model_gateway import (
+    AdapterModelGateway,
+    ModelCallError,
+    ModelResponse,
+    normalize_response,
+    normalize_tool_call,
+)
+from entelechy.core.run_store import (
+    RunConflictError,
+    RunNotFoundError,
+    RunStore,
+    TERMINAL_RUN_STATES,
+)
+from entelechy.models.llm_adapter import Message
+
+logger = logging.getLogger(__name__)
+EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
+
+# ---- Recovery nudges (A1/A2/A3) -------------------------------------------
+# They are appended as trailing user turns for a single model call and are
+# never persisted into the run transcript.
+
+_TRUNCATION_NUDGE = (
+    "【系统提示】你上一次的输出被长度上限截断，单次内容过大。请改用分块方式继续，不要重写已完成的文件：\n"
+    "1) 用 file_write 先写入文件的前半部分（骨架/结构），再用 file_write(mode=\"append\") 追加后续部分；\n"
+    "2) 单次 content 控制在约 6000 字符以内；\n"
+    "3) 文档类交付物优先用 make_docx / make_pptx / make_xlsx / make_html 的结构化参数，而不是把整份内容塞进一次 file_write。\n"
+    "现在请继续完成任务。"
+)
+
+_FINALIZE_NUDGE = (
+    "【系统提示】你上一轮没有输出任何内容，但工具调用已经执行过。请不要再调用工具，"
+    "直接用中文给出最终回答：已完成的工作、每个交付物的真实绝对路径、关键数字与口径、"
+    "以及仍未完成的部分（如有）。如果确实没有产出任何文件，也请明确说明原因。"
+)
+
+_PLAN_CHECKPOINT_NUDGE = (
+    "【系统提示】执行计划检查点：请先用 3-6 行简要列出剩余步骤与验收标准，"
+    "然后继续调用工具完成任务。不要停止，不要只输出计划。"
+)
+
+# B8: PPT deliverables must be grounded in real retrieved data first.
+_PPT_TASK_RE = re.compile(
+    r"(?i)(pptx?|幻灯片|演示文稿|演示稿|路演|slide\s*deck|slides?)"
+)
+_PPT_RESEARCH_SKIP_RE = re.compile(
+    r"(?:无需|不用|不需要|不必|禁止).{0,8}(?:检索|搜索|联网|上网)"
+    r"|(?:根据|基于|使用)(?:以上|以下|附件|给定|提供|上传).{0,6}(?:材料|数据|内容|文档|表格)"
+    r"|不要使用网络|offline|no\s+search",
+    re.IGNORECASE,
+)
+_PPT_RESEARCH_NUDGE = (
+    "【系统提示】这是 PPT/演示稿任务。在填写数据与调用 make_pptx 之前，必须先用 web_search / "
+    "web_fetch 或 deep_research 至少检索一次，取得可核验的数据与来源（记录来源名称/链接/年份），"
+    "禁止凭记忆编造数字；数据来自用户提供的材料时也要在页内标注出处。"
+    "随后再生成演示稿，并用 make_pptx 返回的 design_audit / render_audit（若存在）自查版式与渲染结果。"
+)
+
+# B9: coding deliverables must pass a real smoke run before being delivered.
+_CODING_SMOKE_NUDGE = (
+    "【系统提示】你修改/创建了代码文件但之后还没有运行任何验证。交付前请实际执行冒烟验证："
+    "1) 运行项目测试（如 pytest / unittest / npm test）；"
+    "2) 用真实命令行/导入路径跑一遍默认参数（例如不带可选参数运行 CLI、import 包并调用入口），"
+    "确认不会崩溃；3) 若失败，按报错修复后重新运行，直到通过（或如实说明未通过项）。"
+    "验证通过后再给出最终回答。"
+)
+
+_CODE_EXTENSIONS = (
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
+    ".kt", ".rb", ".php", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".sh",
+    ".bash", ".zsh", ".sql", ".vue", ".svelte", ".swift",
+)
+_CODE_VERIFY_SIGNALS = (
+    "pytest", "py.test", "unittest", "npm test", "npm run build", "npm run test",
+    "yarn test", "pnpm test", "node ", "deno ", "python -m", "python3 -m",
+    "python -c", "python3 -c", "python ", "python3 ", "--help", "-h",
+    "cargo test", "cargo build", "go test", "go build", "mvn ", "gradle",
+    "make ", "dotnet ", "tsc", "eslint", "ruff", "mypy", "flake8",
+)
+
+# C5: generation tools whose identical repeat call is suppressed within a run.
+_GENERATION_TOOLS = frozenset({
+    "make_docx", "make_pptx", "make_xlsx", "make_html", "artifact_generate",
+})
+
+
+@dataclass
+class AgentRuntimePolicy:
+    """Runtime limits for one canonical run."""
+
+    max_iterations: int = 15
+    max_tool_calls: int = 50
+    max_consecutive_failures: int = 3
+    lease_seconds: float = 60.0
+    tool_profile: str = "core"
+    auto_plan: bool = False
+    max_total_tokens: int | None = None
+    max_cost_usd: float | None = None
+    # A4: a single model call must never block the worker forever.
+    model_call_timeout: float = 600.0
+    model_call_retries: int = 1
+    # A1: iteration at which a one-shot plan checkpoint is injected (0=off).
+    plan_checkpoint_at: int = 0
+    # B7: compress the replayed transcript once it exceeds this token estimate.
+    compress_at_tokens: int = 64000
+    compress_keep_turns: int = 4
+    cost_per_1k_input: float = 0.0
+    cost_per_1k_output: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_config(cls, config: Any) -> "AgentRuntimePolicy":
+        long_running = bool(getattr(config, "long_running", False))
+        max_iterations = (
+            int(getattr(config, "long_task_max_iterations", 60))
+            if long_running
+            else int(getattr(config, "max_react_iterations", 25))
+        )
+        tools_cfg = getattr(config, "tools", None)
+        llm_cfg = getattr(config, "llm", None)
+        return cls(
+            max_iterations=max(1, max_iterations),
+            max_tool_calls=max(1, int(getattr(config, "max_tool_calls", 50))),
+            max_consecutive_failures=int(getattr(config, "failure_budget", 3) or 3),
+            tool_profile=getattr(tools_cfg, "default_profile", "core") or "core",
+            auto_plan=long_running,
+            model_call_timeout=float(getattr(config, "model_call_timeout", 600.0) or 600.0),
+            model_call_retries=int(getattr(config, "model_call_retries", 1) or 0),
+            plan_checkpoint_at=int(getattr(config, "planner_auto_threshold", 0) or 0),
+            max_total_tokens=getattr(config, "max_total_tokens", None),
+            max_cost_usd=getattr(config, "max_cost_usd", None),
+            compress_at_tokens=int(getattr(config, "context_compress_at_tokens", 64000) or 0),
+            compress_keep_turns=int(getattr(config, "context_compress_keep_turns", 4) or 4),
+            cost_per_1k_input=float(getattr(llm_cfg, "cost_per_1k_input", 0.0) or 0.0),
+            cost_per_1k_output=float(getattr(llm_cfg, "cost_per_1k_output", 0.0) or 0.0),
+        )
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    status: str
+    answer: str = ""
+    iterations: int = 0
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
+
+
+class _RunnerSummarizer:
+    """Minimal LLMAdapter-shaped facade over the runner gateway (B7).
+
+    ``ContextCompressor`` expects ``llm.chat_async(messages)`` returning an
+    object with ``.content`` and ``llm.max_input_tokens``.  The runner only has
+    a gateway, so this adapter bridges the two without creating a second LLM
+    client/config.
+    """
+
+    def __init__(self, runner: "NativeAgentRunner", max_input_tokens: int) -> None:
+        self.runner = runner
+        self.max_input_tokens = max_input_tokens
+
+    async def chat_async(self, messages: list[Message]) -> ModelResponse:
+        return await self.runner._summarize_complete(messages)
+
+
+class NativeAgentRunner:
+    """Single canonical native-tool execution loop backed by RunStore."""
+
+    def __init__(
+        self,
+        *,
+        store: RunStore,
+        gateway: Any,
+        executor: Any,
+        policy: AgentRuntimePolicy | None = None,
+        worker_id: str | None = None,
+        system_prompt: str | None = None,
+        tool_profile: str | None = None,
+        on_event: EventCallback | None = None,
+        context: dict[str, Any] | None = None,
+        approval_service: ApprovalService | None = None,
+    ) -> None:
+        self.store = store
+        self.approvals = approval_service or ApprovalService(store)
+        if hasattr(gateway, "complete"):
+            self.gateway = gateway
+        elif hasattr(gateway, "chat"):
+            self.gateway = AdapterModelGateway(gateway)
+        elif callable(gateway):
+            self.gateway = gateway
+        else:
+            raise TypeError("gateway must provide complete(), chat(), or be callable")
+        self.executor = executor
+        self.registry = getattr(executor, "registry", None)
+        self.policy = policy or AgentRuntimePolicy()
+        self.worker_id = worker_id or f"worker_{uuid.uuid4().hex[:8]}"
+        self.system_prompt = system_prompt or (
+            "You are an autonomous agent. Use tools to complete the task. "
+            "When finished, answer directly without calling more tools."
+        )
+        self.tool_profile = tool_profile or self.policy.tool_profile or "core"
+        self.on_event = on_event
+        self.context = dict(context or {})
+        self._untrusted_content_seen = bool(self.context.get("untrusted_content", False))
+        cfg = getattr(executor, "config", None)
+        if "workspace" not in self.context and cfg is not None and getattr(cfg, "workspace", None):
+            self.context["workspace"] = cfg.workspace
+        # A2/A3: in-memory recovery nudges appended to the next model call.
+        # They are deliberately NOT persisted into the run transcript so the
+        # session history stays clean.
+        self._pending_nudges: list[str] = []
+        self._active_run: tuple[str, int] | None = None
+        self._model_attempts = 0
+        self._truncation_recoveries = 0
+        self._finalize_attempts = 0
+        self._plan_checkpoint_done = False
+        self._repair_nudged: set[str] = set()
+        # B7: token/cost accounting + context compression state.
+        self._tokens = {"input": 0, "output": 0, "total": 0}
+        self._cost_usd = 0.0
+        self._compressor: Any = None
+        self._compression_count = 0
+        self._run_started = time.monotonic()
+        # B8/B9: per-run gate state.
+        self._ppt_checked = False
+        self._coded_smoke_nudged = False
+        self._verification_seen_after_write = True
+        self._gen_cache: dict[str, dict[str, Any]] = {}
+
+    async def _emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        if self.on_event is None:
+            return
+        try:
+            maybe = self.on_event({"type": event_type, **(payload or {})})
+            if asyncio.iscoroutine(maybe):
+                await maybe
+        except Exception:
+            logger.debug("Runner event callback failed", exc_info=True)
+
+    def _tool_schemas(self) -> list[dict[str, Any]] | None:
+        if self.registry is None:
+            return None
+        profile = None if self.tool_profile in ("admin", "all") else self.tool_profile
+        try:
+            return self.registry.to_openai_functions(profile=profile)
+        except TypeError:
+            try:
+                return self.registry.to_openai_functions()
+            except Exception:
+                return None
+        except Exception:
+            return None
+
+    def _messages(self, run_id: str) -> list[Message]:
+        messages = [Message(role="system", content=self.system_prompt)]
+        attachment_text = self.context.get("attachment_context_text")
+        memory_text = (
+            self.context.get("memory_context_text")
+            or self.context.get("explicit_memory_text")
+        )
+        capability_text = self.context.get("capability_context_text")
+        combined_context_parts = [
+            p for p in (memory_text, capability_text, attachment_text) if p
+        ]
+        combined_context = "\n\n".join(combined_context_parts) if combined_context_parts else None
+        vision_blocks = self.context.get("attachment_vision_blocks") or []
+        # Prior conversational turns from the same session (earlier runs +
+        # legacy chat/task messages), supplied by the API layer so a new run
+        # continues the thread. Only plain user/assistant content is carried;
+        # tool calls/results stay in their original run transcript.
+        prior = self.context.get("prior_messages") or []
+        if isinstance(prior, list):
+            for item in prior:
+                if not isinstance(item, dict):
+                    continue
+                role = item.get("role")
+                content = str(item.get("content") or "").strip()
+                if role in {"user", "assistant"} and content:
+                    messages.append(Message(role=role, content=content))
+        first_user = True
+        for row in self.store.get_transcript(run_id):
+            role = row.get("role") or "user"
+            content = row.get("content") or ""
+            calls = row.get("tool_calls") or []
+            if role == "assistant" and calls:
+                messages.append(Message(
+                    role="assistant", content=content,
+                    tool_calls=[normalize_tool_call(tc) for tc in calls],
+                ))
+            elif role == "tool":
+                messages.append(Message(
+                    role="tool", content=content, tool_call_id=row.get("tool_call_id")
+                ))
+            else:
+                content_value: Any = content
+                if role == "user" and first_user:
+                    first_user = False
+                    if combined_context or vision_blocks:
+                        content_value = compose_user_content(content, combined_context, vision_blocks)
+                messages.append(Message(
+                    role=role if role in {"system", "user", "assistant"} else "user",
+                    content=content_value,
+                ))
+        # A2/A3 recovery nudges (truncation / finalize / plan checkpoint) ride
+        # along as trailing user turns for this model call only.
+        for nudge in self._pending_nudges:
+            messages.append(Message(role="user", content=nudge))
+        return messages
+
+    async def _heartbeat_loop(self) -> None:
+        """Keep the run lease alive while a long model/tool call is awaited.
+
+        A4: heartbeats used to happen only between steps, so any call longer
+        than ``lease_seconds`` (60s) let the lease expire and the run hung in
+        ``running`` forever.
+        """
+        interval = max(1.0, self.policy.lease_seconds / 3.0)
+        while True:
+            await asyncio.sleep(interval)
+            active = self._active_run
+            if active is None:
+                return
+            run_id, fence = active
+            try:
+                ok = self.store.heartbeat_run(
+                    run_id, self.worker_id, fence, lease_seconds=self.policy.lease_seconds
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("lease heartbeat failed for %s", run_id, exc_info=True)
+                continue
+            if not ok:
+                logger.warning("lease lost while awaiting call for run %s", run_id)
+                return
+
+    async def _lease_guarded(self, awaitable: Any) -> Any:
+        """Await *awaitable* while a background task renews the run lease."""
+        keeper = asyncio.create_task(self._heartbeat_loop())
+        try:
+            return await awaitable
+        finally:
+            keeper.cancel()
+            try:
+                await keeper
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+    # ---- B7: token/cost budgets + context compression ---------------------
+
+    def _record_usage(self, response: ModelResponse) -> None:
+        usage = getattr(response, "usage", None)
+        if not isinstance(usage, dict) or not usage:
+            return
+        input_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
+        output_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
+        total = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
+        if total < input_tokens + output_tokens:
+            total = input_tokens + output_tokens
+        self._tokens["input"] += input_tokens
+        self._tokens["output"] += output_tokens
+        self._tokens["total"] += total
+        rate_in = float(getattr(self.policy, "cost_per_1k_input", 0.0) or 0.0)
+        rate_out = float(getattr(self.policy, "cost_per_1k_output", 0.0) or 0.0)
+        if rate_in or rate_out:
+            self._cost_usd += (input_tokens / 1000.0) * rate_in + (output_tokens / 1000.0) * rate_out
+
+    def _budget_error(self) -> tuple[str, str] | None:
+        budget = self.policy.max_total_tokens
+        if budget and self._tokens["total"] >= int(budget):
+            return (
+                f"budget_exceeded: token 预算耗尽（{self._tokens['total']}/{budget} tokens）",
+                "max_total_tokens",
+            )
+        cost_budget = self.policy.max_cost_usd
+        if cost_budget and self._cost_usd >= float(cost_budget):
+            return (
+                f"budget_exceeded: 费用预算耗尽（${self._cost_usd:.4f}/${float(cost_budget):.4f}）",
+                "max_cost_usd",
+            )
+        return None
+
+    async def _summarize_complete(self, messages: list[Message]) -> ModelResponse:
+        """One auxiliary model call used by the compressor (no tools)."""
+        timeout = min(float(self.policy.model_call_timeout or 120.0), 120.0)
+        coro = (
+            self.gateway.complete(messages)
+            if hasattr(self.gateway, "complete")
+            else self.gateway(messages, None)
+        )
+        resp = await self._lease_guarded(asyncio.wait_for(coro, timeout=timeout))
+        normalized = normalize_response(resp)
+        self._record_usage(normalized)
+        return normalized
+
+    def _get_compressor(self, threshold: int) -> Any:
+        from entelechy.core.context_compressor import ContextCompressor
+
+        if self._compressor is None:
+            max_context = max(2000, int(threshold / 0.8))
+            self._compressor = ContextCompressor(
+                _RunnerSummarizer(self, max_input_tokens=max_context),
+                compression_threshold=0.8,
+                max_context_tokens=max_context,
+                recent_turns_to_keep=max(1, int(self.policy.compress_keep_turns or 4)),
+            )
+        return self._compressor
+
+    async def _maybe_compress(self, run_id: str, messages: list[Message]) -> list[Message]:
+        threshold = int(self.policy.compress_at_tokens or 0)
+        if threshold <= 0 or len(messages) < 6:
+            return messages
+        try:
+            compressor = self._get_compressor(threshold)
+            if not compressor.should_compress(messages):
+                return messages
+        except Exception:  # noqa: BLE001
+            return messages
+        try:
+            compressed = await compressor.compress(messages)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("context compression failed for run %s: %s", run_id, exc)
+            return messages
+        if not compressed or len(compressed) >= len(messages):
+            return messages
+        self._compression_count += 1
+        metrics = compressor.last_metrics
+        payload: dict[str, Any] = {
+            "run_id": run_id,
+            "count": self._compression_count,
+            "original_messages": getattr(metrics, "original_messages", len(messages)),
+            "compressed_messages": len(compressed),
+            "original_tokens": getattr(metrics, "original_tokens", None),
+            "compressed_tokens": getattr(metrics, "compressed_tokens", None),
+        }
+        try:
+            self.store.append_event(run_id, "run.context_compressed", payload)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist context_compressed event", exc_info=True)
+        await self._emit("run.context_compressed", payload)
+        return compressed
+
+    async def _emit_progress(self, run_id: str, iteration: int) -> None:
+        payload = {
+            "run_id": run_id,
+            "iteration": iteration,
+            "input_tokens": self._tokens["input"],
+            "output_tokens": self._tokens["output"],
+            "total_tokens": self._tokens["total"],
+            "cost_usd": round(self._cost_usd, 6),
+            "elapsed_s": round(time.monotonic() - self._run_started, 1),
+        }
+        try:
+            self.store.append_event(run_id, "run.progress", payload)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist run.progress event", exc_info=True)
+        await self._emit("run.progress", payload)
+
+    async def _model(self, run_id: str) -> ModelResponse:
+        messages = self._messages(run_id)
+        messages = await self._maybe_compress(run_id, messages)
+        tools = self._tool_schemas()
+
+        async def _call() -> Any:
+            if hasattr(self.gateway, "complete"):
+                return await self.gateway.complete(messages, tools=tools)
+            return await self.gateway(messages, tools)
+
+        self._model_attempts += 1
+        timeout = float(self.policy.model_call_timeout or 0)
+        retries = max(0, int(self.policy.model_call_retries or 0))
+        last_error: Exception | None = None
+        for attempt in range(retries + 1):
+            try:
+                coro = _call()
+                if timeout > 0:
+                    coro = asyncio.wait_for(coro, timeout=timeout)
+                resp = await self._lease_guarded(coro)
+                normalized = normalize_response(resp)
+                self._record_usage(normalized)
+                return normalized
+            except asyncio.TimeoutError as exc:
+                last_error = exc
+                logger.warning(
+                    "model call timed out after %.0fs (attempt %d/%d) for run %s",
+                    timeout, attempt + 1, retries + 1, run_id,
+                )
+                if attempt < retries:
+                    await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
+                    continue
+                raise ModelCallError(
+                    f"模型调用超时（>{timeout:.0f}s，已重试 {retries} 次）",
+                    retryable=True,
+                    raw=exc,
+                ) from exc
+        raise ModelCallError(f"模型调用失败：{last_error}", retryable=True, raw=last_error)
+
+    def _result(self, run: dict[str, Any], *, answer: str | None = None, iterations: int | None = None) -> RunResult:
+        if answer is None:
+            result = run.get("result")
+            answer = (
+                str(result.get("answer") or "") if isinstance(result, dict)
+                else (str(result) if isinstance(result, str) else "")
+            )
+        invocations = self.store.list_tool_invocations(run["run_id"])
+        if iterations is None:
+            iterations = sum(
+                1 for e in self.store.get_events(run["run_id"], limit=100000)
+                if e["type"] == "model.response"
+            )
+        return RunResult(
+            run_id=run["run_id"], status=run.get("status", "unknown"), answer=answer,
+            iterations=iterations,
+            tool_calls=[
+                {
+                    "invocation_id": inv["invocation_id"], "tool": inv["tool_name"],
+                    "arguments": inv["arguments"], "status": inv["status"],
+                    "error": inv.get("error"), "provider_call_id": inv.get("provider_call_id"),
+                }
+                for inv in invocations
+            ],
+            error=run.get("error") or run.get("termination_reason"),
+        )
+
+    def _prepare(self, prompt: str, session_id: str, run_id: str | None) -> tuple[dict[str, Any], int]:
+        if run_id:
+            run = self.store.get_run(run_id)
+            if run is None:
+                run = self.store.create_run(
+                    run_id=run_id, session_id=session_id, kind="native_agent",
+                    spec={"task": prompt}, policy=self.policy.to_dict(),
+                )
+            if prompt and not any(m.get("role") == "user" for m in self.store.get_transcript(run_id)):
+                self.store.add_run_message(run_id, run["session_id"], "user", prompt)
+            run = self.store.get_run(run_id)
+            if run is None:
+                raise RunNotFoundError(run_id)
+            if run["status"] in TERMINAL_RUN_STATES or run["status"] in {
+                "waiting_approval", "paused", "budget_exceeded", "cancelling",
+            }:
+                return run, int(run["fence_token"])
+            if run["status"] == "running":
+                owner = run.get("lease_owner")
+                expires = run.get("lease_expires_at")
+                now = time.time()
+                if owner == self.worker_id and (expires is None or float(expires) >= now):
+                    return run, int(run["fence_token"])
+                if owner and owner != self.worker_id and expires is not None and float(expires) >= now:
+                    raise RunConflictError(f"run {run_id} is leased by {owner}")
+                if owner and (expires is None or float(expires) < now):
+                    # Expired worker: settle executing tools and requeue first.
+                    self.store.recover_interrupted_runs()
+                    run = self.store.get_run(run_id)
+                    if run is None:
+                        raise RunNotFoundError(run_id)
+                else:
+                    # Unleased running run (e.g. resumed after approval).
+                    acquired = self.store.acquire_run_lease(
+                        run_id, self.worker_id, lease_seconds=self.policy.lease_seconds
+                    )
+                    if acquired is not None:
+                        return acquired, int(acquired["fence_token"])
+                    raise RunConflictError(f"unable to lease running run {run_id}")
+            if run["status"] == "queued":
+                claimed = self.store.claim_run(
+                    run["run_id"], self.worker_id, lease_seconds=self.policy.lease_seconds
+                )
+                if claimed is None:
+                    raise RunConflictError(f"unable to claim run {run_id}")
+                return claimed, int(claimed["fence_token"])
+            return run, int(run["fence_token"])
+
+        run = self.store.create_run(
+            session_id=session_id, kind="native_agent",
+            spec={"task": prompt}, policy=self.policy.to_dict(),
+        )
+        self.store.add_run_message(run["run_id"], session_id, "user", prompt)
+        claimed = self.store.claim_run(
+            run["run_id"], self.worker_id, lease_seconds=self.policy.lease_seconds
+        )
+        if claimed is None:
+            raise RunConflictError(f"unable to claim new run {run['run_id']}")
+        return claimed, int(claimed["fence_token"])
+
+    def _fail_run(self, run_id: str, fence: int, detail: str, reason: str, status: str = "failed") -> dict[str, Any]:
+        try:
+            return self.store.transition_run(
+                run_id, status, fence_token=fence,
+                fields={"error": detail, "termination_reason": reason},
+                event_type=f"run.{status}",
+            )
+        except RunConflictError:
+            return self.store.get_run(run_id) or {"run_id": run_id, "status": status, "error": detail}
+
+    def _approval_required(self, inv: dict[str, Any], context: dict[str, Any]) -> bool:
+        """Return True when this invocation must wait for a persistent approval."""
+        if inv.get("approval_id"):
+            # ApprovalService only sets approval_id after consuming allowed_once.
+            return False
+        classify = getattr(self.executor, "classify_call", None)
+        if callable(classify):
+            try:
+                preflight = classify(inv["tool_name"], inv["arguments"], context)
+            except Exception:
+                preflight = {}
+            if preflight.get("requires_confirmation"):
+                return True
+            if preflight.get("allowed") is False:
+                return False
+        spec = None
+        if self.registry is not None:
+            try:
+                spec = self.registry.get(inv["tool_name"])
+            except Exception:
+                spec = None
+        return bool(spec is not None and getattr(spec, "requires_confirm", False))
+
+    async def _execute_tool(self, run_id: str, inv: dict[str, Any], fence: int) -> str:
+        invocation_id = inv["invocation_id"]
+        preflight_context = {
+            **self.context,
+            "run_id": run_id,
+            "invocation_id": invocation_id,
+            "tool_call_id": inv.get("provider_call_id"),
+            # W07: every prior tool result is treated as untrusted data.
+            "untrusted_content": self._untrusted_content_seen,
+        }
+        if inv["status"] in {"proposed", "ready"} and self._approval_required(inv, preflight_context):
+            self.approvals.request(
+                run_id,
+                invocation_id,
+                workspace=str(preflight_context.get("workspace") or ""),
+            )
+            await self._emit("approval.requested", {
+                "run_id": run_id, "invocation_id": invocation_id, "tool": inv["tool_name"],
+            })
+            return "waiting_approval"
+        if inv["status"] == "proposed":
+            self.store.transition_tool_invocation(invocation_id, "ready")
+        self.store.transition_tool_invocation(invocation_id, "executing")
+        await self._emit("tool.started", {
+            "run_id": run_id, "invocation_id": invocation_id, "tool": inv["tool_name"],
+        })
+        spec = None
+        if self.registry is not None:
+            try:
+                spec = self.registry.get(inv["tool_name"])
+            except Exception:
+                spec = None
+        sandbox_requirement = getattr(spec, "sandbox_requirement", "none") if spec else "none"
+        context = {
+            **self.context,
+            "run_id": run_id,
+            "invocation_id": invocation_id,
+            "tool_call_id": inv.get("provider_call_id"),
+            # W04 forwards declared requirement; W07 enforces sandbox/network.
+            "sandbox_requirement": sandbox_requirement,
+            # W05: ApprovalService only sets approval_id after allowed_once
+            # consumption, so this invocation is explicitly pre-approved.
+            "approval_id": inv.get("approval_id"),
+            "approval_granted": bool(inv.get("approval_id")),
+            "untrusted_content": self._untrusted_content_seen,
+            "idempotency_key": self.store.idempotency_key(run_id, invocation_id),
+            # C3: sub-agents / deep research report live progress through this.
+            "progress_callback": self._make_progress_callback(run_id, inv["tool_name"]),
+        }
+        idempotent = bool(getattr(spec, "idempotency_support", False)) if spec else bool(
+            inv.get("idempotency_support")
+        )
+        dup_key = self._generation_dup_key(inv["tool_name"], inv["arguments"])
+        cached = self._gen_cache.get(dup_key) if dup_key else None
+        try:
+            if cached is not None:
+                duplicate_output = dict(cached)
+                duplicate_output.update({
+                    "duplicate_suppressed": True,
+                    "note": (
+                        "相同参数的生成调用本轮已成功执行过，已复用上次结果（不重复生成）。"
+                        "请直接使用/导出该产物并在最终回答中汇报。"
+                    ),
+                })
+                result = ExecutionResult(
+                    True, duplicate_output, inv["tool_name"], None
+                )
+            else:
+                result = await self.executor.execute_tool(
+                    inv["tool_name"], inv["arguments"], context=context
+                )
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            # Leave executing for W08 recovery; never rewrite status here.
+            raise
+        current_run = self.store.get_run(run_id)
+        cancel_race = bool(
+            current_run
+            and (
+                current_run.get("cancel_requested")
+                or current_run.get("status") in {"cancelling", "cancelled"}
+            )
+        )
+        if cancel_race and not idempotent:
+            self.store.mark_tool_unknown(
+                invocation_id, error="unknown_after_cancel", fence_token=fence
+            )
+            self._untrusted_content_seen = True
+            await self._emit("tool.completed", {
+                "run_id": run_id, "invocation_id": invocation_id,
+                "tool": inv["tool_name"], "success": False, "unknown": True,
+            })
+            return "unknown"
+        if result.success:
+            self.store.complete_tool_invocation(
+                invocation_id, success=True, result=result.output, fence_token=fence
+            )
+            self._queue_repair_nudge(result.output)
+            if inv["tool_name"] in {
+                "web_search", "web_fetch", "deep_research", "browser_extract",
+                "web_extract_structured", "web_take_snapshot", "browser_navigate",
+            }:
+                self._ppt_research_done = True
+            if (
+                dup_key
+                and isinstance(result.output, dict)
+                and result.output.get("success")
+                and not result.output.get("duplicate_suppressed")
+            ):
+                try:
+                    self._gen_cache[dup_key] = json.loads(json.dumps(
+                        result.output, ensure_ascii=False, default=str
+                    ))
+                except Exception:  # noqa: BLE001
+                    pass
+        else:
+            self.store.complete_tool_invocation(
+                invocation_id, success=False,
+                error=result.error or "tool execution failed", fence_token=fence,
+            )
+        self._untrusted_content_seen = True
+        await self._emit("tool.completed", {
+            "run_id": run_id, "invocation_id": invocation_id,
+            "tool": inv["tool_name"], "success": bool(result.success),
+        })
+        if result.success:
+            return "succeeded"
+        # A workspace-trust denial is an environment gate, not a task failure:
+        # it must not consume the failure budget (a parallel batch of denied
+        # code/shell calls used to abort the whole run instantly).
+        if "workspace_untrusted" in str(result.error or ""):
+            return "untrusted"
+        # Same reasoning for deterministic policy denials (SSRF guard, path
+        # guard, dangerous-command guard): retrying the identical call can
+        # never succeed, so burning the failure budget on it kills runs whose
+        # real work is already done.
+        if "Hard harness denied" in str(result.error or ""):
+            return "denied"
+        return "failed"
+
+    async def run(
+        self,
+        prompt: str = "",
+        *,
+        session_id: str = "default",
+        run_id: str | None = None,
+        spec: dict[str, Any] | None = None,
+        policy: dict[str, Any] | None = None,
+    ) -> RunResult:
+        run, fence = self._prepare(prompt, session_id, run_id)
+        run_id = run["run_id"]
+        self._untrusted_content_seen = bool(self.context.get("untrusted_content", False)) or any(
+            m.get("role") == "tool" for m in self.store.get_transcript(run_id)
+        )
+        if run["status"] in TERMINAL_RUN_STATES or run["status"] in {
+            "waiting_approval", "paused", "budget_exceeded",
+        }:
+            return self._result(run)
+        if run["status"] == "cancelling":
+            return self._result(self._fail_run(run_id, fence, "user_cancelled", "user_cancelled", "cancelled"))
+        consecutive_failures = 0
+        self._active_run = (run_id, fence)
+        self._model_attempts = 0
+        self._truncation_recoveries = 0
+        self._finalize_attempts = 0
+        self._plan_checkpoint_done = False
+        self._pending_nudges = []
+        self._repair_nudged = set()
+        # B7/B8/B9 per-run state.
+        self._tokens = {"input": 0, "output": 0, "total": 0}
+        self._cost_usd = 0.0
+        self._compressor = None
+        self._compression_count = 0
+        self._run_started = time.monotonic()
+        self._ppt_research_done = False
+        self._ppt_research_nudged = False
+        self._coded_smoke_nudged = False
+        # B1: expose the user's own task wording to tools so generation tools
+        # can derive verification constraints by default.
+        task_text = str(prompt or "").strip()
+        if not task_text:
+            try:
+                for msg in self.store.get_transcript(run_id):
+                    if msg.get("role") == "user" and str(msg.get("content") or "").strip():
+                        task_text = str(msg.get("content") or "")
+            except Exception:  # noqa: BLE001
+                task_text = ""
+        self._gen_cache = {}
+        if task_text:
+            self.context["task_text"] = task_text[:4000]
+        # C2: layered memory (explicit + episodic + reflections) for the task.
+        if task_text and not self.context.get("memory_context_text"):
+            try:
+                from entelechy.core.memory_bootstrap import build_layered_memory
+
+                layered = await build_layered_memory(
+                    task_text,
+                    explicit_text=str(self.context.get("explicit_memory_text") or ""),
+                )
+                if layered.get("text"):
+                    self.context["memory_context_text"] = layered["text"]
+                    try:
+                        self.store.append_event(run_id, "run.memory_loaded", {
+                            "run_id": run_id,
+                            "explicit_chars": layered.get("explicit_chars", 0),
+                            "episodes": layered.get("episodes", 0),
+                            "reflections": layered.get("reflections", 0),
+                        })
+                    except Exception:  # noqa: BLE001
+                        pass
+            except Exception:  # noqa: BLE001
+                logger.debug("layered memory bootstrap skipped", exc_info=True)
+        self._ppt_task = bool(
+            _PPT_TASK_RE.search(task_text)
+        ) and not bool(_PPT_RESEARCH_SKIP_RE.search(task_text))
+
+        while True:
+            run = self.store.get_run(run_id)
+            if run is None:
+                raise RunNotFoundError(run_id)
+            if run["status"] in TERMINAL_RUN_STATES or run["status"] in {
+                "waiting_approval", "paused", "budget_exceeded",
+            }:
+                return self._result(run)
+            if run["status"] == "cancelling" or run.get("cancel_requested"):
+                return self._result(self._fail_run(run_id, fence, "user_cancelled", "user_cancelled", "cancelled"))
+            if run.get("pause_requested"):
+                try:
+                    paused = self.store.pause_run(
+                        run_id, fence_token=fence, worker_id=self.worker_id
+                    )
+                except RunConflictError:
+                    paused = self.store.get_run(run_id) or run
+                return self._result(paused)
+
+            if not self.store.heartbeat_run(
+                run_id, self.worker_id, fence, lease_seconds=self.policy.lease_seconds
+            ):
+                current = self.store.get_run(run_id) or run
+                if current["status"] in TERMINAL_RUN_STATES or current["status"] in {
+                    "paused", "waiting_approval", "budget_exceeded",
+                }:
+                    return self._result(current)
+                if current["status"] == "cancelling" or current.get("cancel_requested"):
+                    continue
+                raise RunConflictError(f"stale worker/lease for run {run_id}")
+            invocations = self.store.list_tool_invocations(run_id)
+            if any(inv["status"] == "waiting_approval" for inv in invocations):
+                try:
+                    run = self.store.transition_run(run_id, "waiting_approval", fence_token=fence)
+                except RunConflictError:
+                    run = self.store.get_run(run_id) or run
+                return self._result(run)
+
+            pending = [inv for inv in invocations if inv["status"] in {"proposed", "ready"}]
+            if pending:
+                for inv in pending:
+                    current = self.store.get_run(run_id) or run
+                    if current["status"] == "cancelling" or current.get("cancel_requested"):
+                        break
+                    if current.get("pause_requested"):
+                        try:
+                            paused = self.store.pause_run(
+                                run_id, fence_token=fence, worker_id=self.worker_id
+                            )
+                        except RunConflictError:
+                            paused = self.store.get_run(run_id) or current
+                        return self._result(paused)
+                    outcome = await self._lease_guarded(
+                        self._execute_tool(run_id, inv, fence)
+                    )
+                    if outcome in {"waiting_approval", "unknown"}:
+                        break
+                    if outcome == "failed":
+                        consecutive_failures += 1
+                    elif outcome == "succeeded":
+                        consecutive_failures = 0
+                    # "untrusted" denials neither increment nor reset the failure streak
+                    if not self.store.heartbeat_run(
+                        run_id, self.worker_id, fence, lease_seconds=self.policy.lease_seconds
+                    ):
+                        current = self.store.get_run(run_id) or run
+                        if current["status"] in TERMINAL_RUN_STATES or current["status"] in {
+                            "paused", "waiting_approval", "budget_exceeded",
+                        }:
+                            return self._result(current)
+                        if current["status"] == "cancelling" or current.get("cancel_requested"):
+                            break
+                        raise RunConflictError(f"stale worker/lease for run {run_id}")
+                continue
+
+            model_calls = sum(
+                1 for e in self.store.get_events(run_id, limit=100000)
+                if e["type"] == "model.response"
+            )
+            if model_calls >= self.policy.max_iterations:
+                return self._result(self._fail_with_autosave(
+                    run_id, fence,
+                    f"budget_exceeded: max_iterations reached ({model_calls}/{self.policy.max_iterations})",
+                    "max_iterations", "budget_exceeded",
+                ))
+            # Failed model calls do not create model.response events, so cap the
+            # raw attempt count as well to guarantee termination.
+            if self._model_attempts >= self.policy.max_iterations + 8:
+                return self._result(self._fail_with_autosave(
+                    run_id, fence,
+                    f"model error: 模型调用失败次数过多（{self._model_attempts} 次），任务中止",
+                    "model_error",
+                ))
+            if (
+                self.policy.max_consecutive_failures > 0
+                and consecutive_failures >= self.policy.max_consecutive_failures
+            ):
+                return self._result(self._fail_with_autosave(
+                    run_id, fence,
+                    f"tool failure budget reached ({consecutive_failures}/{self.policy.max_consecutive_failures})",
+                    "tool_failure_budget", "failed",
+                ))
+
+            budget_error = self._budget_error()
+            if budget_error:
+                message, reason = budget_error
+                return self._result(self._fail_with_autosave(
+                    run_id, fence, message, reason, "budget_exceeded",
+                ))
+
+            # A1: auto_plan used to be dead metadata — honour it with a single
+            # bounded plan checkpoint so long tasks re-anchor before drifting.
+            if (
+                self.policy.auto_plan
+                and self.policy.plan_checkpoint_at > 0
+                and not self._plan_checkpoint_done
+                and model_calls >= self.policy.plan_checkpoint_at
+            ):
+                self._plan_checkpoint_done = True
+                self._pending_nudges.append(_PLAN_CHECKPOINT_NUDGE)
+                await self._emit("run.plan_checkpoint", {
+                    "run_id": run_id, "iteration": model_calls,
+                })
+
+            # B8: PPT tasks must retrieve grounded data before authoring slides.
+            if self._ppt_task and not self._ppt_research_done and not self._ppt_research_nudged:
+                self._ppt_research_nudged = True
+                self._pending_nudges.append(_PPT_RESEARCH_NUDGE)
+                try:
+                    self.store.append_event(run_id, "run.ppt_research_gate", {
+                        "run_id": run_id, "iteration": model_calls,
+                    })
+                except Exception:  # noqa: BLE001
+                    logger.debug("failed to persist ppt_research_gate", exc_info=True)
+                await self._emit("run.ppt_research_gate", {
+                    "run_id": run_id, "iteration": model_calls,
+                })
+
+            try:
+                resp = await self._model(run_id)
+            except ModelCallError as exc:
+                # A2: output was cut off by the token budget — ask the model to
+                # chunk instead of failing a run whose work is already done.
+                if getattr(exc, "truncated", False) and self._truncation_recoveries < 2:
+                    self._truncation_recoveries += 1
+                    self._pending_nudges.append(_TRUNCATION_NUDGE)
+                    await self._emit("run.recovery", {
+                        "run_id": run_id, "kind": "truncated_output",
+                        "attempt": self._truncation_recoveries,
+                    })
+                    continue
+                return self._result(self._fail_with_autosave(
+                    run_id, fence, f"model error: {type(exc).__name__}: {exc}", "model_error"
+                ))
+            except Exception as exc:
+                return self._result(self._fail_with_autosave(
+                    run_id, fence, f"model error: {type(exc).__name__}: {exc}", "model_error"
+                ))
+            # Nudges were consumed by this call.
+            self._pending_nudges = []
+            await self._emit_progress(run_id, model_calls + 1)
+            current = self.store.get_run(run_id)
+            if current is None:
+                raise RunNotFoundError(run_id)
+            if current["status"] == "cancelling" or current.get("cancel_requested"):
+                return self._result(self._fail_run(run_id, fence, "user_cancelled", "user_cancelled", "cancelled"))
+
+            if resp.tool_calls:
+                existing = len(self.store.list_tool_invocations(run_id))
+                if existing + len(resp.tool_calls) > self.policy.max_tool_calls:
+                    return self._result(self._fail_with_autosave(
+                        run_id, fence,
+                        f"工具调用预算耗尽（budget_exceeded）：已提交 {existing} 次，待执行 {len(resp.tool_calls)} 次，"
+                        f"上限 {self.policy.max_tool_calls}。任务未完成，当前批次工具调用未执行。",
+                        "max_tool_calls", "budget_exceeded",
+                    ))
+                batch = []
+                for tc in resp.tool_calls:
+                    spec_obj = None
+                    if self.registry is not None:
+                        try:
+                            spec_obj = self.registry.get(tc.name)
+                        except Exception:
+                            spec_obj = None
+                    batch.append({
+                        "id": tc.id, "name": tc.name,
+                        "arguments": tc.parsed_arguments or {},
+                        "tool_version": getattr(spec_obj, "tool_version", "1") if spec_obj else "1",
+                        "side_effect_class": (
+                            getattr(spec_obj, "side_effect_scope", "unknown") if spec_obj else "unknown"
+                        ),
+                        "idempotency_support": bool(
+                            getattr(spec_obj, "idempotency_support", False) if spec_obj else False
+                        ),
+                    })
+                try:
+                    committed = self.store.commit_assistant_batch(
+                        run_id, resp.content or "", batch,
+                        iteration=model_calls + 1, fence_token=fence,
+                        model_info={"profile": self.tool_profile},
+                    )
+                except RunConflictError:
+                    return self._result(self.store.get_run(run_id) or current)
+                await self._emit("model.tool_batch", {
+                    "run_id": run_id, "iteration": model_calls + 1,
+                    "invocations": [inv["invocation_id"] for inv in committed["invocations"]],
+                })
+                continue
+
+            from entelechy.security.redaction import redact_text
+
+            answer = redact_text((resp.content or "").strip())
+            if not answer:
+                # A3: work may already be finished — ask for a bounded summary
+                # before declaring the run failed.
+                if self._finalize_attempts < 2 and self._has_completed_work(run_id):
+                    self._finalize_attempts += 1
+                    self._pending_nudges.append(_FINALIZE_NUDGE)
+                    await self._emit("run.recovery", {
+                        "run_id": run_id, "kind": "empty_response_finalize",
+                        "attempt": self._finalize_attempts,
+                    })
+                    continue
+                return self._result(self._fail_with_autosave(
+                    run_id, fence,
+                    "模型返回空响应（未调用工具且没有最终答案），任务未完成，请重试。",
+                    "empty_model_response",
+                ))
+            # B9: coding deliverables need at least one real smoke/test run
+            # after the last code write before the final answer is accepted.
+            if not self._coded_smoke_nudged and self._needs_coding_smoke(run_id):
+                self._coded_smoke_nudged = True
+                self._pending_nudges.append(_CODING_SMOKE_NUDGE)
+                try:
+                    self.store.append_event(run_id, "run.smoke_gate", {
+                        "run_id": run_id, "iteration": model_calls + 1,
+                    })
+                except Exception:  # noqa: BLE001
+                    logger.debug("failed to persist smoke_gate event", exc_info=True)
+                await self._emit("run.smoke_gate", {
+                    "run_id": run_id, "iteration": model_calls + 1,
+                })
+                continue
+            rescued = self._autosave(run_id)
+            if rescued:
+                answer = (
+                    answer
+                    + "\n\n（系统已自动保存本次生成的交付物：\n"
+                    + "\n".join(f"- {path}" for path in rescued)
+                    + "）"
+                )
+            deliverables = self._collect_deliverables(run_id, rescued)
+            try:
+                final = self.store.finish_run(
+                    run_id, status="succeeded",
+                    result={"answer": answer, "deliverables": deliverables},
+                    fence_token=fence, assistant_message={"content": answer},
+                    extra_events=[{"type": "model.response", "payload": {
+                        "iteration": model_calls + 1, "tool_call_count": 0,
+                        "model_info": {"profile": self.tool_profile},
+                    }}],
+                )
+            except RunConflictError:
+                final = self.store.get_run(run_id) or current
+            await self._emit("run.finished", {
+                "run_id": run_id, "status": final.get("status"), "answer": answer,
+            })
+            return self._result(final, answer=answer, iterations=model_calls + 1)
+
+    # ---- A3 helpers -------------------------------------------------------
+
+    def _queue_repair_nudge(self, output: Any) -> None:
+        """B1: feed a failed independent verification back to the model once.
+
+        Generation tools now run the verifier automatically; when it fails the
+        result carries ``verified_success: false``.  Injecting one concise
+        repair turn lets the model fix the artifact inside the same run
+        instead of delivering a flawed file with a confident summary.
+        """
+        if not isinstance(output, dict) or output.get("verified_success") is not False:
+            return
+        key = str(output.get("artifact_id") or output.get("filename") or "")
+        if not key or key in self._repair_nudged or len(self._pending_nudges) >= 4:
+            return
+        self._repair_nudged.add(key)
+        verification = output.get("verification")
+        verification = verification if isinstance(verification, dict) else {}
+        categories = [str(c) for c in (verification.get("failure_categories") or [])][:5]
+        details: list[str] = []
+        for check in verification.get("checks") or []:
+            if isinstance(check, dict) and check.get("status") == "fail":
+                detail = str(check.get("detail") or "").strip()
+                if detail:
+                    details.append(detail[:180])
+            if len(details) >= 3:
+                break
+        lines = [
+            f"【系统提示】生成物 {output.get('filename') or key} 未通过独立验证"
+            + (f"（{', '.join(categories)}）" if categories else "")
+            + "。"
+        ]
+        if details:
+            lines.append("失败项：" + "；".join(details))
+        lines.append(
+            "请按失败项修正后重新生成/导出（例如补齐表格/数字/章节或修正格式），"
+            "不要忽略该提示，也不要在未修复时声称已通过验证；"
+            "若确实无法修复，请在最终回答中如实说明未通过的原因。"
+        )
+        self._pending_nudges.append("\n".join(lines))
+
+    def _needs_coding_smoke(self, run_id: str) -> bool:
+        """B9: True when code was written but never exercised afterwards.
+
+        Looks at this run's invocations: if the last code-file write is not
+        followed by a successful test/CLI/import execution, the deliverable
+        has not been smoke-checked.
+        """
+        try:
+            invocations = self.store.list_tool_invocations(run_id)
+        except Exception:  # noqa: BLE001
+            return False
+        last_write = -1
+        for idx, inv in enumerate(invocations):
+            if inv.get("status") != "succeeded":
+                continue
+            name = str(inv.get("tool_name") or "")
+            args = inv.get("arguments") if isinstance(inv.get("arguments"), dict) else {}
+            if name == "file_write":
+                path = str(args.get("path") or "").lower()
+                if path.endswith(_CODE_EXTENSIONS):
+                    last_write = idx
+            elif name == "shell_execute":
+                cmd = str(args.get("command") or "")
+                if (
+                    any(tok in cmd for tok in ("cat >", "cat >>", "tee ", "sed -i"))
+                    and any(ext in cmd.lower() for ext in _CODE_EXTENSIONS)
+                ):
+                    last_write = idx
+        if last_write < 0:
+            return False
+        for inv in invocations[last_write + 1:]:
+            if inv.get("status") != "succeeded":
+                continue
+            name = str(inv.get("tool_name") or "")
+            args = inv.get("arguments") if isinstance(inv.get("arguments"), dict) else {}
+            if name in {
+                "code_execute", "run_python_analysis", "run_stata_analysis",
+                "code_session_run", "code_session_verify",
+            }:
+                return False
+            if name == "shell_execute":
+                cmd = str(args.get("command") or "")
+                if any(sig in cmd for sig in _CODE_VERIFY_SIGNALS):
+                    return False
+        return True
+
+    def _has_completed_work(self, run_id: str) -> bool:
+        """True when at least one tool call in this run succeeded."""
+        try:
+            invocations = self.store.list_tool_invocations(run_id)
+        except Exception:  # noqa: BLE001
+            return False
+        return any(inv.get("status") == "succeeded" for inv in invocations)
+
+    def _autosave(self, run_id: str) -> list[str]:
+        """Rescue deliverables that were generated but never exported."""
+        try:
+            from entelechy.core.deliverables import autosave_deliverables
+
+            return autosave_deliverables(
+                self.store, run_id, workspace=self.context.get("workspace")
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("deliverable autosave failed for %s", run_id, exc_info=True)
+            return []
+
+    def _make_progress_callback(self, run_id: str, tool_name: str):
+        """C3: sync callback tools can call from threads to report progress."""
+        def _cb(*args: Any, **kwargs: Any) -> None:
+            payload: dict[str, Any] = {"run_id": run_id, "tool": tool_name}
+            if args and isinstance(args[0], dict):
+                payload.update(args[0])
+            payload.update({k: v for k, v in kwargs.items() if v is not None})
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            loop.create_task(self._persist_tool_progress(run_id, tool_name, payload))
+
+        return _cb
+
+    async def _persist_tool_progress(
+        self, run_id: str, tool_name: str, payload: dict[str, Any]
+    ) -> None:
+        data = {"run_id": run_id, "tool": tool_name, **dict(payload or {})}
+        try:
+            self.store.append_event(run_id, "tool.progress", data)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist tool.progress", exc_info=True)
+        await self._emit("tool.progress", data)
+
+    @staticmethod
+    def _generation_dup_key(tool_name: str, arguments: Any) -> str | None:
+        """C5: canonical key for identical generation calls within one run."""
+        if str(tool_name) not in _GENERATION_TOOLS:
+            return None
+        args = arguments if isinstance(arguments, dict) else {}
+        clean = {k: v for k, v in args.items() if k not in {"context", "_progress"}}
+        try:
+            blob = json.dumps(clean, ensure_ascii=False, sort_keys=True, default=str)
+        except Exception:  # noqa: BLE001
+            return None
+        digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
+        return f"{tool_name}:{digest}"
+
+    def _collect_deliverables(self, run_id: str, rescued: list[str]) -> list[dict[str, Any]]:
+        """C5: deliverable cards persisted with the run's final result."""
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        workspace = str(self.context.get("workspace") or "")
+        try:
+            from entelechy.artifacts.model import resolve_generated_name
+            from entelechy.artifacts.store import ArtifactStore
+
+            art_store = ArtifactStore()
+            artifacts = art_store.list_artifacts(limit=50, source_run_id=run_id)
+            for art in artifacts:
+                name = str(art.get("name") or "")
+                path = ""
+                if workspace and name:
+                    try:
+                        candidate = Path(workspace) / name
+                        if candidate.is_file():
+                            path = str(candidate.resolve())
+                    except OSError:
+                        pass
+                if not path and name:
+                    try:
+                        path = str(resolve_generated_name(name))
+                    except Exception:  # noqa: BLE001
+                        path = ""
+                key = path or name
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                items.append({
+                    "name": name or Path(path).name,
+                    "title": art.get("title") or name or Path(path).name,
+                    "path": path,
+                    "kind": art.get("kind") or Path(path).suffix.lstrip("."),
+                    "artifact_id": art.get("artifact_id"),
+                })
+        except Exception:  # noqa: BLE001
+            logger.debug("deliverable collection from artifacts failed", exc_info=True)
+        for path in rescued or []:
+            try:
+                resolved = str(Path(path).resolve())
+            except OSError:
+                resolved = str(path)
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            items.append({
+                "name": Path(resolved).name,
+                "title": Path(resolved).name,
+                "path": resolved,
+                "kind": Path(resolved).suffix.lstrip("."),
+                "artifact_id": None,
+            })
+        return items[:20]
+
+    def _fail_with_autosave(
+        self, run_id: str, fence: int, detail: str, reason: str, status: str = "failed"
+    ) -> dict[str, Any]:
+        """Fail the run, but first rescue any deliverable it already produced."""
+        rescued = self._autosave(run_id)
+        if rescued:
+            detail = (
+                f"{detail}\n\n已自动保存本次运行生成的交付物：\n"
+                + "\n".join(f"- {path}" for path in rescued)
+            )
+        return self._fail_run(run_id, fence, detail, reason, status)
+
+    async def resume(self, run_id: str, *, session_id: str = "default", prompt: str = "") -> RunResult:
+        return await self.run(prompt, session_id=session_id, run_id=run_id)

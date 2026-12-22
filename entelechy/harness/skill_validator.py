@@ -85,7 +85,7 @@ class SkillValidator:
             all_violations.append(
                 Violation(
                     constraint="missing_harness_yaml",
-                    severity="warning",
+                    severity="critical",
                     message="harness.yaml is missing from the skill package.",
                     suggestion="Add a harness.yaml with skill-specific constraints.",
                 )
@@ -105,9 +105,19 @@ class SkillValidator:
             all_violations.append(
                 Violation(
                     constraint="missing_tests",
-                    severity="warning",
+                    severity="critical",
                     message="tests/ directory is missing from the skill package.",
                     suggestion="Add tests to verify skill behavior.",
+                )
+            )
+
+        if test_report.total == 0:
+            all_violations.append(
+                Violation(
+                    constraint="empty_tests",
+                    severity="critical",
+                    message="No executable test cases were collected for the skill.",
+                    suggestion="Provide at least one passing regression test before promotion.",
                 )
             )
 

@@ -4,9 +4,13 @@ from __future__ import annotations
 import copy
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from entelechy.config import AgentConfig
 from entelechy.tools.registry import ToolRegistry, ToolSpec
+
+if TYPE_CHECKING:
+    from entelechy.core.agent import ReActAgent
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +59,9 @@ class SubAgent:
 
         sub_config = copy.copy(config)
         sub_config.max_react_iterations = max_iterations
-        self.agent = ReActAgent(sub_config, self.registry)
+        # A sub-agent must not gain implicit delegation/background tools. Its
+        # registry is intentionally an allow-list assembled above.
+        self.agent = ReActAgent(sub_config, self.registry, register_agent_tools=False)
 
     async def run(self, sub_task: str) -> SubAgentResult:
         """Run the sub-agent on *sub_task* and return the result."""
