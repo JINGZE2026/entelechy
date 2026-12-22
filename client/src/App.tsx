@@ -1,0 +1,1403 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import Sidebar from "./components/Sidebar";
+import ChatPanel from "./components/ChatPanel";
+import RunMetricsBar, { type RunMetrics } from "./components/RunMetricsBar";
+import StatusPanel from "./components/StatusPanel";
+import TopBar, { type ModelInfo } from "./components/TopBar";
+import CommandPalette, { type Cmd } from "./components/CommandPalette";
+import { ToastProvider, useToast } from "./components/Toast";
+import Splash from "./components/Splash";
+import Rail, { getRailItems, type ViewId } from "./components/Rail";
+import { t as tr, tf, useLocale } from "./i18n/strings";
+import { Icon } from "./lib/icons";
+import { uuid } from "./lib/id";
+import { turnsFromRuns } from "./lib/replay";
+import { logIgnored } from "./lib/log";
+import { useTheme } from "./hooks/useTheme";
+import { useWorkbench } from "./hooks/useWorkbench";
+import { useUpdateCheck } from "./hooks/useUpdateCheck";
+import { useStreamBatch } from "./hooks/useStreamBatch";
+import * as api from "./api";
+import type { PendingApproval } from "./api";
+import type {
+  BackgroundTask,
+  BackgroundTaskEvent,
+  ConfigResp,
+  ConnState,
+  CostResp,
+  MessageItem,
+  SessionItem,
+  SkillItem,
+  StreamEvent,
+  ToolInfo,
+  Turn,
+} from "./types";
+
+// Heavy panels are code-split and loaded on demand.
+const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
+const ResearchOutlineModal = lazy(() => import("./components/ResearchOutlineModal"));
+const AutomationsPanel = lazy(() => import("./components/AutomationsPanel"));
+const SkillsPanel = lazy(() => import("./components/SkillsPanel"));
+const CodePanel = lazy(() => import("./components/CodePanel"));
+const GatewayPanel = lazy(() => import("./components/GatewayPanel"));
+const FileBrowser = lazy(() => import("./components/FileBrowser"));
+const EvolutionPanel = lazy(() => import("./components/EvolutionPanel"));
+const TaskCenterPanel = lazy(() => import("./components/TaskCenterPanel"));
+
+function Shell() {
+  const toast = useToast();
+  // Re-render the shell (top bar, rail, sidebar, palette entries) on locale change.
+  useLocale();
+  const railItems = getRailItems();
+
+  // Render the workspace immediately in the desktop shell. The sidecar uses
+  // a stable loopback port by default; Rust may replace it with a configured
+  // URL once the backend is ready. Keeping a usable base here prevents a
+  // full-screen splash from masking the product while the sidecar boots.
+  const [apiBase, setApiBase] = useState<string>(() =>
+    api.isTauri() ? "http://127.0.0.1:18755" : api.getApiBase()
+  );
+  const [conn, setConn] = useState<ConnState>("unknown");
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [connError, setConnError] = useState<string | null>(null);
+  const backendConfirmed = useRef(false);
+  const [backendReady, setBackendReady] = useState(false);
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [checkpoints, setCheckpoints] = useState<api.CheckpointMeta[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeProject, setActiveProject] = useState<string>("default");
+  const [projectFolders, setProjectFolders] = useState<Record<string, string>>({});
+  const activeProjectFolder = projectFolders[activeProject] || "";
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const lastRunSeqRef = useRef(0);
+  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"task" | "chat">("task");
+
+  const [config, setConfig] = useState<ConfigResp | null>(null);
+  const [permission, setPermission] = useState<api.PermissionStatus | null>(null);
+  const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [cost, setCost] = useState<CostResp | null>(null);
+  const [models, setModels] = useState<{ provider: string; label: string; models: string[] }[]>([]);
+
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const [inspectorW, setInspectorW] = useState(420);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
+    const saved = localStorage.getItem("entelechy_drawer_open_v2");
+    if (saved !== null) return saved === "1";
+    // 纸面工坊：欢迎首屏保持单一焦点，成果工作台默认收起；
+    // 宽屏（window.innerWidth >= 1180）过去默认展开，现由聊天头部开关、
+    // 产物/浏览器/引用事件按需打开，避免首屏出现运行配置面板。
+    return false;
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Boot is intentionally non-blocking. The top bar communicates connection
+  // state while the user can already inspect the workspace and compose work.
+  const [booting, setBooting] = useState(false);
+  // Single source of truth for which capability occupies the main region.
+  // Previously each capability was an independent floating modal ("popup soup")
+  // — now the rail switches this view and the main region renders it full-height.
+  const [view, setView] = useState<ViewId>("chat");
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    // Narrow windows start collapsed so the task surface stays visible; the
+    // sidebar then opens as an overlay drawer from the window bar.
+    if (window.matchMedia("(max-width: 860px)").matches) return false;
+    const saved = localStorage.getItem("entelechy_sidebar_open_v4");
+    return saved === null ? true : saved === "1";
+  });
+  const [showSettings, setShowSettings] = useState(false);
+  const goChat = useCallback(() => setView("chat"), []);
+  const startWindowDrag = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !api.isTauri()) return;
+    getCurrentWindow().startDragging().catch(() => {});
+  }, []);
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((open) => {
+      const next = !open;
+      localStorage.setItem("entelechy_sidebar_open_v4", next ? "1" : "0");
+      return next;
+    });
+  }, []);
+  const closeSidebarOnNarrow = useCallback(() => {
+    if (!window.matchMedia("(max-width: 860px)").matches) return;
+    setSidebarOpen(false);
+    localStorage.setItem("entelechy_sidebar_open_v4", "0");
+  }, []);
+  const toggleInspector = useCallback(() => {
+    setInspectorOpen((open) => {
+      const next = !open;
+      localStorage.setItem("entelechy_drawer_open_v2", next ? "1" : "0");
+      return next;
+    });
+  }, []);
+
+  const openInspector = useCallback(() => {
+    setInspectorOpen(true);
+    try { localStorage.setItem("entelechy_drawer_open_v2", "1"); } catch (err) { logIgnored("persist_drawer_open", err); }
+  }, []);
+
+  const {
+    workbenchTab,
+    changeWorkbenchTab,
+    browserRequest,
+    chatDraft,
+    openBrowserInWorkbench,
+    openArtifactsInWorkbench,
+    quoteToChat,
+  } = useWorkbench({
+    sessionId: activeId,
+    onOpenChat: goChat,
+    onOpenWorkbench: openInspector,
+  });
+  // Keep the visible release label sourced from the native package metadata;
+  // update checks run through the shared hook with timeout and re-entry guard.
+  const { currentVersion, latestVersion, checkingUpdate, checkUpdate } = useUpdateCheck(toast);
+
+  // A fresh launch always opens the primary task surface. Navigation state is
+  // intentionally session-local so a low-frequency view cannot trap the user
+  // away from the main agent workflow after an update or restart.
+  useEffect(() => {
+    setView("chat");
+    setMode("task");
+  }, []);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() === "b" && !event.shiftKey) {
+        event.preventDefault();
+        toggleSidebar();
+      } else if (event.key.toLowerCase() === "b" && event.shiftKey) {
+        event.preventDefault();
+        toggleInspector();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [toggleInspector, toggleSidebar]);
+
+  // Tauri: adopt the bundled backend's URL once it reports ready.
+  // We both listen for the event and poll the Rust state, because the
+  // backend can finish starting before the webview listener is registered.
+  useEffect(() => {
+    if (!api.isTauri()) {
+      setBooting(false);
+      return;
+    }
+    let unsub: (() => void) | undefined;
+    let resolved = false;
+    let interval: any;
+    let giveUp: any;
+
+    const adopt = (url: string) => {
+      if (resolved) return;
+      resolved = true;
+      backendConfirmed.current = true;
+      setBackendReady(true);
+      api.setApiBase(url);
+      setApiBase(url);
+      setConn("online");
+      setNeedsSetup(false);
+      setConnError(null);
+      setBooting(false);
+    };
+
+    (async () => {
+      // Poll immediately and every second until Rust reports a URL.
+      const probe = async () => {
+        if (resolved) return;
+        try {
+          const u = await api.getTauriBaseUrl();
+          if (u) adopt(u);
+        } catch (err) {
+          logIgnored("app", err);
+        }
+      };
+      await probe();
+      interval = setInterval(probe, 1000);
+
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unsub = await listen("backend-ready", (e: any) => {
+          adopt(e.payload as string);
+        });
+        await listen("backend-error", (e: any) => {
+          if (resolved) return;
+          resolved = true;
+          backendConfirmed.current = false;
+          setBackendReady(false);
+          setConnError(typeof e.payload === "string" ? e.payload : tr("app.backend.startFailed"));
+          setConn("offline");
+          setBooting(false);
+        });
+      } catch (err) {
+        logIgnored("app", err);
+      }
+    })();
+
+    giveUp = setTimeout(() => {
+      if (!resolved) {
+        resolved = true;
+        setConnError(tr("app.backend.timeout"));
+        setConn("offline");
+        setBooting(false);
+      }
+    }, 60000);
+
+    return () => {
+      unsub?.();
+      clearInterval(interval);
+      clearTimeout(giveUp);
+    };
+  }, []);
+
+  // Keep the UI release label aligned with the desktop bundle. The sidecar can
+  // be upgraded independently and must not overwrite the client version.
+
+  const model: ModelInfo | null = useMemo(
+    () => (config ? { provider: config.llm.provider, model: config.llm.model, base_url: config.llm.base_url } : null),
+    [config]
+  );
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const items = await api.getHistory();
+      setSessions(items);
+      setProjectFolders((prev) => {
+        const next = { ...prev };
+        for (const item of items) {
+          if (item.folder) next[item.project || "default"] = item.folder;
+        }
+        return next;
+      });
+    } catch (err) {
+      logIgnored("app", err);
+    }
+  }, []);
+
+  const refreshPendingApprovals = useCallback(async () => {
+    try {
+      const data = await api.getPendingApprovals();
+      setPendingApprovals(data.approvals || []);
+    } catch (err) {
+      logIgnored("app", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!backendReady) return;
+    void refreshPendingApprovals();
+  }, [backendReady, activeId, refreshPendingApprovals]);
+
+  const refreshCheckpoints = useCallback(async () => {
+    try {
+      setCheckpoints(await api.getCheckpoints());
+    } catch {
+      setCheckpoints([]);
+    }
+  }, []);
+
+  const refreshPermission = useCallback(async () => {
+    try {
+      setPermission(await api.getPermissions());
+    } catch {
+      setPermission(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCheckpoints();
+    refreshPermission();
+  }, [backendReady, refreshCheckpoints, refreshPermission]);
+
+  // Keep permission counters and the audit preview live while a task runs.
+  useEffect(() => {
+    if (!backendReady || !api.isTauri()) return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const stats = await api.getTaskQueueStats();
+        if (!alive) return;
+        const text = stats.active > 0
+          ? tf("app.tray.running", { count: stats.active })
+          : stats.failed > 0
+            ? tf("app.tray.failed", { count: stats.failed })
+            : tr("app.tray.idle");
+        await invoke("set_tray_status", { text }).catch(() => {});
+      } catch (err) {
+        logIgnored("app", err);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [backendReady]);
+
+  useEffect(() => {
+    if (!backendReady) return;
+    const interval = window.setInterval(refreshPermission, busy ? 1000 : 5000);
+    return () => window.clearInterval(interval);
+  }, [backendReady, busy, refreshPermission]);
+
+  const changePermissionMode = useCallback(async (mode: api.PermissionStatus["mode"]) => {
+    try {
+      await api.setPermissionMode(mode);
+      await refreshPermission();
+      toast(tr("app.toast.permissionUpdated"), "ok");
+    } catch (err: any) {
+      toast(tf("app.toast.permissionUpdateFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [refreshPermission, toast]);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      setConfig(await api.getConfig());
+    } catch (err) {
+      logIgnored("app", err);
+    }
+    try {
+      const t = await api.getTools();
+      setTools(t.tools || []);
+    } catch (err) {
+      logIgnored("app", err);
+    }
+    try {
+      setSkills(await api.getSkills());
+    } catch (err) {
+      logIgnored("app", err);
+    }
+    try {
+      setCost(await api.getCost());
+    } catch (err) {
+      logIgnored("app", err);
+    }
+    try {
+      setModels((await api.getModels()).providers || []);
+    } catch (err) {
+      logIgnored("app", err);
+    }
+  }, []);
+
+  const checkConn = useCallback(async () => {
+    if (!apiBase) return;
+    try {
+      const h = await api.getHealth();
+      setConn(
+        h.status === "healthy" || h.status === "ok" || h.status === "online"
+          ? "online"
+          : "offline"
+      );
+      setNeedsSetup(!!h.needs_setup);
+      setConnError(null);
+    } catch (e: any) {
+      setConnError(String(e?.message || e));
+      // backend-ready proves the port is open (Rust-verified). A failed fetch
+      // here is a transient/optimistic probe, not a dead backend — keep "online".
+      if (!backendConfirmed.current) {
+        setConn("offline");
+        setNeedsSetup(false);
+      }
+    }
+  }, [apiBase]);
+
+  // Manual reconnect: re-resolve the bundled backend URL (in case it changed)
+  // and re-probe. Used by the connection pill in the top bar.
+  const reconnect = useCallback(async () => {
+    if (api.isTauri()) {
+      const u = await api.getTauriBaseUrl();
+      if (u) {
+        backendConfirmed.current = true;
+        api.setApiBase(u);
+        setApiBase(u);
+      }
+    }
+    checkConn();
+  }, [checkConn]);
+
+  useEffect(() => {
+    if (!apiBase) return;
+    api.setApiBase(apiBase);
+    checkConn();
+    refreshSessions();
+    refreshStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiBase]);
+
+  const loadSession = useCallback(async (id: string) => {
+    setActiveId(id);
+    const selected = sessions.find((session) => session.id === id);
+    if (selected) {
+      setActiveProject(selected.project || "default");
+      if (selected.folder) {
+        setProjectFolders((prev) => ({ ...prev, [selected.project || "default"]: selected.folder }));
+      }
+    }
+    try {
+      let ts: Turn[] = [];
+      let usedCanonical = false;
+      try {
+        const canonical = await api.getSessionRuns(id);
+        if (canonical.runs && canonical.runs.length > 0) {
+          ts = turnsFromRuns(canonical.runs);
+          usedCanonical = true;
+        }
+      } catch {
+        // Canonical projection unavailable → fall back to the legacy transcript.
+      }
+      if (!usedCanonical) {
+        try {
+          const msgs: MessageItem[] = await api.getSession(id);
+          ts = msgs.map((m) => ({
+            id: uuid(),
+            role: m.role === "user" ? "user" : "assistant",
+            content: m.content,
+            deliverables: m.deliverables?.map((d) => d.name || d.title || "").filter(Boolean) as string[] | undefined,
+            steps: [],
+            ts: m.timestamp,
+          }));
+        } catch {
+          ts = [];
+        }
+      }
+      setTurns(ts);
+      // Restore background-task cards after the session messages have loaded;
+      // this avoids a race where task hydration is overwritten by setTurns.
+      const tasks = await api.listBackgroundTasks(id);
+      for (const task of tasks) {
+        setBgTasks((prev) => ({ ...prev, [task.id]: prev[task.id] || { task, events: [] } }));
+        setTurns((prev) => prev.some((turn) => turn.bgTaskId === task.id)
+          ? prev
+          : [...prev, { id: uuid(), role: "assistant", content: "", steps: [], ts: new Date(task.created_at * 1000).toISOString(), bgTaskId: task.id }]);
+      }
+    } catch {
+      setTurns([]);
+    }
+  }, [sessions]);
+
+  const restoreCheckpoint = useCallback(async (checkpoint: api.CheckpointMeta) => {
+    try {
+      const restored = await api.restoreCheckpoint(checkpoint.id, checkpoint.session_id);
+      setView("chat");
+      setActiveId(restored.session_id);
+      await loadSession(restored.session_id);
+      await refreshCheckpoints();
+      toast(tr("app.toast.taskRestored"), "ok");
+    } catch (err: any) {
+      toast(tf("app.toast.restoreFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [loadSession, refreshCheckpoints, toast]);
+
+  const newSession = useCallback((project?: string) => {
+    setView("chat");
+    setMode("task");
+    if (project !== undefined) setActiveProject(project);
+    setActiveId(null);
+    setTurns([]);
+  }, []);
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      // Optimistic removal so the row disappears instantly, then reconcile.
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      try {
+        await api.deleteSession(id);
+        toast(tr("app.toast.sessionDeleted"), "ok");
+      } catch {
+        toast(tr("app.toast.deleteFailed"), "err");
+        refreshSessions();
+        return;
+      }
+      if (activeId === id) {
+        setActiveId(null);
+        setTurns([]);
+      }
+      refreshSessions();
+    },
+    [activeId, refreshSessions, toast]
+  );
+
+  const patchLast = useCallback((fn: (t: Turn) => Turn) => {
+    setTurns((prev) => {
+      if (prev.length === 0) return prev;
+      const copy = prev.slice();
+      copy[copy.length - 1] = fn(copy[copy.length - 1]);
+      return copy;
+    });
+  }, []);
+
+  const handleStreamEvent = useCallback(
+    (e: StreamEvent) => {
+      if (e.run_id) setActiveRunId(e.run_id);
+      if (typeof e.seq === "number") {
+        lastRunSeqRef.current = Math.max(lastRunSeqRef.current, e.seq);
+      }
+      switch (e.type) {
+        case "thought":
+          patchLast((t) => ({ ...t, steps: [...t.steps, { kind: "thought", text: e.content || "" }] }));
+          break;
+        case "action":
+          patchLast((t) => ({
+            ...t,
+            steps: [...t.steps, { kind: "action", tool: e.tool || "", args: e.arguments }],
+          }));
+          break;
+        case "observation":
+          patchLast((t) => ({
+            ...t,
+            steps: [...t.steps, { kind: "observation", text: e.content || "", cached: !!e.cached }],
+          }));
+          break;
+        case "answer":
+          patchLast((t) => ({ ...t, content: e.content || "" }));
+          break;
+        case "error":
+          patchLast((t) => ({
+            ...t,
+            steps: [...t.steps, { kind: "error", text: e.content || "" }],
+            phase: "failed",
+          }));
+          break;
+        case "phase":
+          if (e.phase) {
+            patchLast((t) => ({
+              ...t,
+              phase: e.phase,
+              phaseHistory: [
+                ...(t.phaseHistory || []),
+                { phase: e.phase!, detail: e.detail || undefined, at: new Date().toISOString() },
+              ],
+              verification: e.phase === "verifying" && e.success != null
+                ? [...(t.verification || []), { tool: e.tool || undefined, success: !!e.success, detail: e.detail || undefined }]
+                : t.verification,
+              authorization: e.requires_confirmation && e.tool
+                ? {
+                    tool: e.tool,
+                    arguments: e.arguments || null,
+                    status: "pending",
+                    reason: e.detail || tr("app.approval.reasonDefault"),
+                    request_id: e.request_id,
+                    run_id: e.run_id,
+                    seq: e.seq,
+                  }
+                : t.authorization,
+            }));
+            if (e.phase === "authorization") void refreshPendingApprovals();
+          }
+          break;
+        case "metrics":
+          if (e.event === "context_compressed") {
+            setRunMetrics((prev) => ({ ...(prev || {}), compressions: (prev?.compressions || 0) + 1 }));
+          } else {
+            setRunMetrics((prev) => ({
+              ...(prev || {}),
+              iteration: e.iteration ?? prev?.iteration,
+              inputTokens: e.input_tokens ?? prev?.inputTokens,
+              outputTokens: e.output_tokens ?? prev?.outputTokens,
+              totalTokens: e.total_tokens ?? prev?.totalTokens,
+              costUsd: e.cost_usd ?? prev?.costUsd,
+              elapsedS: e.elapsed_s ?? prev?.elapsedS,
+            }));
+          }
+          break;
+        case "done":
+          if (Array.isArray(e.deliverables) && e.deliverables.length) {
+            const names = (e.deliverables as unknown[])
+              .map((d) => (typeof d === "string" ? d : ((d as { name?: string }).name || "")))
+              .filter(Boolean);
+            if (names.length) patchLast((t) => ({ ...t, deliverables: names }));
+          }
+          if (e.session_id) {
+            setActiveId(e.session_id);
+            refreshSessions();
+          }
+          void refreshPendingApprovals();
+          break;
+      }
+    },
+    [patchLast, refreshSessions, refreshPendingApprovals]
+  );
+
+  // Coalesce high-frequency SSE events (one render per ~33ms instead of one
+  // per token/event) while preserving arrival order.
+  const { enqueueStreamEvent, flushStreamEvents } = useStreamBatch(handleStreamEvent);
+
+  const followRunEvents = useCallback(
+    async (runId: string, afterSeq: number) => {
+      setBusy(true);
+      lastRunSeqRef.current = Math.max(lastRunSeqRef.current, afterSeq);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setTurns((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.role === "assistant") {
+          return prev.map((t, i) => (i === prev.length - 1 ? { ...t, streaming: true } : t));
+        }
+        return [
+          ...prev,
+          { id: uuid(), role: "assistant", content: "", steps: [], streaming: true, ts: new Date().toISOString() },
+        ];
+      });
+      try {
+        await api.streamRunEvents(runId, afterSeq, enqueueStreamEvent, controller.signal);
+      } catch (err: any) {
+        flushStreamEvents();
+        if (!controller.signal.aborted) {
+          patchLast((t) => ({
+            ...t,
+            steps: [...t.steps, { kind: "error", text: String(err?.message || err) }],
+          }));
+        }
+      } finally {
+        flushStreamEvents();
+        patchLast((t) => ({ ...t, streaming: false }));
+        setBusy(false);
+        if (abortRef.current === controller) abortRef.current = null;
+        refreshSessions();
+        void refreshPendingApprovals();
+      }
+    },
+    [enqueueStreamEvent, flushStreamEvents, patchLast, refreshSessions, refreshPendingApprovals]
+  );
+
+  const pauseActiveRun = useCallback(async () => {
+    if (!activeRunId) return;
+    try {
+      const res = await api.pauseRun(activeRunId);
+      if (res.status === "paused") {
+        patchLast((t) => ({ ...t, phase: "paused" }));
+        toast(tr("app.toast.taskPaused"), "info");
+      } else {
+        toast(tr("app.toast.pauseRequested"), "info");
+      }
+    } catch (err: any) {
+      toast(tf("app.toast.pauseFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [activeRunId, patchLast, toast]);
+
+  const resumeActiveRun = useCallback(async () => {
+    if (!activeRunId) return;
+    try {
+      await api.resumeRun(activeRunId);
+      toast(tr("app.toast.taskResumed"), "ok");
+      await followRunEvents(activeRunId, lastRunSeqRef.current);
+    } catch (err: any) {
+      toast(tf("app.toast.restoreFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [activeRunId, followRunEvents, toast]);
+
+  const resolvePendingApproval = useCallback(
+    async (approval: PendingApproval, decision: "allowed_once" | "denied") => {
+      try {
+        const res = await api.decideApproval(approval.request_id, decision, "local-ui");
+        setPendingApprovals((prev) => prev.filter((p) => p.request_id !== approval.request_id));
+        if (approval.session_id) {
+          setActiveId(approval.session_id);
+          await loadSession(approval.session_id);
+        }
+        await refreshPermission();
+        toast(decision === "allowed_once" ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
+        if (res.run_id && res.decision !== "unavailable") {
+          await followRunEvents(res.run_id, 0);
+        } else {
+          void refreshPendingApprovals();
+        }
+      } catch (err: any) {
+        toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
+        void refreshPendingApprovals();
+      }
+    },
+    [loadSession, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
+  );
+
+  // --- Research outline editor: confirm/edit facets before running -------------
+  const [researchOutline, setResearchOutline] = useState<{
+    topic: string;
+    facets: string;
+    loading: boolean;
+    error?: string | null;
+  } | null>(null);
+
+  const planResearchOutline = useCallback(async (topic: string) => {
+    setResearchOutline({ topic, facets: "", loading: true, error: null });
+    try {
+      const r = await api.planResearch(topic);
+      setResearchOutline({
+        topic,
+        facets: (r.facets || []).join("\n"),
+        loading: false,
+        error: null,
+      });
+    } catch {
+      setResearchOutline({
+        topic,
+        facets: tr("app.research.defaultFacets"),
+        loading: false,
+        error: tr("app.research.replanFailed"),
+      });
+    }
+  }, []);
+
+  // --- Inline deep research (runs inside the chat flow, no modal) -----------
+  const runResearch = useCallback(
+    async (topic: string, facets?: string[]) => {
+      if (busy) return;
+      setBusy(true);
+      const now = new Date().toISOString();
+      const userTurn: Turn = { id: uuid(), role: "user", content: topic, steps: [], ts: now };
+      const cardId = uuid();
+      const cardTurn: Turn = {
+        id: cardId,
+        role: "assistant",
+        content: "",
+        steps: [],
+        streaming: true,
+        ts: now,
+        research: {
+          topic,
+          facets: [],
+          duration: 0,
+          url: "",
+          running: true,
+          phase: "plan",
+          detail: tr("app.research.planning"),
+        },
+      };
+      setTurns((prev) => [...prev, userTurn, cardTurn]);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      try {
+        await api.streamResearch({
+          topic,
+          sessionId: activeId,
+          facets,
+          signal: controller.signal,
+          onProgress: (ev) => {
+            setTurns((prev) =>
+              prev.map((t) =>
+                t.id === cardId && t.research
+                  ? { ...t, research: { ...t.research, phase: ev.phase, detail: ev.detail } }
+                  : t
+              )
+            );
+          },
+          onDone: (r) => {
+            setTurns((prev) =>
+              prev.map((t) =>
+                t.id === cardId
+                  ? {
+                      ...t,
+                      content: r.report || "",
+                      streaming: false,
+                      research: {
+                        topic,
+                        facets: r.facets || [],
+                        duration: r.duration || 0,
+                        url: r.url || "",
+                        success: r.success,
+                        running: false,
+                        sources: r.sources || [],
+                        citationAudit: r.citation_audit,
+                        sourceSummary: r.source_summary,
+                        evidenceLedger: r.evidence_ledger,
+                        reportComplete: r.report_complete,
+                        docx: r.docx,
+                        pptx: r.pptx,
+                      },
+                    }
+                  : t
+              )
+            );
+          },
+        });
+      } catch (err: any) {
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === cardId
+              ? {
+                  ...t,
+                  content: tf("app.research.failed", { error: String(err?.message || err) }),
+                  streaming: false,
+                  research: { ...t.research!, running: false },
+                }
+              : t
+          )
+        );
+      } finally {
+        setBusy(false);
+        abortRef.current = null;
+        refreshSessions();
+        refreshCheckpoints();
+        refreshStatus();
+      }
+    },
+    [busy, activeId, refreshSessions, refreshCheckpoints, refreshStatus]
+  );
+
+  // Deep-research intent: explicit phrases or the suggestion card (`research:`).
+  const RESEARCH_RE = /深度研究|深度调研|调研报告|研究报告|研究一下|做个?研究|research/i;
+
+  // --- Background tasks (parallel sub-agents, non-blocking) -----------------
+  const [bgTasks, setBgTasks] = useState<Record<string, { task: BackgroundTask; events: BackgroundTaskEvent[] }>>({});
+  const bgStreamsRef = useRef(new Set<string>());
+
+  const connectBgTask = useCallback(async (task: BackgroundTask) => {
+    if (bgStreamsRef.current.has(task.id)) return;
+    bgStreamsRef.current.add(task.id);
+    setBgTasks((prev) => ({ ...prev, [task.id]: prev[task.id] || { task, events: [] } }));
+    try {
+      await api.streamBackgroundTask({
+        taskId: task.id,
+        onEvent: (ev) => {
+          setBgTasks((prev) => {
+            const entry = prev[task.id] || { task, events: [] };
+            if (ev.seq != null && entry.events.some((item) => item.seq === ev.seq)) return prev;
+            let updated = entry.task;
+            if (ev.type === "status") updated = { ...updated, state: ev.state || updated.state, current_step: ev.state || updated.current_step };
+            if (ev.type === "progress") updated = { ...updated, progress: ev.progress ?? ev.percent ?? updated.progress, current_step: ev.step || ev.phase || ev.detail || updated.current_step };
+            if (ev.type === "retry") updated = { ...updated, state: "queued", attempts: Math.max(updated.attempts ?? 0, (ev.attempt ?? 1) - 1) };
+            if (ev.type === "done") updated = { ...updated, state: "succeeded", result: (ev as any).result ?? updated.result };
+            if (ev.type === "error") updated = { ...updated, state: "failed", error: ev.content || updated.error };
+            const keepEvent = ev.type !== "status" && ev.type !== "done";
+            return { ...prev, [task.id]: { task: updated, events: keepEvent ? [...entry.events, ev] : entry.events } };
+          });
+        },
+      });
+    } catch (err: any) {
+      if (err?.name !== "AbortError") {
+        setBgTasks((prev) => prev[task.id] ? { ...prev, [task.id]: { ...prev[task.id], task: { ...prev[task.id].task, error: String(err?.message || err) } } } : prev);
+      }
+    } finally {
+      bgStreamsRef.current.delete(task.id);
+    }
+  }, []);
+
+  // Rehydrate persisted tasks for the active conversation after a restart.
+  useEffect(() => {
+    if (!backendReady || !activeId) return;
+    let cancelled = false;
+    api.listBackgroundTasks(activeId).then((tasks) => {
+      if (cancelled) return;
+      for (const task of tasks) {
+        setBgTasks((prev) => ({ ...prev, [task.id]: prev[task.id] || { task, events: [] } }));
+        setTurns((prev) => prev.some((turn) => turn.bgTaskId === task.id)
+          ? prev
+          : [...prev, { id: uuid(), role: "assistant", content: "", steps: [], ts: new Date(task.created_at * 1000).toISOString(), bgTaskId: task.id }]);
+        if (task.state === "queued" || task.state === "running") void connectBgTask(task);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeId, backendReady, connectBgTask]);
+
+  const cancelBgTask = useCallback((taskId: string) => {
+    api.cancelBackgroundTask(taskId).then((ok) => {
+      if (!ok) return;
+      setBgTasks((prev) => prev[taskId] ? { ...prev, [taskId]: { ...prev[taskId], task: { ...prev[taskId].task, state: "cancelled" } } } : prev);
+    }).catch(() => {});
+  }, []);
+
+  const pauseBgTask = useCallback(async (taskId: string) => {
+    try {
+      const task = await api.pauseBackgroundTask(taskId);
+      setBgTasks((prev) => prev[taskId] ? { ...prev, [taskId]: { ...prev[taskId], task } } : prev);
+    } catch (err: any) {
+      toast(tf("app.toast.bgPauseFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [toast]);
+
+  const resumeBgTask = useCallback(async (taskId: string) => {
+    try {
+      const task = await api.resumeBackgroundTask(taskId);
+      setBgTasks((prev) => prev[taskId] ? { ...prev, [taskId]: { ...prev[taskId], task } } : prev);
+      void connectBgTask(task);
+    } catch (err: any) {
+      toast(tf("app.toast.bgResumeFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [connectBgTask, toast]);
+
+  const retryBgTask = useCallback(async (taskId: string) => {
+    try {
+      const task = await api.retryBackgroundTask(taskId);
+      setBgTasks((prev) => ({ ...prev, [taskId]: { task, events: prev[taskId]?.events || [] } }));
+      void connectBgTask(task);
+    } catch (err: any) {
+      toast(tf("app.toast.bgRetryFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [connectBgTask, toast]);
+
+  const runBackgroundTask = useCallback(
+    async (prompt: string, title?: string) => {
+      const now = new Date().toISOString();
+      const userTurn: Turn = { id: uuid(), role: "user", content: tf("app.bgTask.userPrefix", { prompt }), steps: [], ts: now };
+      const cardId = uuid();
+      const cardTurn: Turn = { id: cardId, role: "assistant", content: "", steps: [], ts: now, streaming: true };
+      setTurns((prev) => [...prev, userTurn, cardTurn]);
+      try {
+        const task = await api.spawnBackgroundTask({
+          sessionId: activeId,
+          prompt,
+          title: title || prompt.slice(0, 30) || tr("app.bgTask.defaultTitle"),
+        });
+        setTurns((prev) => prev.map((t) => (t.id === cardId ? { ...t, bgTaskId: task.id } : t)));
+        setBgTasks((prev) => ({ ...prev, [task.id]: { task, events: [] } }));
+        await connectBgTask(task);
+        refreshSessions();
+      } catch (err: any) {
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === cardId
+              ? { ...t, content: tf("app.bgTask.spawnFailed", { error: String(err?.message || err) }), streaming: false }
+              : t
+          )
+        );
+      }
+    },
+    [activeId, refreshSessions, connectBgTask]
+  );
+
+  const send = useCallback(
+    async (text: string, fileIds?: string[]) => {
+      if (busy || !text.trim()) return;
+      // `/bg <task>` dispatches a background sub-agent and keeps chatting.
+      if (text.startsWith("/bg ")) {
+        const body = text.slice(4).trim();
+        if (body) return runBackgroundTask(body);
+      }
+      if (RESEARCH_RE.test(text)) {
+        void planResearchOutline(text.trim());
+        return;
+      }
+      setBusy(true);
+      setRunMetrics(null);
+      setActiveRunId(null);
+      lastRunSeqRef.current = 0;
+      const now = new Date().toISOString();
+      const userTurn: Turn = { id: uuid(), role: "user", content: text, steps: [], ts: now };
+      const assistantTurn: Turn = {
+        id: uuid(),
+        role: "assistant",
+        content: "",
+        steps: [],
+        streaming: true,
+        ts: now,
+      };
+      setTurns((prev) => [...prev, userTurn, assistantTurn]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      try {
+        const { sessionId: returnedSessionId } = await api.streamRun({
+          task: text,
+          sessionId: activeId,
+          mode,
+          project: activeProject,
+          folder: activeProjectFolder,
+          fileIds,
+          signal: controller.signal,
+          onEvent: enqueueStreamEvent,
+        });
+        // Fallback: ensure the session id is captured even if the `done`
+        // event's onEvent handler didn't fire/propagate it, so the next turn
+        // reuses the same session instead of starting a brand-new one.
+        if (returnedSessionId) setActiveId(returnedSessionId);
+      } catch (err: any) {
+        flushStreamEvents();
+        patchLast((t) => ({
+          ...t,
+          steps: [...t.steps, { kind: "error", text: String(err?.message || err) }],
+        }));
+      } finally {
+        flushStreamEvents();
+        patchLast((t) => ({ ...t, streaming: false }));
+        setBusy(false);
+        abortRef.current = null;
+        refreshSessions();
+        refreshCheckpoints();
+        refreshStatus();
+        void refreshPendingApprovals();
+      }
+    },
+    [busy, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runResearch, runBackgroundTask]
+  );
+
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+    toast(tr("app.toast.disconnected"), "info");
+  }, [toast]);
+
+  const selectModel = useCallback(
+    async (provider: string, m: string) => {
+      try {
+        const cfg = await api.setLLM(provider, m);
+        setConfig((prev) => (prev ? { ...prev, llm: { ...prev.llm, ...cfg } } : prev));
+        toast(tf("app.toast.modelSwitched", { model: m }), "ok");
+        refreshStatus();
+      } catch {
+        toast(tr("app.toast.modelSwitchFailed"), "err");
+      }
+    },
+    [refreshStatus, toast]
+  );
+
+  const saveConfig = useCallback(async () => {
+    try {
+      await api.saveConfig();
+      toast(tr("app.toast.configSaved"), "ok");
+      refreshStatus();
+      checkConn();
+    } catch {
+      toast(tr("app.toast.configSaveFailed"), "err");
+    }
+  }, [toast, refreshStatus, checkConn]);
+
+  // ---- shortcuts ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        newSession();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newSession]);
+
+  const commands: Cmd[] = useMemo(
+    () => [
+      { id: "new", name: tr("app.cmd.new.name"), desc: tr("app.cmd.new.desc"), icon: "plus", key: "⌘N", run: () => { newSession(); setPaletteOpen(false); } },
+      { id: "theme", name: tr("app.cmd.theme.name"), desc: theme === "dark" ? tr("app.cmd.theme.toLight") : tr("app.cmd.theme.toDark"), icon: theme === "dark" ? "sun" : "moon", run: () => { toggleTheme(); setPaletteOpen(false); } },
+      { id: "mode", name: mode === "task" ? tr("app.cmd.mode.toChat") : tr("app.cmd.mode.toTask"), desc: tr("app.cmd.mode.desc"), icon: "sliders", run: () => { setMode((m) => (m === "task" ? "chat" : "task")); setPaletteOpen(false); } },
+      { id: "reconnect", name: tr("app.cmd.reconnect.name"), icon: "refresh", run: () => { checkConn(); refreshStatus(); toast(tr("app.toast.reconnected"), "info"); setPaletteOpen(false); } },
+      // Every capability is reachable from the rail; the palette mirrors them
+      // so keyboard-first users get the same set without hunting through menus.
+      ...railItems.map((it) => ({
+        id: `view:${it.id}`,
+        name: tf("app.cmd.view.name", { label: it.label }),
+        desc: it.hint,
+        icon: it.icon,
+        run: () => { setView(it.id); setPaletteOpen(false); },
+      })),
+      { id: "settings", name: tr("app.cmd.settings.name"), icon: "settings", run: () => { setShowSettings(true); setPaletteOpen(false); } },
+    ],
+    [theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, railItems]
+  );
+
+  const activeRail = railItems.find((r) => r.id === view);
+  const isChat = view === "chat";
+  const activeSession = useMemo(
+    () => (activeId ? sessions.find((s) => s.id === activeId) || null : null),
+    [sessions, activeId]
+  );
+
+  useEffect(() => {
+    document.title = activeSession?.title ? `${activeSession.title} · Entelechy` : "Entelechy";
+  }, [activeSession?.title]);
+
+  const startInspResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = inspectorW;
+    const onMove = (ev: MouseEvent) => {
+      setInspectorW(Math.min(760, Math.max(320, startW - (ev.clientX - startX))));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+    };
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const latestAssistant = [...turns].reverse().find((t) => t.role === "assistant");
+  const totalTools = turns.reduce((n, t) => n + t.steps.filter((s) => s.kind === "action").length, 0);
+  const runSummary = {
+    busy,
+    activeRunId,
+    phase: latestAssistant?.phase,
+    turns: turns.length,
+    tools: totalTools,
+    pending: pendingApprovals.length,
+  };
+
+  return (
+    <div className="app">
+      <div className="windowbar__drag-region" data-tauri-drag-region onMouseDown={startWindowDrag} aria-hidden="true" />
+      {/* Expanded sidebar owns its collapse control in the brand line; the
+          floating handle only appears once the sidebar is collapsed, so it
+          never overlaps the brand or the workbench header. */}
+      {!sidebarOpen && (
+        <div className="windowbar" aria-label={tr("app.window.nav")}>
+          <button type="button" className="windowbar__btn" onClick={toggleSidebar} title={tr("app.sidebar.expand")} aria-label={tr("app.sidebar.expand")}>
+            <Icon name="panelLeft" size={17} />
+          </button>
+        </div>
+      )}
+      <TopBar
+        version={currentVersion}
+        conn={conn}
+        needsSetup={needsSetup}
+        connError={connError}
+        model={model}
+        models={models}
+        viewLabel={isChat ? activeSession?.title || tr("rail.chat.label") : activeRail?.label ?? tr("app.view.chat")}
+        viewHint={activeRail?.hint}
+        project={activeProject}
+        folder={activeProjectFolder}
+        onRefreshConn={reconnect}
+        onSelectModel={selectModel}
+        onOpenPalette={() => setPaletteOpen(true)}
+      />
+      {booting && <Splash status={tr("splash.starting")} />}
+      {showSettings && (
+        <Suspense fallback={null}>
+          <SettingsPanel
+            onClose={() => setShowSettings(false)}
+            config={config}
+            models={models}
+            theme={theme}
+            onSetTheme={setTheme}
+            onSelectModel={selectModel}
+            onSaveConfig={saveConfig}
+            onRefreshConfig={refreshStatus}
+            apiBase={apiBase}
+            currentVersion={currentVersion}
+            latestVersion={latestVersion}
+            checkingUpdate={checkingUpdate}
+            onCheckUpdate={checkUpdate}
+          />
+        </Suspense>
+      )}
+
+      {researchOutline && (
+        <Suspense fallback={null}>
+          <ResearchOutlineModal
+            topic={researchOutline.topic}
+            initialFacets={researchOutline.facets}
+            loading={researchOutline.loading}
+            error={researchOutline.error}
+            onReplan={() => void planResearchOutline(researchOutline.topic)}
+            onCancel={() => setResearchOutline(null)}
+            onConfirm={(facets) => {
+              const topic = researchOutline.topic;
+              setResearchOutline(null);
+              void runResearch(topic, facets);
+            }}
+          />
+        </Suspense>
+      )}
+
+      <div className={`workspace${sidebarOpen ? "" : " sidebar-collapsed"}${inspectorOpen ? " drawer-open" : ""}`}>
+        <Rail
+          view={view}
+          onView={setView}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
+          onSettings={() => setShowSettings(true)}
+          onPalette={() => setPaletteOpen(true)}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+
+        {sidebarOpen && <div className="sidebar-scrim" onClick={toggleSidebar} aria-hidden="true" />}
+        {sidebarOpen && (
+          <Sidebar
+            version={currentVersion}
+            sessions={sessions}
+            activeId={activeId}
+            projects={[...new Set(sessions.map((s) => s.project || "default"))]}
+            activeProject={activeProject}
+            onSelect={(id) => { void loadSession(id); closeSidebarOnNarrow(); }}
+            onNew={() => { newSession(); closeSidebarOnNarrow(); }}
+            onSelectProject={(p) => { setActiveProject(p); setActiveId(null); setTurns([]); closeSidebarOnNarrow(); }}
+            onNewProject={(name, folder) => {
+              if (folder) {
+                api.authorizeWorkspace(folder).catch((e) => {
+                  console.warn("Failed to authorize project folder", e);
+                });
+              }
+              setProjectFolders((prev) => ({ ...prev, [name]: folder }));
+              setActiveProject(name);
+              setActiveId(null);
+              setTurns([]);
+            }}
+            onDelete={deleteSession}
+            view={view}
+            onView={setView}
+            onToggleSidebar={toggleSidebar}
+            onSettings={() => setShowSettings(true)}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        )}
+
+        <main className="main">
+          {isChat ? (
+            <>
+              {pendingApprovals.length > 0 && (
+                <div className="authorization-card authorization-card--pending" style={{ margin: "12px 24px 0" }} role="status">
+                  <div className="authorization-card__head"><strong>{tf("app.approval.pending", { count: pendingApprovals.length })}</strong></div>
+                  {pendingApprovals.map((approval) => (
+                    <div key={approval.request_id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
+                      <code>{approval.tool_name}</code>
+                      <span className="authorization-card__reason">{approval.task || approval.session_id || approval.run_id}</span>
+                      <button type="button" className="chip" onClick={() => void resolvePendingApproval(approval, "allowed_once")}>{tr("app.approval.allowOnce")}</button>
+                      <button type="button" className="chip chip--primary" onClick={() => void resolvePendingApproval(approval, "denied")}>{tr("app.approval.deny")}</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <ChatPanel
+              turns={turns}
+              busy={busy}
+              mode={mode}
+              onModeChange={setMode}
+              onSend={send}
+              onStop={stop}
+              canPauseRun={Boolean(activeRunId) && busy && turns[turns.length - 1]?.phase !== "paused"}
+              runPaused={Boolean(activeRunId) && !busy && turns[turns.length - 1]?.phase === "paused"}
+              onPauseRun={pauseActiveRun}
+              onResumeRun={resumeActiveRun}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={toggleInspector}
+              inspectorToggleLabel={inspectorOpen ? tr("app.inspector.hide") : tr("app.inspector.show")}
+              model={model ? { provider: model.provider, model: model.model } : null}
+              models={models}
+              onSelectModel={selectModel}
+              project={activeProject}
+              folder={activeProjectFolder}
+              projects={[...new Set(sessions.map((s) => s.project || "default"))]}
+              onSelectProject={(p) => { setActiveProject(p); setActiveId(null); setTurns([]); }}
+              sessionTitle={activeSession?.title}
+              onOpenBrowser={openBrowserInWorkbench}
+              onOpenArtifacts={openArtifactsInWorkbench}
+              draftRequest={chatDraft}
+              recentSessions={[...sessions].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 2)}
+              onOpenSession={(id) => { void loadSession(id); }}
+              onChooseFolder={async () => {
+                try {
+                  const selected = await openDialog({
+                    directory: true,
+                    multiple: false,
+                    title: tr("app.folderPicker.title"),
+                  });
+                  if (selected && typeof selected === "string") {
+                    // Use the folder name as project name if no active project.
+                    const name = selected.split("/").pop() || selected;
+                    await api.authorizeWorkspace(selected).catch(() => {});
+                    setProjectFolders((prev) => ({ ...prev, [name]: selected }));
+                    setActiveProject(name);
+                    setActiveId(null);
+                    setTurns([]);
+                  }
+                } catch (err) {
+                  console.warn("Folder picker failed", err);
+                }
+              }}
+              permissionMode={permission?.mode}
+              onPermissionModeChange={changePermissionMode}
+              skills={skills}
+              onUseSkill={(name) => { setView("chat"); send(tf("app.skillUsePrompt", { name })); }}
+              onOpenSkills={() => setView("skills")}
+              checkpoints={checkpoints}
+              onRestoreCheckpoint={restoreCheckpoint}
+              bgTasks={bgTasks}
+              onCancelBgTask={cancelBgTask}
+              onPauseBgTask={pauseBgTask}
+              onResumeBgTask={resumeBgTask}
+              onRetryBgTask={retryBgTask}
+              onApprovePermission={async (auth, decision) => {
+                if (!auth.request_id) {
+                  try {
+                    await api.approvePermission(auth.tool, "once", activeId);
+                    setTurns((prev) => prev.map((t) => t.authorization?.tool === auth.tool
+                      ? { ...t, authorization: { ...t.authorization!, status: "approved", scope: "once" } } : t));
+                    await refreshPermission();
+                    toast(tr("app.toast.toolApproved"), "ok");
+                  } catch (err: any) {
+                    toast(tf("app.toast.toolApproveFailed", { error: String(err?.message || err) }), "err");
+                  }
+                  return;
+                }
+                try {
+                  // Status comes from the backend decision, never optimistic approval.
+                  const res = await api.decideApproval(auth.request_id, decision, "local-ui");
+                  const statusMap: Record<string, NonNullable<Turn["authorization"]>["status"]> = {
+                    allowed_once: "approved",
+                    denied: "denied",
+                    expired: "expired",
+                    unavailable: "needs_review",
+                  };
+                  const nextStatus = statusMap[res.decision] || "needs_review";
+                  setTurns((prev) => prev.map((t) => t.authorization?.request_id === auth.request_id
+                    ? { ...t, authorization: { ...t.authorization!, status: nextStatus } } : t));
+                  setPendingApprovals((prev) => prev.filter((p) => p.request_id !== auth.request_id));
+                  await refreshPermission();
+                  toast(decision === "allowed_once" ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
+                  if (auth.run_id && nextStatus !== "needs_review") {
+                    await followRunEvents(auth.run_id, auth.seq || 0);
+                  } else {
+                    void refreshPendingApprovals();
+                  }
+                } catch (err: any) {
+                  toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
+                  void refreshPendingApprovals();
+                }
+              }}
+              />
+              <RunMetricsBar metrics={runMetrics} busy={busy} />
+            </>
+          ) : (
+            // `view-host` neutralises each panel's modal chrome (see styles.css)
+            // so the same components render as embedded, full-height views.
+            <div className="view-host" key={view}>
+              <Suspense fallback={<div className="view-loading">{tr("app.loading")}</div>}>
+                {view === "evolution" && <EvolutionPanel onClose={goChat} />}
+                {view === "tasks" && <TaskCenterPanel onClose={goChat} sessions={sessions} onOpenSession={(id) => { void loadSession(id); goChat(); }} />}
+                {view === "automations" && <AutomationsPanel onClose={goChat} />}
+                {view === "skills" && (
+                  <SkillsPanel onClose={goChat} onOpenGateway={() => setView("gateway")} onUseSkill={(n) => { setView("chat"); send(tf("app.skillUsePrompt", { name: n })); }} />
+                )}
+                {view === "code" && <CodePanel onClose={goChat} defaultFolder={activeProjectFolder} />}
+                {view === "files" && <FileBrowser onClose={goChat} rootPath={activeProjectFolder} />}
+                {view === "gateway" && <GatewayPanel onClose={goChat} />}
+              </Suspense>
+            </div>
+          )}
+        </main>
+
+        {isChat && inspectorOpen && (
+          <>
+            <div className="drawer-scrim" onClick={toggleInspector} aria-hidden="true" />
+            <div className="insp-resizer" onMouseDown={startInspResize} />
+            <StatusPanel config={config} tools={tools} skills={skills} cost={cost} permission={permission} onPermissionModeChange={changePermissionMode} toast={toast} onReconnect={reconnect} onClose={toggleInspector} width={inspectorW} sessionId={activeId} folder={activeProjectFolder} onOpenView={(v) => setView(v)} tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary} onQuoteToChat={quoteToChat} />
+          </>
+        )}
+      </div>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <Shell />
+    </ToastProvider>
+  );
+}

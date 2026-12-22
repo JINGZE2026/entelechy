@@ -1,0 +1,182 @@
+.error-boundary {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: var(--bg);
+  color: var(--text);
+}
+.error-boundary__card {
+  width: 100%;
+  max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface-0);
+  box-shadow: var(--shadow-lg), var(--hl-inset);
+}
+.error-boundary__brand { display: flex; align-items: center; gap: 12px; }
+.error-boundary__mark {
+  width: 42px; height: 42px; flex: 0 0 auto; display: grid; place-items: center;
+  padding: 6px; border-radius: 12px; background: var(--surface-0);
+  border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+}
+.error-boundary__mark img { width: 100%; height: 100%; object-fit: contain; }
+.error-boundary__eyebrow {
+  font-size: 12px; font-weight: 650; letter-spacing: 0.08em; color: var(--accent);
+}
+.error-boundary__title { font-size: 17px; font-weight: 680; letter-spacing: -0.015em; margin-top: 1px; }
+.error-boundary__desc { font-size: 13px; line-height: 1.65; color: var(--text-2); }
+.error-boundary__detail {
+  margin: 0;
+  padding: 11px 13px;
+  max-height: 150px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.error-boundary__actions { display: flex; gap: 8px; margin-top: 2px; }
+.error-boundary__actions .chip { min-height: 36px; padding: 0 16px; border-radius: 10px; font-size: 13px; }
+
+.view-loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 240px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+/* Accessible sidebar controls: interactive rows are real buttons. */
+.proj__head { padding: 0; gap: 2px; }
+.proj-caret {
+  border: 0; background: transparent; padding: 6px 4px; border-radius: 6px;
+  cursor: pointer; color: var(--text-3);
+}
+.proj-caret:hover { color: var(--text); background: var(--surface-2); }
+.proj__select {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px;
+  padding: 6px 6px 6px 2px; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.session__open {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px;
+  padding: 0; border: 0; background: transparent; color: inherit; font: inherit;
+  text-align: left; cursor: pointer;
+}
+.session__title, .session__meta { display: block; }
+.session:focus-within .session__del { opacity: 1; }
+.session__del:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .session__del { opacity: 1; }
+}
+
+/* Narrow windows: the sidebar becomes an overlay drawer instead of vanishing. */
+.sidebar-scrim { display: none; }
+@media (max-width: 860px) {
+  .workspace:not(.sidebar-collapsed) > .sidebar {
+    display: flex;
+    position: fixed;
+    z-index: 55;
+    top: var(--topbar-h);
+    bottom: 0;
+    left: 0;
+    width: min(300px, 86vw);
+    box-shadow: var(--shadow-lg), 1px 0 var(--border-strong);
+  }
+  .workspace:not(.sidebar-collapsed) > .sidebar-scrim {
+    display: block;
+    position: fixed;
+    z-index: 50;
+    inset: var(--topbar-h) 0 0 0;
+    background: rgba(8, 9, 8, .32);
+    backdrop-filter: blur(2px);
+  }
+}
+
+/* Long conversations: skip layout/paint for offscreen messages. */
+@supports (content-visibility: auto) {
+  .messages__inner > .msg {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 140px;
+  }
+}
+
+/* Settings grouping and shared panel state */
+[hidden] { display: none; }
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 22px 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings-tabs button {
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.settings-tabs button:hover { color: var(--text); background: var(--surface-2); }
+.settings-tabs button.active {
+  color: var(--text);
+  background: var(--surface-1);
+  border-color: var(--border);
+  box-shadow: inset 0 2px var(--accent);
+}
+.settings-panel .hint { font-size: 12px; line-height: 1.6; }
+
+.panel-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.panel-state--error { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.panel-state__icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--accent-2);
+}
+.panel-state__copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.panel-state__copy strong { color: var(--text); font-weight: 620; }
+.panel-state__copy p { margin: 0; color: var(--text-3); }
+
+/* W39: global keyboard focus ring wins over component-level outline resets. */
+:where(a[href], button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+/* Text fields already carry a border + soft halo on focus; keep their
+   keyboard outline subtle so it reads as one ring instead of a double frame.
+   Low-specificity :where() lets component focus styles refine it. */
+:where(input, select, textarea):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  outline-offset: 1px;
+}

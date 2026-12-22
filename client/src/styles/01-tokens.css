@@ -1,0 +1,237 @@
+/* =========================================================================
+   Entelechy Client — Design System v3
+   "Calm intelligence" — a ground-up rebuild benchmarked against Codex,
+   WorkBuddy, Linear and Raycast.
+
+   Principles:
+     · Ink-tinted neutral ramp (never pure black/gray) with layered surfaces
+     · One accent family (iris), used sparingly and always with intent
+     · Depth via hairlines + inset highlights + layered ambient/key shadows
+     · A single motion language: expo-out for entry, spring for pop elements
+     · Reading-optimised typography: 780px measure, 1.75 line-height answers
+   Dark-first. Light theme via [data-theme="light"].
+   ========================================================================= */
+
+/* -------------------------------------------------------------------------
+   1. Design tokens
+   ------------------------------------------------------------------------- */
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces (dark default) — cool, ink-tinted ---- */
+  --sidebar-bg: #121419;
+  --bg: #0f1115;
+  --surface-0: #111318;
+  --surface-1: #16181e;
+  --surface-2: #1c1f27;
+  --surface-3: #2a2f3a;
+  --surface-4: #363c49;
+  --surface-hover: #242833;
+
+  /* ---- Lines ---- */
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-accent: rgba(124, 156, 255, 0.48);
+
+  /* ---- Text ---- */
+  --text: #f3f5f9;
+  --text-1: var(--text);            /* legacy alias */
+  --text-2: #c3c9d4;
+  --text-3: #b0b7c4;
+  --text-4: #a9b1c0;
+  --text-on-accent: #0f1115;
+
+  /* ---- Brand / accent (deep blue) ---- */
+  --accent: #7c9cff;
+  --accent-2: #a9bcff;
+  --accent-deep: #93abff;
+  --accent-soft: rgba(124, 156, 255, 0.15);
+  --accent-soft-2: rgba(124, 156, 255, 0.25);
+  --accent-glow: rgba(124, 156, 255, 0.35);
+  --accent-grad: linear-gradient(135deg, #5b7dff 0%, #9db5ff 100%);
+
+  /* ---- Semantic ---- */
+  --teal: #4ed6c6;
+  --green: #4cd39b;
+  --amber: #f0b35e;
+  --red: #ff8a7f;
+  --err: var(--red);                /* legacy alias */
+  --blue: #7c9cff;
+  --purple: #a5a0ff;
+
+  /* ---- Shadows: ambient + key, plus an inset top highlight for glass ---- */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.32), 0 14px 36px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.38), 0 28px 72px rgba(0, 0, 0, 0.46);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.42), 0 36px 96px rgba(0, 0, 0, 0.55);
+  --hl-inset: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ring-focus: 0 0 0 3px var(--accent-soft-2);
+
+  /* ---- Geometry ---- */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --gap: 12px;
+
+  /* ---- Motion ---- */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.44, 1);
+  --t-fast: 0.13s;
+  --t: 0.22s;
+  --t-slow: 0.38s;
+
+  /* ---- Type ---- */
+  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Source Han Sans SC", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Fira Code",
+    Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+
+  /* ---- Layout metrics ---- */
+  --topbar-h: 56px;
+  --rail-w: 64px;
+  --sidebar-w: 224px;
+  --inspector-w: 320px;
+  --measure: 780px;                 /* chat reading width */
+  --panel-content-max-w: 1100px;    /* capability panel content width */
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --sidebar-bg: #f8f9fc;
+  --bg: #ffffff;
+  --surface-0: #ffffff;
+  --surface-1: #ffffff;
+  --surface-2: #f7f8fb;
+  --surface-3: #eff2f7;
+  --surface-4: #e4e9f2;
+  --surface-hover: #f1f4fa;
+
+  --border: #e7eaf0;
+  --border-strong: #d5dae4;
+  --border-accent: rgba(37, 99, 235, 0.42);
+
+  --text: #16181d;
+  --text-2: #4e5665;
+  --text-3: #5f6775;
+  --text-4: #5e6674;
+  --text-on-accent: #ffffff;
+
+  --accent: #2563eb;
+  --accent-2: #1d4ed8;
+  --accent-deep: #1e40af;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-soft-2: rgba(37, 99, 235, 0.18);
+  --accent-glow: rgba(37, 99, 235, 0.24);
+  --accent-grad: linear-gradient(135deg, #1d4ed8 0%, #60a5fa 100%);
+
+  --teal: #0f8a7a;
+  --green: #0f8f5f;
+  --amber: #b45309;
+  --red: #c2410c;
+  --blue: #2563eb;
+  --purple: #6d5bd0;
+
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 12px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.07), 0 14px 34px rgba(16, 24, 40, 0.09);
+  --shadow-lg: 0 8px 24px rgba(16, 24, 40, 0.09), 0 28px 70px rgba(16, 24, 40, 0.12);
+  --shadow-pop: 0 12px 32px rgba(16, 24, 40, 0.12), 0 36px 96px rgba(16, 24, 40, 0.16);
+  --hl-inset: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* -------------------------------------------------------------------------
+   2. Base
+   ------------------------------------------------------------------------- */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  font-family: var(--font-sans);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss01", "tnum";
+  font-size: 14px;
+  line-height: 1.55;
+  transition: background-color var(--t-slow) ease, color var(--t-slow) ease;
+}
+::selection { background: var(--accent-soft-2); color: var(--text); }
+
+/* Ambient atmosphere: a deep-space mesh of brand light drifting slowly at
+   the top of the canvas, plus a barely-visible noise grain. This is the
+   signature "premium matte" backdrop — visible, but never loud. */
+body::before {
+  content: "";
+  position: fixed; inset: -20% -10%; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(900px 540px at 22% 2%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 64%),
+    radial-gradient(760px 480px at 80% -6%, color-mix(in srgb, var(--accent-2) 11%, transparent), transparent 62%),
+    radial-gradient(640px 420px at 52% 16%, color-mix(in srgb, var(--blue) 7%, transparent), transparent 66%);
+  animation: ambientDrift 36s ease-in-out infinite alternate;
+}
+body::after {
+  content: "";
+  position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.55;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.04'/></svg>");
+}
+[data-theme="light"] body::before {
+  background:
+    radial-gradient(980px 620px at 18% -4%, rgba(31, 95, 224, 0.26), transparent 58%),
+    radial-gradient(840px 540px at 86% -2%, rgba(47, 111, 237, 0.20), transparent 56%),
+    radial-gradient(720px 460px at 55% 18%, rgba(43, 125, 224, 0.14), transparent 62%),
+    radial-gradient(1200px 700px at 70% 90%, rgba(31, 95, 224, 0.08), transparent 60%),
+    linear-gradient(180deg, #eef1f7 0%, #f4f5f8 40%, #f0f2f7 100%);
+}
+[data-theme="light"] body::after { opacity: 0.45; }
+
+/* ---- Scrollbars ---- */
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong); border-radius: 99px;
+  border: 2.5px solid transparent; background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--text-4); background-clip: padding-box; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+button { font-family: inherit; }
+input, textarea, select { font-family: inherit; color: var(--text); }
+button:focus-visible, a:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--accent-soft-2); outline-offset: 1px;
+}
+
+/* -------------------------------------------------------------------------
+   Logo theme adaptation — preserve the gold brand artwork in every theme.
+   ------------------------------------------------------------------------- */
+.logo-img {
+  border-radius: 22%;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.25));
+}
+[data-theme="light"] .logo-img {
+  filter: drop-shadow(0 8px 18px rgba(24, 34, 66, 0.10));
+}
+
+/* -------------------------------------------------------------------------
+   3. App shell
+   ------------------------------------------------------------------------- */
+.app {
+  position: relative; z-index: 1;
+  height: 100vh;
+  display: flex; flex-direction: column;
+  background: transparent;
+  overflow: hidden;
+}
+/* Flex instead of fixed grid columns: children are conditionally rendered
+   (rail always, sidebar/inspector only in chat view). */
+.workspace {
+  flex: 1; min-height: 0;
+  display: flex; align-items: stretch;
+  overflow: hidden;
+}

@@ -1,0 +1,314 @@
+// Shared types for the Entelechy desktop client.
+
+export type ConnState = "unknown" | "online" | "offline";
+
+export type StreamEventType =
+  | "thought"
+  | "action"
+  | "observation"
+  | "answer"
+  | "error"
+  | "raw"
+  | "phase"
+  | "metrics"
+  | "done";
+
+export type TaskPhase =
+  | "understanding"
+  | "planning"
+  | "authorization"
+  | "executing"
+  | "verifying"
+  | "delivering"
+  | "completed"
+  | "failed"
+  | "paused"
+  | "budget_exceeded"
+  | "cancelled"
+  | "unknown"
+  | "waiting";
+
+export interface StreamEvent {
+  type: StreamEventType;
+  content?: string | null;
+  tool?: string | null;
+  arguments?: Record<string, unknown> | null;
+  cached?: boolean | null;
+  done?: boolean;
+  session_id?: string;
+  phase?: TaskPhase;
+  detail?: string;
+  success?: boolean;
+  requires_confirmation?: boolean;
+  request_id?: string;
+  run_id?: string;
+  seq?: number;
+  model_attempt?: number;
+  message_id?: string;
+  status?: string;
+  // C6 metrics events (run.progress / run.context_compressed)
+  event?: string;
+  iteration?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  cost_usd?: number;
+  elapsed_s?: number;
+  count?: number;
+  original_tokens?: number;
+  compressed_tokens?: number;
+  subagent?: string | null;
+  total?: number;
+  ok?: boolean | null;
+  // C5 deliverables (done event / history projection)
+  deliverables?: string[] | { name?: string; path?: string; kind?: string; title?: string }[];
+}
+
+export interface SessionItem {
+  id: string;
+  title: string;
+  preview?: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+  project: string;
+  folder: string;
+}
+
+export interface MessageItem {
+  role: string;
+  content: string;
+  timestamp: string;
+  deliverables?: { name?: string; path?: string; kind?: string; title?: string }[] | null;
+}
+
+// Canonical run projection returned by GET /sessions/{id}/runs.
+export interface SessionRunApproval {
+  request_id: string;
+  invocation_id?: string;
+  tool_name: string;
+  arguments?: Record<string, unknown> | null;
+  decision?: string | null;
+  scope?: string | null;
+  authorizer?: string | null;
+  created_at?: number | null;
+  decided_at?: number | null;
+}
+
+export interface SessionRunTool {
+  invocation_id: string;
+  tool_name: string;
+  arguments?: Record<string, unknown> | null;
+  status: string;
+  error?: string | null;
+  result_preview?: string | null;
+  created_at?: number | null;
+  finished_at?: number | null;
+  approval?: SessionRunApproval | null;
+}
+
+export interface SessionRunRecord {
+  run_id: string;
+  session_id: string;
+  status: string;
+  task: string;
+  answer: string;
+  deliverables?: { name?: string; path?: string; kind?: string; title?: string }[];
+  error?: string | null;
+  termination_reason?: string | null;
+  created_at: number;
+  updated_at?: number | null;
+  finished_at?: number | null;
+  phase?: string | null;
+  phase_history?: { phase: string; detail?: string; at?: string }[];
+  tools: SessionRunTool[];
+  approvals: SessionRunApproval[];
+}
+
+export interface SessionRunsResp {
+  session_id: string;
+  runs: SessionRunRecord[];
+}
+
+export interface ToolInfo {
+  name: string;
+  description: string;
+  category: string;
+  source?: string;
+  parameters: Record<string, unknown>;
+  requires_confirm: boolean;
+  examples: unknown[];
+}
+
+export interface SkillItem {
+  name: string;
+  version: string;
+  use_count: number;
+  success_rate: number;
+  created_at: string;
+}
+
+export interface ConfigResp {
+  llm: {
+    provider: string;
+    model: string;
+    base_url: string;
+    temperature: number;
+    max_tokens: number;
+  };
+  memory: Record<string, unknown>;
+  evolution: Record<string, unknown>;
+  tools: Record<string, unknown>;
+}
+
+export interface CostResp {
+  total_calls: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  by_model: Record<string, unknown>;
+  by_session: Record<string, unknown>;
+}
+
+// ---- UI-side conversation model ----
+
+export type StepKind = "thought" | "action" | "observation" | "error";
+
+export interface Step {
+  kind: StepKind;
+  text?: string;
+  tool?: string;
+  args?: Record<string, unknown> | null;
+  cached?: boolean;
+}
+
+export interface Turn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  steps: Step[];
+  streaming?: boolean;
+  ts?: string;
+  /** Inline deep-research card (rendered inside the chat flow). */
+  research?: {
+    topic: string;
+    facets: string[];
+    duration: number;
+    url: string;
+    success?: boolean;
+    running?: boolean;
+    phase?: string;
+    detail?: string;
+    sources?: {
+      title?: string;
+      url: string;
+      quality?: { tier?: string; score?: number; domain?: string };
+    }[];
+    citationAudit?: {
+      cited_count: number;
+      verified_count: number;
+      unverified?: string[];
+      grounded?: boolean;
+      claim_coverage?: {
+        total_claims: number;
+        cited_claims: number;
+        uncited_claims: number;
+        coverage: number;
+        sections_total: number;
+        sections_with_citations: number;
+        sections_missing_citations?: string[];
+      };
+      claim_support?: {
+        checked: number;
+        supported: number;
+        partial: number;
+        unsupported: number;
+        details?: { claim: string; status: string; reason?: string }[];
+      };
+    };
+    sourceSummary?: {
+      total: number;
+      authoritative: number;
+      by_tier?: Record<string, number>;
+    };
+    evidenceLedger?: {
+      claim: string;
+      section?: string;
+      sources: {
+        title?: string;
+        url: string;
+        verified?: boolean;
+        quality?: { tier?: string; score?: number; domain?: string };
+      }[];
+    }[];
+    reportComplete?: boolean;
+    docx?: { filename?: string; url?: string };
+    pptx?: { filename?: string; url?: string; slide_count?: number };
+  } | null;
+  /** Inline background-task card (rendered inside the chat flow). */
+  bgTaskId?: string | null;
+  /** Explicit task lifecycle state supplied by the streaming protocol. */
+  phase?: TaskPhase;
+  phaseHistory?: { phase: TaskPhase; detail?: string; at: string }[];
+  verification?: { tool?: string; success: boolean; detail?: string }[];
+  deliverables?: string[];
+  /** Pending tool authorization surfaced inline in the conversation. */
+  authorization?: {
+    tool: string;
+    arguments?: Record<string, unknown> | null;
+    status: "pending" | "approved" | "denied" | "expired" | "needs_review";
+    scope?: "once" | "project";
+    reason?: string;
+    request_id?: string;
+    run_id?: string;
+    seq?: number;
+  } | null;
+  /** Replayed historical approvals (a single run may request several). */
+  authorizations?: NonNullable<Turn["authorization"]>[];
+}
+
+// ---------------------------------------------------------------------------
+// Background / async tasks (parallel sub-agents)
+// ---------------------------------------------------------------------------
+
+export type BackgroundTaskState = "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
+
+export interface BackgroundTask {
+  id: string;
+  session_id: string;
+  title: string;
+  prompt?: string;
+  state: BackgroundTaskState;
+  depth: number;
+  created_at: number;
+  finished_at: number | null;
+  result: string | null;
+  error: string | null;
+  attempts: number;
+  max_retries: number;
+  priority: number;
+  depends_on: string[];
+  progress: number | null;
+  current_step: string | null;
+  updated_at: number;
+  event_seq: number;
+  checkpoint_id: string | null;
+}
+
+export interface BackgroundTaskEvent extends Omit<StreamEvent, "type"> {
+  type: StreamEventType | "status" | "progress" | "retry" | "checkpoint";
+  state?: BackgroundTaskState;
+  task_id?: string;
+  seq?: number;
+  progress?: number;
+  percent?: number;
+  step?: string;
+  phase?: TaskPhase;
+  detail?: string;
+  attempt?: number;
+  delay?: number;
+  resume?: boolean;
+  checkpoint_id?: string;
+  label?: string;
+}

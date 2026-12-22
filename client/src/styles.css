@@ -1,0 +1,11 @@
+/* Styles are split by concern; imports keep the original cascade order. */
+@import "./styles/01-tokens.css";
+@import "./styles/02-base.css";
+@import "./styles/03-chat.css";
+@import "./styles/04-components.css";
+@import "./styles/05-views.css";
+@import "./styles/06-panels.css";
+@import "./styles/07-themes.css";
+@import "./styles/08-a11y.css";
+@import "./styles/09-workbench.css";
+@import "./styles/10-paper.css";

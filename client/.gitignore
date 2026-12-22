@@ -1,0 +1,24 @@
+# --- frontend ---
+node_modules/
+dist/
+*.local
+.vite/
+
+# --- rust / tauri ---
+src-tauri/target/
+src-tauri/gen/
+
+# Sidecar binaries are build artifacts produced by packaging/build_backend.sh.
+# They are platform-specific and ~32MB each, so they must never be committed.
+src-tauri/binaries/
+# Onedir backend staged as a Tauri resource (Contents/Resources/backend/).
+src-tauri/backend/*
+!src-tauri/backend/.gitkeep
+
+# --- backend freezing ---
+.build/
+*.spec.bak
+
+# --- editors / os ---
+.DS_Store
+*.log
