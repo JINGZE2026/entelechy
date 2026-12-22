@@ -726,6 +726,15 @@ class AgentConfig(BaseModel):
         le=8,
         description="C5 只读工具并发路数上限",
     )
+    hard_retrieval_quota: bool = Field(
+        default=True,
+        description="1.3.0 检索硬性配额：检索/取证类工具超过配额或工具预算见底时直接拒绝执行并提示转入产出阶段",
+    )
+    retrieval_tool_cap: int = Field(
+        default=0,
+        ge=0,
+        description="检索/取证类工具硬性调用上限；0=自动取 max(4, max_tool_calls//3)",
+    )
     attachment_budget_chars: int = Field(
         default=12000,
         ge=1000,

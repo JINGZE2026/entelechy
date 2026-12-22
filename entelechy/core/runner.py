@@ -179,6 +179,10 @@ class AgentRuntimePolicy:
     # C5: parallel execution of read-only tools (write tools remain serial).
     enable_parallel_readonly: bool = True
     parallel_readonly_limit: int = 4
+    # 1.3.0: hard retrieval quota + closing headroom guard (fixes 1.2.0 benchmark
+    # where runs burned the whole tool budget on retrieval without producing files).
+    hard_retrieval_quota: bool = True
+    retrieval_tool_cap: int = 0  # 0 = auto (max(4, max_tool_calls // 3))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -227,6 +231,8 @@ class AgentRuntimePolicy:
             parallel_readonly_limit=max(
                 1, int(getattr(config, "parallel_readonly_limit", 4) or 4)
             ),
+            hard_retrieval_quota=bool(getattr(config, "hard_retrieval_quota", True)),
+            retrieval_tool_cap=max(0, int(getattr(config, "retrieval_tool_cap", 0) or 0)),
         )
 
 
@@ -881,6 +887,29 @@ class NativeAgentRunner:
         if inv["status"] == "proposed":
             self.store.transition_tool_invocation(invocation_id, "ready")
         self.store.transition_tool_invocation(invocation_id, "executing")
+        # 1.3.0: hard retrieval quota — once exhausted (or tool budget nearly
+        # spent) refuse further retrieval calls without burning the failure
+        # budget and tell the model to switch to producing deliverables.
+        if self.policy.hard_retrieval_quota and inv["tool_name"] in _RETRIEVAL_TOOLS:
+            blocked = self._retrieval_block_reason(run_id, invocation_id)
+            if blocked:
+                msg = (
+                    f"检索配额已用尽（{blocked}）：{inv['tool_name']} 未执行。"
+                    "请立即停止检索并转入产出阶段：用已有来源落盘交付物"
+                    "（file_write/make_docx/make_pptx 等），补齐缺失章节与引用后再收尾。"
+                )
+                self.store.complete_tool_invocation(
+                    invocation_id, success=False, error=msg, fence_token=fence,
+                    tool_content=json.dumps(
+                        {"success": False, "quota_exhausted": True, "error": msg},
+                        ensure_ascii=False,
+                    ),
+                )
+                await self._emit("tool.completed", {
+                    "run_id": run_id, "invocation_id": invocation_id,
+                    "tool": inv["tool_name"], "success": False, "quota_exhausted": True,
+                })
+                return "denied"
         await self._emit("tool.started", {
             "run_id": run_id, "invocation_id": invocation_id, "tool": inv["tool_name"],
         })
@@ -1007,6 +1036,44 @@ class NativeAgentRunner:
         if "not found in registry" in str(result.error or ""):
             return "unknown_tool"
         return "failed"
+
+    def _retrieval_quota_cap(self) -> int:
+        explicit = int(getattr(self.policy, "retrieval_tool_cap", 0) or 0)
+        if explicit > 0:
+            return explicit
+        return max(4, max(1, int(self.policy.max_tool_calls or 1)) // 3)
+
+    def _retrieval_block_reason(self, run_id: str, exclude_invocation_id: str = "") -> str:
+        """1.3.0: 返回检索被硬性拦截的原因（空串=允许）。"""
+        try:
+            invocations = self.store.list_tool_invocations(run_id)
+        except Exception:  # noqa: BLE001
+            return ""
+        retrieval_used = sum(
+            1 for inv in invocations
+            if inv.get("invocation_id") != exclude_invocation_id
+            and str(inv.get("tool_name") or "") in _RETRIEVAL_TOOLS
+        )
+        cap = self._retrieval_quota_cap()
+        if retrieval_used >= cap:
+            return f"检索类工具已用 {retrieval_used}/{cap} 次"
+        max_tools = max(1, int(self.policy.max_tool_calls or 1))
+        reserve = max(2, min(6, max_tools // 10))
+        if len(invocations) >= max_tools - reserve:
+            return f"工具预算告急（已提交 {len(invocations)}/{max_tools} 次，保留 {reserve} 次用于产出）"
+        return ""
+
+    def _repair_headroom_ok(self, run_id: str) -> bool:
+        """1.3.0: 收尾修复护栏 — 轮次/工具预算见底时不再拦回修复，直接如实交付。"""
+        try:
+            events = self.store.get_events(run_id, limit=100000)
+            model_calls = sum(1 for e in events if e.get("type") == "model.response")
+            tool_calls = len(self.store.list_tool_invocations(run_id))
+        except Exception:  # noqa: BLE001
+            return True
+        max_iters = max(1, int(self.policy.max_iterations or 1))
+        max_tools = max(1, int(self.policy.max_tool_calls or 1))
+        return (max_iters - model_calls) > 2 and (max_tools - tool_calls) > 2
 
     def _is_parallel_safe(self, run_id: str, inv: dict[str, Any]) -> bool:
         """C5: 只读白名单 + 无需审批 + 并发开启 → 可与其他只读调用并发。"""
@@ -1479,7 +1546,11 @@ class NativeAgentRunner:
                 gaps = plan_gaps(
                     self._plan, workspace=str(self.context.get("workspace") or "")
                 )
-                if gaps and self._plan_repair_attempts < self.policy.plan_repair_limit:
+                if (
+                    gaps
+                    and self._plan_repair_attempts < self.policy.plan_repair_limit
+                    and self._repair_headroom_ok(run_id)
+                ):
                     self._plan_repair_attempts += 1
                     await self._set_phase(run_id, "verifying", "正在核对里程碑验收")
                     self._pending_nudges.append(
@@ -1506,6 +1577,7 @@ class NativeAgentRunner:
                     if (
                         not rubric_report.passed
                         and self._rubric_repair_attempts < self.policy.rubric_repair_limit
+                        and self._repair_headroom_ok(run_id)
                     ):
                         self._rubric_repair_attempts += 1
                         await self._set_phase(run_id, "verifying", "正在按质量 rubric 修复产物")
