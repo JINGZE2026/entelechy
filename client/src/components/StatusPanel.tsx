@@ -8,6 +8,7 @@ import FilesTab from "./workbench/FilesTab";
 import ChangesTab from "./workbench/ChangesTab";
 import TerminalTab from "./workbench/TerminalTab";
 import { getTraceHistory, type PermissionStatus, type TraceSummary } from "../api";
+import { t, tf, useLocale, localeTag, type StringKey } from "../i18n/strings";
 
 interface Props {
   config: ConfigResp | null;
@@ -45,13 +46,13 @@ const CAT_ICON: Record<string, string> = {
 export type WorkbenchTab = "monitor" | "artifacts" | "browser" | "files" | "changes" | "terminal";
 type Tab = WorkbenchTab;
 
-const WORKBENCH_TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "monitor", label: "任务监控", icon: "zap" },
-  { id: "artifacts", label: "产物", icon: "layers" },
-  { id: "browser", label: "网页", icon: "globe" },
-  { id: "files", label: "文件夹", icon: "folder" },
-  { id: "changes", label: "变更", icon: "code" },
-  { id: "terminal", label: "终端", icon: "terminal" },
+const WORKBENCH_TABS: { id: Tab; labelKey: StringKey; icon: string }[] = [
+  { id: "monitor", labelKey: "status.tab.monitor", icon: "zap" },
+  { id: "artifacts", labelKey: "status.tab.artifacts", icon: "layers" },
+  { id: "browser", labelKey: "status.tab.browser", icon: "globe" },
+  { id: "files", labelKey: "status.tab.files", icon: "folder" },
+  { id: "changes", labelKey: "status.tab.changes", icon: "code" },
+  { id: "terminal", labelKey: "status.tab.terminal", icon: "terminal" },
 ];
 
 export default function StatusPanel({
@@ -74,14 +75,16 @@ export default function StatusPanel({
   runSummary,
   onQuoteToChat,
 }: Props) {
+  useLocale();
   const [internalTab, setInternalTab] = useState<WorkbenchTab>("monitor");
   const tab = controlledTab ?? internalTab;
   const setTab = onTabChange ?? setInternalTab;
-  const phaseLabel: Record<string, string> = {
-    understanding: "理解", planning: "计划", authorization: "授权", executing: "执行",
-    verifying: "验证", delivering: "交付", completed: "已完成", failed: "失败",
-    paused: "已暂停", waiting: "等待审批", cancelled: "已取消", budget_exceeded: "预算暂停", unknown: "需核查",
+  const phaseKeys: Record<string, StringKey> = {
+    understanding: "status.phase.understanding", planning: "status.phase.planning", authorization: "status.phase.authorization", executing: "status.phase.executing",
+    verifying: "status.phase.verifying", delivering: "status.phase.delivering", completed: "status.phase.completed", failed: "status.phase.failed",
+    paused: "status.phase.paused", waiting: "status.phase.waiting", cancelled: "status.phase.cancelled", budget_exceeded: "status.phase.budgetExceeded", unknown: "status.phase.unknown",
   };
+  const phaseLabel = (phase?: string): string => (phase && phaseKeys[phase] ? t(phaseKeys[phase]) : "");
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [traceTotal, setTraceTotal] = useState(0);
   const [expandedTraceId, setExpandedTraceId] = useState<string | null>(null);
@@ -100,11 +103,12 @@ export default function StatusPanel({
 
   const trace = traces[0] || null;
 
-  const permissionActionLabel: Record<string, string> = {
-    file_read: "读取文件", file_write: "写入文件", file_delete: "删除文件",
-    command_exec: "执行命令", code_exec: "执行代码", web_search: "网页搜索",
-    web_fetch: "读取网页", tool_call: "调用工具",
+  const permissionActionKeys: Record<string, StringKey> = {
+    file_read: "status.action.fileRead", file_write: "status.action.fileWrite", file_delete: "status.action.fileDelete",
+    command_exec: "status.action.commandExec", code_exec: "status.action.codeExec", web_search: "status.action.webSearch",
+    web_fetch: "status.action.webFetch", tool_call: "status.action.toolCall",
   };
+  const permissionActionLabel = (action: string): string => (permissionActionKeys[action] ? t(permissionActionKeys[action]) : action);
 
   const byCat = useMemo(() => {
     const m = new Map<string, ToolInfo[]>();
@@ -129,16 +133,16 @@ export default function StatusPanel({
       <div className="inspector__head">
         <div>
           <div className="inspector__eyebrow">WORKBENCH</div>
-          <div className="inspector__title">成果工作台</div>
+          <div className="inspector__title">{t("status.title")}</div>
         </div>
         <div className="inspector__actions">
-          <span className="inspector__live"><i /> 实时</span>
-          <button type="button" className="inspector__close" onClick={onClose} aria-label="收起工作台" title="收起工作台">
+          <span className="inspector__live"><i /> {t("status.live")}</span>
+          <button type="button" className="inspector__close" onClick={onClose} aria-label={t("status.collapse")} title={t("status.collapse")}>
             <Icon name="panelRight" size={15} />
           </button>
         </div>
       </div>
-      <div className="tabs" role="tablist" aria-label="成果工作台视图">
+      <div className="tabs" role="tablist" aria-label={t("status.tabsAria")}>
         {WORKBENCH_TABS.map((item) => (
           <button
             type="button"
@@ -148,7 +152,7 @@ export default function StatusPanel({
             className={`tab ${tab === item.id ? "active" : ""}`}
             onClick={() => setTab(item.id)}
           >
-            <Icon name={item.icon} size={13} /> {item.label}
+            <Icon name={item.icon} size={13} /> {t(item.labelKey)}
           </button>
         ))}
       </div>
@@ -157,94 +161,98 @@ export default function StatusPanel({
         {!config && (
           <div className="inspector__offline" role="status">
             <div className="inspector__offline-icon"><Icon name="refresh" size={16} /></div>
-            <div className="inspector__offline-title">等待服务连接</div>
-            <div className="inspector__offline-copy">检查本地服务状态后重试</div>
+            <div className="inspector__offline-title">{t("status.offline.title")}</div>
+            <div className="inspector__offline-copy">{t("status.offline.copy")}</div>
             <button type="button" className="inspector__offline-action" onClick={onReconnect}>
               <Icon name="refresh" size={13} />
-              重新连接
+              {t("status.offline.reconnect")}
             </button>
           </div>
         )}
         {tab === "monitor" && (
           <>
             {runSummary && (
-              <div className="monitor-summary" aria-label="当前任务摘要">
+              <div className="monitor-summary" aria-label={t("status.summary.aria")}>
                 <div className="monitor-summary__head">
-                  <span className="monitor-summary__title"><Icon name="zap" size={13} /> 当前任务</span>
+                  <span className="monitor-summary__title"><Icon name="zap" size={13} /> {t("status.summary.current")}</span>
                   <span className={`monitor-summary__state${runSummary.busy ? " is-run" : ""}`}>
-                    {runSummary.busy ? `执行中${runSummary.phase ? ` · ${phaseLabel[runSummary.phase] || runSummary.phase}` : ""}` : "空闲"}
+                    {runSummary.busy
+                      ? (runSummary.phase
+                          ? tf("status.summary.runningPhase", { phase: phaseLabel(runSummary.phase) || runSummary.phase })
+                          : t("status.summary.running"))
+                      : t("status.summary.idle")}
                   </span>
                 </div>
                 <div className="monitor-summary__stats">
-                  <div><b>{runSummary.turns}</b><span>对话轮次</span></div>
-                  <div><b>{runSummary.tools}</b><span>工具调用</span></div>
-                  <div><b>{runSummary.pending}</b><span>待审批</span></div>
-                  <div><b>{phaseLabel[runSummary.phase || ""] || "—"}</b><span>当前阶段</span></div>
+                  <div><b>{runSummary.turns}</b><span>{t("status.stat.turns")}</span></div>
+                  <div><b>{runSummary.tools}</b><span>{t("status.stat.toolCalls")}</span></div>
+                  <div><b>{runSummary.pending}</b><span>{t("status.stat.pending")}</span></div>
+                  <div><b>{phaseLabel(runSummary.phase) || "—"}</b><span>{t("status.stat.phase")}</span></div>
                 </div>
                 {runSummary.activeRunId && <div className="monitor-summary__run">Run · {runSummary.activeRunId.slice(0, 14)}</div>}
               </div>
             )}
             <div className="insp-section">
-              <div className="insp-h"><Icon name="zap" size={13} /> 运行配置</div>
+              <div className="insp-h"><Icon name="zap" size={13} /> {t("status.section.runtime")}</div>
               {config ? (
                 <>
                   <div className="kv"><span className="kv__k">Provider</span><span className="kv__v accent">{config.llm.provider}</span></div>
                   <div className="kv"><span className="kv__k">Model</span><span className="kv__v accent">{config.llm.model}</span></div>
                   <div className="kv"><span className="kv__k">Base URL</span><span className="kv__v">{config.llm.base_url}</span></div>
                   <div className="kv"><span className="kv__k">Max Tokens</span><span className="kv__v">{config.llm.max_tokens}</span></div>
-                  <div className="kv"><span className="kv__k">温度</span><span className="kv__v">{config.llm.temperature}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.runtime.temperature")}</span><span className="kv__v">{config.llm.temperature}</span></div>
                 </>
-              ) : <div className="empty-insp">（未连接后端）</div>}
+              ) : <div className="empty-insp">{t("status.notConnected")}</div>}
             </div>
 
             <div className="insp-section insp-permissions">
-              <div className="insp-h"><Icon name="shield" size={13} /> 权限边界</div>
+              <div className="insp-h"><Icon name="shield" size={13} /> {t("status.section.permissions")}</div>
               {permission ? (
                 <>
                   <label className="permission-mode">
-                    <span>执行模式</span>
+                    <span>{t("status.perm.mode")}</span>
                     <select value={permission.mode} onChange={(e) => onPermissionModeChange(e.target.value as PermissionStatus["mode"])}>
-                      <option value="suggest">每次确认</option>
-                      <option value="auto_edit">自动编辑</option>
-                      <option value="full_auto">全自动</option>
-                      <option value="plan">仅规划</option>
+                      <option value="suggest">{t("status.perm.mode.suggest")}</option>
+                      <option value="auto_edit">{t("status.perm.mode.autoEdit")}</option>
+                      <option value="full_auto">{t("status.perm.mode.fullAuto")}</option>
+                      <option value="plan">{t("status.perm.mode.plan")}</option>
                     </select>
                   </label>
-                  <div className="kv"><span className="kv__k">已拦截</span><span className="kv__v">{permission.denied_count}</span></div>
-                  <div className="kv"><span className="kv__k">已批准</span><span className="kv__v">{permission.approved_count}</span></div>
-                  <div className="kv"><span className="kv__k">策略规则</span><span className="kv__v">{permission.rules_count}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.perm.denied")}</span><span className="kv__v">{permission.denied_count}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.perm.approved")}</span><span className="kv__v">{permission.approved_count}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.perm.rules")}</span><span className="kv__v">{permission.rules_count}</span></div>
                   <div className="permission-audit__head">
-                    <span>最近决策</span><span>{permission.audit_count} 条记录</span>
+                    <span>{t("status.perm.recent")}</span><span>{tf("status.perm.records", { count: permission.audit_count })}</span>
                   </div>
                   {permission.recent_audit?.length ? (
-                    <div className="permission-audit" aria-label="最近权限决策">
+                    <div className="permission-audit" aria-label={t("status.perm.auditAria")}>
                       {permission.recent_audit.slice(0, 4).map((entry, index) => (
                         <div className="permission-audit__item" key={`${entry.timestamp}-${index}`}>
                           <span className={`permission-audit__dot${entry.allowed ? " is-allowed" : " is-denied"}`} aria-hidden />
-                          <span className="permission-audit__action">{permissionActionLabel[entry.action] || entry.action}</span>
+                          <span className="permission-audit__action">{permissionActionLabel(entry.action)}</span>
                           <span className="permission-audit__target" title={entry.target}>{entry.target || "—"}</span>
                         </div>
                       ))}
                     </div>
-                  ) : <div className="permission-audit__empty">尚无权限决策记录</div>}
+                  ) : <div className="permission-audit__empty">{t("status.perm.empty")}</div>}
                 </>
-              ) : <div className="empty-insp">（未连接后端）</div>}
+              ) : <div className="empty-insp">{t("status.notConnected")}</div>}
             </div>
 
             <div className="insp-section insp-trace">
-              <div className="insp-h"><Icon name="zap" size={13} /> 运行观测 <span className="trace-count">历史 {traceTotal}</span></div>
+              <div className="insp-h"><Icon name="zap" size={13} /> {t("status.section.observe")} <span className="trace-count">{tf("status.observe.history", { count: traceTotal })}</span></div>
               {trace ? (
                 <>
-                  <div className="kv"><span className="kv__k">最近任务</span><span className="kv__v">{trace.session_id.slice(0, 14)}</span></div>
-                  <div className="kv"><span className="kv__k">耗时</span><span className="kv__v accent">{trace.total_duration_ms == null ? "—" : `${Math.round(trace.total_duration_ms)} ms`}</span></div>
-                  <div className="kv"><span className="kv__k">工具调用</span><span className="kv__v">{trace.tool_calls} · 事件 {trace.event_count}</span></div>
-                  <div className="kv"><span className="kv__k">异常 span</span><span className={`kv__v${trace.errors ? " danger" : ""}`}>{trace.errors}</span></div>
-                  <div className="trace-history" aria-label="最近运行历史">
-                    <div className="trace-history__head"><span>最近运行</span><span>会话 / 耗时</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.observe.recentTask")}</span><span className="kv__v">{trace.session_id.slice(0, 14)}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.observe.duration")}</span><span className="kv__v accent">{trace.total_duration_ms == null ? "—" : `${Math.round(trace.total_duration_ms)} ms`}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.stat.toolCalls")}</span><span className="kv__v">{tf("status.observe.toolEvents", { calls: trace.tool_calls, events: trace.event_count })}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.observe.errorSpans")}</span><span className={`kv__v${trace.errors ? " danger" : ""}`}>{trace.errors}</span></div>
+                  <div className="trace-history" aria-label={t("status.runs.aria")}>
+                    <div className="trace-history__head"><span>{t("status.runs.recent")}</span><span>{t("status.runs.cols")}</span></div>
                     {traces.map((item) => {
                       const failed = item.errors > 0;
                       const time = new Date(item.recorded_at * 1000);
-                      const timeLabel = Number.isNaN(time.getTime()) ? "—" : time.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                      const timeLabel = Number.isNaN(time.getTime()) ? "—" : time.toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
                       const duration = item.total_duration_ms == null ? "—" : `${Math.round(item.total_duration_ms)} ms`;
                       return (
                         <button
@@ -252,11 +260,11 @@ export default function StatusPanel({
                           className={`trace-history__item${expandedTraceId === item.trace_id ? " is-expanded" : ""}`}
                           key={`${item.trace_id}-${item.recorded_at}`}
                           onClick={() => setExpandedTraceId((current) => current === item.trace_id ? null : item.trace_id)}
-                          title="展开运行详情"
+                          title={t("status.runs.expandDetail")}
                         >
                           <span className={`trace-history__dot${failed ? " is-error" : ""}`} aria-hidden />
                           <span className="trace-history__session" title={item.session_id}>{item.session_id.slice(0, 12)}</span>
-                          <span className="trace-history__metrics"><span>{duration}</span><span>{item.tool_calls} 工具</span><span>{failed ? "异常" : "完成"}</span></span>
+                          <span className="trace-history__metrics"><span>{duration}</span><span>{tf("status.runs.tools", { count: item.tool_calls })}</span><span>{failed ? t("status.runs.failed") : t("status.runs.done")}</span></span>
                           <span className="trace-history__time">{timeLabel}</span>
                           {expandedTraceId === item.trace_id && (
                             <span className="trace-history__detail">
@@ -264,9 +272,9 @@ export default function StatusPanel({
                                 <span className="trace-history__span" key={`${span.name}-${index}`}>
                                   <span className={`trace-history__span-dot${span.status === "ok" ? "" : " is-error"}`} />
                                   <span className="trace-history__span-name">{span.name}</span>
-                                  <span className="trace-history__span-meta">{span.duration_ms == null ? "—" : `${Math.round(span.duration_ms)} ms`} · {span.event_count} 事件</span>
+                                  <span className="trace-history__span-meta">{tf("status.runs.spanMeta", { duration: span.duration_ms == null ? "—" : `${Math.round(span.duration_ms)} ms`, events: span.event_count })}</span>
                                 </span>
-                              )) : <span className="trace-history__empty">此记录没有可展开的 span 摘要</span>}
+                              )) : <span className="trace-history__empty">{t("status.runs.noSpans")}</span>}
                             </span>
                           )}
                         </button>
@@ -274,46 +282,46 @@ export default function StatusPanel({
                     })}
                   </div>
                 </>
-              ) : <div className="empty-insp">尚无运行记录</div>}
+              ) : <div className="empty-insp">{t("status.runs.empty")}</div>}
             </div>
 
             <div className="insp-section">
-              <div className="insp-h"><Icon name="sparkles" size={13} /> 能力概览</div>
+              <div className="insp-h"><Icon name="sparkles" size={13} /> {t("status.section.capabilities")}</div>
               <div className="stat-grid">
-                <div className="stat"><div className="stat__v">{tools.length}</div><div className="stat__l">已注册工具</div></div>
-                <div className="stat"><div className="stat__v">{skills.length}</div><div className="stat__l">进化技能</div></div>
-                <div className="stat"><div className="stat__v">{byCat.length}</div><div className="stat__l">工具分类</div></div>
-                <div className="stat"><div className="stat__v">{cost ? fmtTokens(cost.total_tokens) : "—"}</div><div className="stat__l">累计 Token</div></div>
+                <div className="stat"><div className="stat__v">{tools.length}</div><div className="stat__l">{t("status.cap.tools")}</div></div>
+                <div className="stat"><div className="stat__v">{skills.length}</div><div className="stat__l">{t("status.cap.skills")}</div></div>
+                <div className="stat"><div className="stat__v">{byCat.length}</div><div className="stat__l">{t("status.cap.categories")}</div></div>
+                <div className="stat"><div className="stat__v">{cost ? fmtTokens(cost.total_tokens) : "—"}</div><div className="stat__l">{t("status.cap.totalTokens")}</div></div>
               </div>
               {bySource.length > 0 && (
-                <div className="tool-source-summary" aria-label="工具来源">
+                <div className="tool-source-summary" aria-label={t("status.cap.sourcesAria")}>
                   {bySource.map(([source, count]) => <span className="chip" key={source}>{source} · {count}</span>)}
                 </div>
               )}
               {cost && (
                 <div className="kv" style={{ marginTop: 8 }}>
-                  <span className="kv__k">预估费用</span>
+                  <span className="kv__k">{t("status.cap.estCost")}</span>
                   <span className="kv__v accent">{fmtMoney(cost.total_cost_usd)}</span>
                 </div>
               )}
             </div>
 
             <div className="insp-section">
-              <div className="insp-h"><Icon name="layers" size={13} /> 记忆与进化</div>
+              <div className="insp-h"><Icon name="layers" size={13} /> {t("status.section.memory")}</div>
               {config ? (
                 <>
-                  <div className="kv"><span className="kv__k">工作窗口</span><span className="kv__v">{String(config.memory.working_window ?? "—")}</span></div>
-                  <div className="kv"><span className="kv__k">召回 Top-K</span><span className="kv__v">{String(config.memory.recall_top_k ?? "—")}</span></div>
-                  <div className="kv"><span className="kv__k">复杂度阈值</span><span className="kv__v">{String(config.evolution.complexity_threshold ?? "—")}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.mem.workingWindow")}</span><span className="kv__v">{String(config.memory.working_window ?? "—")}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.mem.recallTopK")}</span><span className="kv__v">{String(config.memory.recall_top_k ?? "—")}</span></div>
+                  <div className="kv"><span className="kv__k">{t("status.mem.complexity")}</span><span className="kv__v">{String(config.evolution.complexity_threshold ?? "—")}</span></div>
                 </>
-              ) : <div className="empty-insp">（未连接后端）</div>}
+              ) : <div className="empty-insp">{t("status.notConnected")}</div>}
             </div>
 
             {/* tool inventory (collapsed) */}
             <details className="insp-fold">
-              <summary><Icon name="tool" size={12} /> 工具清单 <span className="badge">{tools.length}</span></summary>
+              <summary><Icon name="tool" size={12} /> {t("status.tools.title")} <span className="badge">{tools.length}</span></summary>
               <div className="insp-fold-body">
-                {byCat.length === 0 && <div className="empty-insp">（未连接后端）</div>}
+                {byCat.length === 0 && <div className="empty-insp">{t("status.notConnected")}</div>}
                 {byCat.map(([cat, list]) => (
                   <div className="cat" key={cat}>
                     <div className="cat__h">
@@ -321,10 +329,10 @@ export default function StatusPanel({
                       {cat}
                       <span className="cat__count">{list.length}</span>
                     </div>
-                    {list.slice(0, 30).map((t) => (
-                      <div className="tool-item" key={t.name} title={t.description}>
-                        {t.name}
-                        {t.requires_confirm && <span className="req" title="需确认" />}
+                    {list.slice(0, 30).map((tool) => (
+                      <div className="tool-item" key={tool.name} title={tool.description}>
+                        {tool.name}
+                        {tool.requires_confirm && <span className="req" title={t("status.tools.requiresConfirm")} />}
                       </div>
                     ))}
                   </div>
@@ -334,14 +342,14 @@ export default function StatusPanel({
 
             {/* skills (collapsed) */}
             <details className="insp-fold">
-              <summary><Icon name="sparkles" size={12} /> 进化技能 <span className="badge">{skills.length}</span></summary>
+              <summary><Icon name="sparkles" size={12} /> {t("status.cap.skills")} <span className="badge">{skills.length}</span></summary>
               <div className="insp-fold-body">
-                {skills.length === 0 && <div className="empty-insp">（暂无技能 / 未连接）</div>}
+                {skills.length === 0 && <div className="empty-insp">{t("status.skills.empty")}</div>}
                 {skills.slice(0, 30).map((s) => (
                   <div className="skill" key={s.name}>
                     <div>
                       <div className="skill__name">{s.name}</div>
-                      <div className="skill__meta">v{s.version} · 使用 {s.use_count} 次</div>
+                      <div className="skill__meta">{tf("status.skills.meta", { version: s.version, count: s.use_count })}</div>
                       <div className="meter"><i style={{ width: `${Math.round(s.success_rate * 100)}%` }} /></div>
                     </div>
                     <div className="skill__rate">{Math.round(s.success_rate * 100)}%</div>
@@ -352,16 +360,16 @@ export default function StatusPanel({
 
             {/* cost (collapsed) */}
             <details className="insp-fold">
-              <summary><Icon name="coin" size={12} /> Token 与费用</summary>
+              <summary><Icon name="coin" size={12} /> {t("status.cost.title")}</summary>
               <div className="insp-fold-body">
                 {cost ? (
                   <>
                     <div className="stat-grid">
-                      <div className="stat"><div className="stat__v">{cost.total_calls}</div><div className="stat__l">调用次数</div></div>
-                      <div className="stat"><div className="stat__v">{fmtTokens(cost.total_prompt_tokens)}</div><div className="stat__l">输入 Token</div></div>
-                      <div className="stat"><div className="stat__v">{fmtTokens(cost.total_completion_tokens)}</div><div className="stat__l">输出 Token</div></div>
+                      <div className="stat"><div className="stat__v">{cost.total_calls}</div><div className="stat__l">{t("status.cost.calls")}</div></div>
+                      <div className="stat"><div className="stat__v">{fmtTokens(cost.total_prompt_tokens)}</div><div className="stat__l">{t("status.cost.input")}</div></div>
+                      <div className="stat"><div className="stat__v">{fmtTokens(cost.total_completion_tokens)}</div><div className="stat__l">{t("status.cost.output")}</div></div>
                     </div>
-                    <div className="insp-h" style={{ marginTop: 12 }}><Icon name="layers" size={13} /> 按模型</div>
+                    <div className="insp-h" style={{ marginTop: 12 }}><Icon name="layers" size={13} /> {t("status.cost.byModel")}</div>
                     {Object.entries(cost.by_model || {}).slice(0, 8).map(([m, v]: any) => (
                       <div className="kv" key={m}>
                         <span className="kv__k">{m}</span>
@@ -369,7 +377,7 @@ export default function StatusPanel({
                       </div>
                     ))}
                   </>
-                ) : <div className="empty-insp">（未连接后端）</div>}
+                ) : <div className="empty-insp">{t("status.notConnected")}</div>}
               </div>
             </details>
           </>

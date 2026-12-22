@@ -68,11 +68,20 @@ class TestPhase1Shell:
 
     def test_right_workbench_tabs_and_empty_states(self):
         status = _read(SRC / "components" / "StatusPanel.tsx")
-        for label in ("任务监控", "产物", "网页", "文件夹", "变更", "终端"):
-            assert f'label: "{label}"' in status, label
+        strings = _read(SRC / "i18n" / "strings.ts")
+        for key, label in (
+            ("status.tab.monitor", "任务监控"),
+            ("status.tab.artifacts", "产物"),
+            ("status.tab.browser", "网页"),
+            ("status.tab.files", "文件夹"),
+            ("status.tab.changes", "变更"),
+            ("status.tab.terminal", "终端"),
+        ):
+            assert f'labelKey: "{key}"' in status, key
+            assert f'"{key}": "{label}"' in strings, key
         assert 'import TerminalTab from "./workbench/TerminalTab"' in status
         assert "<TerminalTab folder={folder} />" in status
-        assert "成果工作台" in status
+        assert 't("status.title")' in status and '"status.title": "成果工作台"' in strings
         assert '<InspectorBrowser toast={toast} sessionId={sessionId} request={browserRequest} />' in status
         for icon in ("layers", "globe", "folder", "code", "terminal"):
             assert f'icon: "{icon}"' in status

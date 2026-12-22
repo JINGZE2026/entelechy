@@ -2,6 +2,13 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.0.3] - 2026-12-22
+### i18n 第四批：成果工作台（StatusPanel）全量迁移
+- **StatusPanel 文案全面双语化**：`client/src/components/StatusPanel.tsx` 迁移到 `strings.ts`，新增 **95 个** `status.*` 键（zh-CN/en-US 类型保齐，zh 文案逐字不变）：工作台标题/实时/收起、六个页签（任务监控/产物/网页/文件夹/变更/终端）、离线态、当前任务摘要（执行中/空闲/阶段）、运行配置与温度、权限边界（执行模式 4 档/已拦截/已批准/策略规则/最近决策/审计动作）、运行观测（历史/最近任务/耗时/工具调用/异常 span/运行历史与 span 详情）、能力概览、记忆与进化、工具清单/进化技能/Token 与费用折叠区。
+- **键路映射与区域化**：`WORKBENCH_TABS` 改为 `labelKey` 渲染时解析；阶段 13 项与权限动作 8 项改为 `StringKey` 映射表 + `t()`；运行历史时间改为 `toLocaleTimeString(localeTag(), …)` 随语言切换；组件内 `useLocale()` 驱动即时重渲染。仅保留后端工具分类名（`CAT_ICON`）作为查找键。
+- **测试**：新增 `tests/test_w57_status_i18n.py` 5 项（i18n helper/键引用、无硬编码 UI 文案仅剩分类键、页签键与字典、阶段/动作键映射、95 键中英完整）；`tests/test_w23`/`test_w24` 的 StatusPanel 文案断言改为「组件 key 引用 + 字典值」双查。
+- **验证**：Vitest 14 文件 49 用例、typecheck、ESLint 0 errors / 0 warnings、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`（三界面 0 违规）、`VISUAL_BASELINE_PASS`（diff 0.0000）；后端全量 pytest 通过；`release.sh --version 1.0.3` 成功并安装。
+
 ## [1.0.2] - 2026-12-22
 ### 质量门禁收尾（axe 自动化 / i18n 批次 / lint 清零 / 仓库卫生）
 - **axe 可访问性自动化门禁**：新增 `client/e2e/a11y_axe.py`（Playwright + `axe-core` WCAG 2.0/2.1 A+AA，复用 `MockBackend` 与静态构建产物，覆盖浅色聊天、深色聊天、浅色终端工作台三个界面；`serious/critical` 违规以 `A11Y_AXE_FAIL` 失败，通过输出 `A11Y_AXE_PASS`）；`client/package.json` 新增 devDependency `axe-core` 与 `a11y:axe` 脚本；CI `client` job 在 build 后执行 axe 审计。

@@ -78,7 +78,10 @@ class TestBrowserAndMonitorSync:
         assert "tab?: WorkbenchTab;" in status and "onTabChange?: (tab: WorkbenchTab) => void;" in status
         assert "browserRequest?: { url: string; nonce: number } | null;" in status
         assert "runSummary?:" in status and "monitor-summary" in status
-        assert "当前任务" in status and "待审批" in status
+        strings = _read(SRC / "i18n" / "strings.ts")
+        assert 't("status.summary.current")' in status and 't("status.stat.pending")' in status
+        assert '"status.summary.current": "当前任务"' in strings
+        assert '"status.stat.pending": "待审批"' in strings
         assert "<InspectorBrowser toast={toast} sessionId={sessionId} request={browserRequest} />" in status
         app = _read(SRC / "App.tsx")
         assert "const runSummary = {" in app
