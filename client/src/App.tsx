@@ -36,6 +36,9 @@ import type {
   Turn,
 } from "./types";
 
+// Deep-research intent: explicit phrases or the suggestion card (`research:`).
+const RESEARCH_RE = /深度研究|深度调研|调研报告|研究报告|研究一下|做个?研究|research/i;
+
 // Heavy panels are code-split and loaded on demand.
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 const ResearchOutlineModal = lazy(() => import("./components/ResearchOutlineModal"));
@@ -195,7 +198,6 @@ function Shell() {
     let unsub: (() => void) | undefined;
     let resolved = false;
     let interval: any;
-    let giveUp: any;
 
     const adopt = (url: string) => {
       if (resolved) return;
@@ -243,7 +245,7 @@ function Shell() {
       }
     })();
 
-    giveUp = setTimeout(() => {
+    const giveUp = setTimeout(() => {
       if (!resolved) {
         resolved = true;
         setConnError(tr("app.backend.timeout"));
@@ -844,9 +846,6 @@ function Shell() {
     [busy, activeId, refreshSessions, refreshCheckpoints, refreshStatus]
   );
 
-  // Deep-research intent: explicit phrases or the suggestion card (`research:`).
-  const RESEARCH_RE = /深度研究|深度调研|调研报告|研究报告|研究一下|做个?研究|research/i;
-
   // --- Background tasks (parallel sub-agents, non-blocking) -----------------
   const [bgTasks, setBgTasks] = useState<Record<string, { task: BackgroundTask; events: BackgroundTaskEvent[] }>>({});
   const bgStreamsRef = useRef(new Set<string>());
@@ -1027,7 +1026,7 @@ function Shell() {
         void refreshPendingApprovals();
       }
     },
-    [busy, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runResearch, runBackgroundTask]
+    [busy, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runBackgroundTask]
   );
 
   const stop = useCallback(() => {

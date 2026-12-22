@@ -143,7 +143,6 @@ export default function Sidebar({
             className={`sidebar__nav-btn${view === "automations" ? " is-active" : ""}`}
             onClick={() => onView("automations")}
             title={tr("sidebar.nav.automations")}
-            aria-label={tr("sidebar.nav.automations")}
           >
             <Icon name="automation" size={15} />
             <span>{tr("sidebar.nav2.automations")}</span>
@@ -153,7 +152,6 @@ export default function Sidebar({
             className={`sidebar__nav-btn${view === "skills" ? " is-active" : ""}`}
             onClick={() => onView("skills")}
             title={tr("sidebar.nav.skills")}
-            aria-label={tr("sidebar.nav.skills")}
           >
             <Icon name="capability" size={15} />
             <span>{tr("sidebar.nav2.capabilities")}</span>

@@ -1,5 +1,7 @@
 // C6: slim bottom bar with live cost / context / progress metrics from
 // `metrics` SSE events (run.progress + run.context_compressed).
+import { t, tf, useLocale } from "../i18n/strings";
+
 export interface RunMetrics {
   iteration?: number;
   inputTokens?: number;
@@ -26,21 +28,25 @@ function fmtElapsed(s?: number): string {
 }
 
 export default function RunMetricsBar({ metrics, busy }: { metrics: RunMetrics | null; busy: boolean }) {
+  useLocale();
   if (!metrics || (metrics.totalTokens == null && metrics.elapsedS == null && !metrics.compressions)) {
     return null;
   }
   return (
-    <div className="run-metrics" role="status" aria-label="运行指标">
+    <div className="run-metrics" role="status" aria-label={t("metrics.aria")}>
       <span className="run-metrics__dot" data-busy={busy ? "1" : "0"} aria-hidden="true" />
-      <span className="run-metrics__item">第 {metrics.iteration ?? 0} 轮</span>
+      <span className="run-metrics__item">{tf("metrics.round", { n: metrics.iteration ?? 0 })}</span>
       <span className="run-metrics__item">
-        上下文 {fmtTokens(metrics.inputTokens)} · 生成 {fmtTokens(metrics.outputTokens)} · 合计{" "}
-        {fmtTokens(metrics.totalTokens)} tokens
+        {tf("metrics.tokens", {
+          input: fmtTokens(metrics.inputTokens),
+          output: fmtTokens(metrics.outputTokens),
+          total: fmtTokens(metrics.totalTokens),
+        })}
       </span>
-      <span className="run-metrics__item">费用 ${(metrics.costUsd ?? 0).toFixed(4)}</span>
-      <span className="run-metrics__item">耗时 {fmtElapsed(metrics.elapsedS)}</span>
+      <span className="run-metrics__item">{tf("metrics.cost", { cost: (metrics.costUsd ?? 0).toFixed(4) })}</span>
+      <span className="run-metrics__item">{tf("metrics.elapsed", { elapsed: fmtElapsed(metrics.elapsedS) })}</span>
       {metrics.compressions ? (
-        <span className="run-metrics__item">上下文已压缩 {metrics.compressions} 次</span>
+        <span className="run-metrics__item">{tf("metrics.compressed", { count: metrics.compressions })}</span>
       ) : null}
     </div>
   );

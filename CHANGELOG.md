@@ -2,6 +2,16 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.0.2] - 2026-12-22
+### 质量门禁收尾（axe 自动化 / i18n 批次 / lint 清零 / 仓库卫生）
+- **axe 可访问性自动化门禁**：新增 `client/e2e/a11y_axe.py`（Playwright + `axe-core` WCAG 2.0/2.1 A+AA，复用 `MockBackend` 与静态构建产物，覆盖浅色聊天、深色聊天、浅色终端工作台三个界面；`serious/critical` 违规以 `A11Y_AXE_FAIL` 失败，通过输出 `A11Y_AXE_PASS`）；`client/package.json` 新增 devDependency `axe-core` 与 `a11y:axe` 脚本；CI `client` job 在 build 后执行 axe 审计。
+- **首轮 axe 违规修复**：`10-paper.css` 调整暗色主按钮 `kbd` 对比度（`--primary-btn-muted` `#6f5d38` → `#3d3117`，对比度 2.73 → >5:1）与 `.side-empty__s` 透明度（0.85 → 1，4.14 → >4.5:1）；`Sidebar.tsx` 移除「自动化 / 能力」两枚按钮与可见文案不一致的 `aria-label`（保留 `title`），修复 `label-content-name-mismatch`。三界面 axe 审计 0 违规。
+- **前端 i18n 第三批**：`RunMetricsBar`、`ResearchOutlineModal`、`ResearchCard` 全量迁移到 `strings.ts`（新增 41 个 zh-CN/en-US 键，zh 文案逐字不变）；`tests/test_w44`/`test_w45` 断言改为「组件 key 引用 + 字典值」双查。
+- **ESLint 警告清零（6→0）**：`App.tsx` `giveUp` 改 `const`、`RESEARCH_RE` 提升到模块作用域并移除 `send` 多余的 `runResearch` 依赖；`ChatPanel.tsx` 移除未使用的 `getApiBase` 导入；`EvolutionPanel.tsx` 用 `memoryQueryRef` 避免切页搜索依赖漂移；`InspectorBrowser.tsx` 补全 `toast` 依赖并用 `activeIdForNav/activeUrlForNav` 固定导航副作用。
+- **视觉基线刷新**：`client/e2e/visual-baseline/{chat-light,workbench-dark,terminal-light}.png` 重新生成，匹配 0.9.37 纸面工坊当前界面（原基线停留在 0.9.36，diff 约 9.5%–20.9%）；复验三项 diff 0.0000。
+- **仓库与安全卫生**：`benchmarks/judge_gate_experiment.py` 移除硬编码 DeepSeek 密钥，改为读取环境变量 `DEEPSEEK_API_KEY`（缺失时明确报错）；`.gitignore` 忽略 `client/src-tauri/backend.bak*/`（约 2.4GB 历史后端备份）、`benchmarks/task_suite/out*`、`benchmarks/industry/cache/`、`*.bak`；全部工作区历史源码按域分成 8 个基线提交落到 `main`。
+- **基线与验证**：后端全量 pytest **1846 passed / 2 skipped**（此前记录的 8 项 shell/seatbelt/git 沙箱失败在当前环境未复现，无需修复）；前端 Vitest 14 文件 49 用例、typecheck、ESLint 0 errors / 0 warnings、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`；新增 `tests/test_w56_quality_gate.py` 6 项。
+
 ## [1.0.1] - 2026-12-22
 ### 发布完整性修复（内嵌前端版本对齐 / 命令面板焦点框 / 暗色品牌字标）
 - **打包顺序修复（`scripts/release.sh`）**：将 `npm run build` 从测试分支移出，固定为冻结 sidecar 前的独立步骤，确保 `client/dist` 与 `TARGET_VERSION` 一致后再打包进 sidecar（修复 1.0.0 安装包内嵌 0.9.50 前端：侧栏显示 v0.9.50、C6 `RunMetricsBar` 缺失）；安装校验新增「App 内嵌前端 bundle 必须包含 `"$TARGET_VERSION"`」断言，避免再次误发旧前端。

@@ -110,4 +110,6 @@ class TestClaimSupport:
         src = (Path(__file__).resolve().parents[1] / "entelechy/research/deep_research.py").read_text(encoding="utf-8")
         assert 'citation_audit["claim_support"] = claim_support' in src
         card = (Path(__file__).resolve().parents[1] / "client/src/components/ResearchCard.tsx").read_text(encoding="utf-8")
-        assert "观点支持" in card
+        strings = (Path(__file__).resolve().parents[1] / "client/src/i18n/strings.ts").read_text(encoding="utf-8")
+        assert 'tf("research.badge.support"' in card
+        assert '"research.badge.support": "观点支持 {supported}/{checked}"' in strings

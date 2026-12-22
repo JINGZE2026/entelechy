@@ -202,7 +202,7 @@ export default function InspectorBrowser({
     setTabs((prev) => [...prev, nt]);
     setActiveId(nt.id);
     setUrlInput(full);
-  }, [request?.nonce, request?.url]);
+  }, [request?.nonce, request?.url, toast]);
 
   useEffect(() => {
     try {
@@ -339,16 +339,18 @@ export default function InspectorBrowser({
   }, [bounds, native]);
 
   // Navigate the native webview whenever the active tab (or its URL) changes.
+  const activeIdForNav = active?.id;
+  const activeUrlForNav = active?.url;
   useEffect(() => {
-    if (!native || !active) return;
+    if (!native || !activeIdForNav) return;
     setLoading(true);
-    tauriInvoke("navigate_browser", { url: active.url || "about:blank" }).catch((err) => {
+    tauriInvoke("navigate_browser", { url: activeUrlForNav || "about:blank" }).catch((err) => {
       logIgnored("navigate_browser", err);
       setLoading(false);
     });
     const safety = setTimeout(() => setLoading(false), 1200);
     return () => clearTimeout(safety);
-  }, [native, active?.id, active?.url]);
+  }, [native, activeIdForNav, activeUrlForNav]);
 
   const updateActive = (fn: (tab: BrowserTab) => BrowserTab) => {
     if (!active) return;

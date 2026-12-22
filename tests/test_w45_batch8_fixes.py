@@ -24,7 +24,9 @@ class TestResearchOutline:
 
     def test_outline_modal_has_dialog_a11y_and_confirm(self):
         modal = (ROOT / "client/src/components/ResearchOutlineModal.tsx").read_text(encoding="utf-8")
+        strings = (ROOT / "client/src/i18n/strings.ts").read_text(encoding="utf-8")
         assert 'role="dialog"' in modal
         assert 'aria-modal="true"' in modal
-        assert 'aria-label="研究角度列表"' in modal
+        assert 'aria-label={t("outline.facetsAria")}' in modal
+        assert '"outline.facetsAria": "研究角度列表"' in strings
         assert 'type="button"' in modal

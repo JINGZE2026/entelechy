@@ -91,7 +91,7 @@ html:not([data-theme="light"]) {
   --hl-inset: inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --primary-btn: #c9a55c;
   --primary-btn-text: #14120c;
-  --primary-btn-muted: #6f5d38;
+  --primary-btn-muted: #3d3117;
   --gold: #c9a55c;
   --sidebar-w: 232px;
   --measure: 720px;
@@ -206,6 +206,7 @@ html[data-theme] .session.active .session__dot { background: var(--gold); box-sh
 html[data-theme] .session__title { font-size: 13px; }
 html[data-theme] .session__meta { font-size: 12px; color: var(--text-3); }
 html[data-theme] .side-empty { color: var(--text-3); }
+html[data-theme] .side-empty__s { opacity: 1; }
 
 html[data-theme] .sidebar__foot {
   display: flex; flex-direction: column; gap: 6px;

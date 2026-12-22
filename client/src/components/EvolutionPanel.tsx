@@ -91,8 +91,13 @@ export default function EvolutionPanel({ onClose }: Props) {
     refresh();
   }, [refresh]);
 
+  // Keep the latest query in a ref so switching to the memory tab searches with
+  // the current input without re-running a request on every keystroke.
+  const memoryQueryRef = useRef(memoryQuery);
+  memoryQueryRef.current = memoryQuery;
+
   useEffect(() => {
-    if (tab === "memory") void searchMemory(memoryQuery);
+    if (tab === "memory") void searchMemory(memoryQueryRef.current);
   }, [tab, searchMemory]);
 
   const stats = data?.stats;

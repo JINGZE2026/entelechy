@@ -2,15 +2,18 @@ import { useState } from "react";
 import type { Turn } from "../types";
 import { Icon } from "../lib/icons";
 import { getApiBase, rerunResearchFacet, type FacetRerunResult } from "../api";
+import { t, tf, useLocale } from "../i18n/strings";
 
-const TIER_LABELS: Record<string, string> = {
-  official: "官方/学术",
-  authoritative_media: "权威媒体",
-  general: "一般来源",
-  unknown: "未知来源",
-};
+function tierLabel(tier: string): string {
+  if (tier === "official") return t("research.tier.official");
+  if (tier === "authoritative_media") return t("research.tier.authoritative_media");
+  if (tier === "general") return t("research.tier.general");
+  if (tier === "unknown") return t("research.tier.unknown");
+  return t("research.tier.source");
+}
 
 export default function ResearchCard({ research: r }: { research: NonNullable<Turn["research"]> }) {
+  useLocale();
   const [retrying, setRetrying] = useState<string | null>(null);
   const [rerun, setRerun] = useState<FacetRerunResult | null>(null);
   const [rerunError, setRerunError] = useState<string | null>(null);
@@ -23,7 +26,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
       const res = await rerunResearchFacet(facet, 4);
       setRerun(res);
     } catch (err) {
-      setRerunError(err instanceof Error ? err.message : "重跑失败，请稍后再试");
+      setRerunError(err instanceof Error ? err.message : t("research.rerunFailed"));
     } finally {
       setRetrying(null);
     }
@@ -34,8 +37,8 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
       <div className="report report--run" role="status" aria-live="polite">
         <div className="report__run-head">
           <span className="report__run-dot" />
-          <span className="report__run-label">深度研究</span>
-          <span className="report__run-detail">{r.detail || "研究中…"}</span>
+          <span className="report__run-label">{t("research.runningTitle")}</span>
+          <span className="report__run-detail">{r.detail || t("research.researching")}</span>
           <span className="report__run-spin" />
         </div>
         {r.phase === "facet" && (
@@ -56,21 +59,33 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
   if (r.docx?.url) downloads.push({ label: "Word", url: r.docx.url });
   if (r.pptx?.url) downloads.push({ label: "PPT", url: r.pptx.url });
 
+  const metaParts = [
+    tf("research.meta.angles", { count: r.facets.length }),
+    tf("research.meta.sources", { count: sources.length }),
+  ];
+  let metaPrefix = "";
+  if (r.sourceSummary && r.sourceSummary.authoritative > 0) {
+    metaPrefix = tf("research.meta.authoritative", { count: r.sourceSummary.authoritative });
+  }
+  const metaAudit: string[] = [];
+  if (audit) metaAudit.push(tf("research.meta.verified", { verified: audit.verified_count, total: audit.cited_count }));
+  if (audit?.claim_coverage && audit.claim_coverage.total_claims > 0) {
+    metaAudit.push(tf("research.meta.claims", {
+      cited: audit.claim_coverage.cited_claims,
+      total: audit.claim_coverage.total_claims,
+    }));
+  }
+
   return (
     <div className="report">
       <div className="report__head">
         <span className="report__ic"><Icon name="search" size={15} /></span>
         <div className="report__title">
-          <b>深度研究报告 · {r.topic}</b>
+          <b>{tf("research.reportTitle", { topic: r.topic })}</b>
           <span className="report__meta">
-            {r.facets.length} 个研究角度 · {sources.length} 个来源
-            {r.sourceSummary && r.sourceSummary.authoritative > 0
-              ? `（${r.sourceSummary.authoritative} 个权威来源）`
-              : ""}
-            {audit ? ` · ${audit.verified_count}/${audit.cited_count} 引用已核验` : ""}
-            {audit?.claim_coverage && audit.claim_coverage.total_claims > 0
-              ? ` · 要点引用 ${audit.claim_coverage.cited_claims}/${audit.claim_coverage.total_claims}`
-              : ""}
+            {metaParts.join(" · ")}
+            {metaPrefix}
+            {metaAudit.length > 0 ? ` · ${metaAudit.join(" · ")}` : ""}
             {" · "}{r.duration}s
           </span>
         </div>
@@ -94,22 +109,25 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
           {audit && (
             <span className={`report__badge${audit.grounded ? " is-ok" : " is-warn"}`}>
               {audit.grounded
-                ? `引用核验通过 ${audit.verified_count}/${audit.cited_count}`
-                : `有 ${audit.unverified?.length || 0} 条引用待核实`}
+                ? tf("research.badge.groundedOk", { verified: audit.verified_count, total: audit.cited_count })
+                : tf("research.badge.groundedWarn", { count: audit.unverified?.length || 0 })}
             </span>
           )}
           {audit?.claim_coverage && audit.claim_coverage.total_claims > 0 && (
             <span className={`report__badge${audit.claim_coverage.coverage >= 0.6 ? " is-ok" : " is-warn"}`}>
-              要点引用覆盖 {Math.round(audit.claim_coverage.coverage * 100)}%
+              {tf("research.badge.coverage", { pct: Math.round(audit.claim_coverage.coverage * 100) })}
             </span>
           )}
           {audit?.claim_support && audit.claim_support.checked > 0 && (
             <span className={`report__badge${audit.claim_support.unsupported > 0 ? " is-warn" : " is-ok"}`}>
-              观点支持 {audit.claim_support.supported}/{audit.claim_support.checked}
+              {tf("research.badge.support", {
+                supported: audit.claim_support.supported,
+                checked: audit.claim_support.checked,
+              })}
             </span>
           )}
           {r.reportComplete === false && (
-            <span className="report__badge is-warn">报告可能未完整生成，建议重试</span>
+            <span className="report__badge is-warn">{t("research.badge.incomplete")}</span>
           )}
         </div>
       )}
@@ -125,7 +143,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
                 disabled={retrying !== null}
                 onClick={() => handleRerun(f)}
               >
-                {retrying === f ? "重跑中…" : "重跑"}
+                {retrying === f ? t("research.rerunning") : t("research.rerun")}
               </button>
             </span>
           ))}
@@ -136,8 +154,8 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
       {rerun && (
         <div className="report__rerun" aria-live="polite">
           <div className="report__rerun-head">
-            <b>补充研究 · {rerun.facet}</b>
-            <span>{rerun.rounds} 轮检索 · {rerun.sources.length} 个来源</span>
+            <b>{tf("research.supplementTitle", { facet: rerun.facet })}</b>
+            <span>{tf("research.supplementMeta", { rounds: rerun.rounds, sources: rerun.sources.length })}</span>
           </div>
           <div className="report__rerun-body">{rerun.findings}</div>
           {rerun.sources.length > 0 && (
@@ -147,7 +165,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
                   <a href={s.url} target="_blank" rel="noreferrer">{s.title || s.url}</a>
                   {s.quality?.tier && (
                     <span className={`report__tier report__tier--${s.quality.tier}`}>
-                      {TIER_LABELS[s.quality.tier] || "来源"}{s.quality.score ? ` ${s.quality.score}/5` : ""}
+                      {tierLabel(s.quality.tier)}{s.quality.score ? ` ${s.quality.score}/5` : ""}
                     </span>
                   )}
                 </li>
@@ -159,7 +177,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
 
       {(r.evidenceLedger?.length || 0) > 0 && (
         <details className="report__evidence">
-          <summary>证据核对表（{r.evidenceLedger!.length} 条要点）</summary>
+          <summary>{tf("research.evidenceSummary", { count: r.evidenceLedger!.length })}</summary>
           <ul>
             {r.evidenceLedger!.map((item, i) => (
               <li key={i}>
@@ -180,7 +198,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
 
       {sources.length > 0 && (
         <details className="report__sources" open={sources.length <= 4}>
-          <summary>参考来源（{sources.length}）</summary>
+          <summary>{tf("research.sourcesSummary", { count: sources.length })}</summary>
           <ul>
             {sources.map((s, i) => {
               const q = s.quality;
@@ -191,7 +209,7 @@ export default function ResearchCard({ research: r }: { research: NonNullable<Tu
                   </a>
                   {q && (
                     <span className={`report__tier report__tier--${q.tier || "general"}`}>
-                      {TIER_LABELS[q.tier || "general"] || "来源"}{q.score ? ` ${q.score}/5` : ""}
+                      {tierLabel(q.tier || "general")}{q.score ? ` ${q.score}/5` : ""}
                     </span>
                   )}
                 </li>

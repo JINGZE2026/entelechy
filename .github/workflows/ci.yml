@@ -138,6 +138,13 @@ jobs:
         working-directory: client
         run: npm run build
 
+      - name: Axe accessibility audit
+        working-directory: client
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 e2e/a11y_axe.py
+
   build:
     name: Build Package
     needs: [test, agent-eval, client]

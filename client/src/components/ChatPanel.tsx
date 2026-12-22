@@ -11,7 +11,7 @@ import BackgroundTaskCard from "./BackgroundTaskCard";
 import ResearchCard from "./ResearchCard";
 import { fmtTime } from "../lib/util";
 import { formatTaskDuration, hasTaskActivity, liveActivityCopy, turnDuration, turnStartMs } from "../lib/taskSummary";
-import { transcribeVoice, uploadFile, getFsTree, getApiBase, type CheckpointMeta, type FsNode } from "../api";
+import { transcribeVoice, uploadFile, getFsTree, type CheckpointMeta, type FsNode } from "../api";
 import { useToast } from "./Toast";
 
 export interface BgTaskEntry {
