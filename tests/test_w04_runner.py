@@ -87,7 +87,9 @@ class TestRunnerCoreLoop:
         assert "tool.proposed" in events
         assert "tool.executing" in events
         assert events.count("tool.succeeded") == 6
-        assert events[-1] == "run.succeeded"
+        assert events[-1] == "run.succeeded" or (
+            events[-1] == "run.learning" and events[-2] == "run.succeeded"
+        )
         # The second model call must see the tool results in its message context.
         second_messages = gateway.messages_seen[1]
         assert any(m.role == "tool" for m in second_messages)

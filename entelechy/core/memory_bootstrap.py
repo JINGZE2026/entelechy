@@ -35,13 +35,28 @@ async def build_layered_memory(
     session_id: str = "",
     db_path: str | None = None,
     top_k: int = 3,
+    memory_dir: str | None = None,
 ) -> dict[str, Any]:
-    """Return ``{"text", "explicit_chars", "episodes", "reflections"}``."""
+    """Return ``{"text", "explicit_chars", "episodes", "reflections", "user_memory_chars"}``."""
     query = str(task or "").strip()
     parts: list[str] = []
-    counts = {"episodes": 0, "reflections": 0}
+    counts = {"episodes": 0, "reflections": 0, "user_memory_chars": 0}
     if explicit_text and str(explicit_text).strip():
         parts.append("【显式记忆 / 用户偏好】\n" + str(explicit_text).strip()[:1200])
+    # P1-6: human-readable MEMORY.md / USER.md long-term memory files.
+    # Only read when an explicit memory_dir is supplied (production main path
+    # passes the configured data dir); avoids leaking host home files into
+    # isolated runs/tests.
+    if memory_dir:
+        try:
+            from entelechy.memory.user_files import UserMemoryFiles
+
+            files_text = UserMemoryFiles(memory_dir).render()
+            counts["user_memory_chars"] = len(files_text)
+            if files_text:
+                parts.append(files_text)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("MEMORY.md/USER.md load skipped: %s", exc)
     if query:
         db = db_path or _resolve_db_path()
         if db:
@@ -79,6 +94,7 @@ async def build_layered_memory(
         "explicit_chars": len(str(explicit_text or "")),
         "episodes": counts["episodes"],
         "reflections": counts["reflections"],
+        "user_memory_chars": counts["user_memory_chars"],
     }
 
 

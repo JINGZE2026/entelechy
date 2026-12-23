@@ -83,6 +83,7 @@ READ_ONLY_SCOPES: dict[str, str] = {
     "memory_search": "read",
     "duckdb_query": "read",
     "paper_outline": "none",
+    "job_status": "read",
 }
 
 # Side-effect tools: name -> (scope, idempotency_support).
@@ -100,6 +101,9 @@ SIDE_EFFECT_TOOLS: dict[str, tuple[str, bool]] = {
     "app_scaffold": ("workspace_write", True),
     "apply_patch": ("workspace_write", True),
     "app_check": ("process", False),
+    "delegate_task": ("delegation", False),
+    "spawn_job": ("delegation", False),
+    "task_board": ("state_write", False),
     # W11/W12 versioned artifact toolchain exposed to the model
     "artifact_generate": ("workspace_write", False),
     "artifact_edit": ("workspace_write", False),
@@ -199,6 +203,10 @@ CORE_TOOLS: set[str] = {
     "app_scaffold",
     "app_check",
     "apply_patch",
+    "delegate_task",
+    "spawn_job",
+    "job_status",
+    "task_board",
     "deep_research",
     "text_summarize",
     "text_extract_entities",

@@ -2,6 +2,35 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.6.0] - 2026-12-23
+### 能力纵深（P1）：原生子代理/后台作业/共享任务板 + 插件与协议边界 + 记忆自进化接线 + 轨迹检查器/开发者面板
+- **P1-4 子代理与后台任务（`entelechy/core/native_subagent.py`、`native_jobs.py`、`task_board.py`、`tools/__init__.py`、`tools/profiles.py`）**：
+  - 原生子代理 `run_subagent(parent_runner, task, name, tools, max_iterations, max_tool_calls)`：在独立 session/run 中通过原生内核执行（`<parent>:sub:<name>:<hex>`），只回传结构化结论（发现/证据或产物路径/未决问题）；`AllowlistExecutor`/`AllowlistRegistry` 按白名单裁剪工具，越权调用在 executor 层直接拒绝并返回 `ExecutionResult`；父 run 追加 `run.subagent` 事件记录父子关系。
+  - 原生并行团队 `run_parallel_subagents(...)`：按角色（researcher/analyst/writer/critic 或自定义 roles）并发扇出原生子代理并合并结论；`parallel_solve` 工具在原生 runner 上下文中改走 native 引擎（返回 `engine: "native"`），脱离 runner 的旧调用仍回退 `ParallelSwarm`；`POST /swarm/run` 端点也切换到原生引擎（返回 `engine: "native"`）。
+  - 后台作业 `NativeJobManager`（与 RunStore 同库 SQLite 表 `native_jobs`）：`submit/get/list/wait/cancel/shutdown`，进程重启时把遗留 queued/running 标记为 interrupted，结果持久化（status/result/error/iterations）；工具 `spawn_job`、`job_status`。
+  - 共享任务板 `SharedTaskBoard`（表 `agent_task_board`，状态 pending/in_progress/blocked/done/cancelled，`add/get/list/update/claim/complete`）+ 工具 `task_board`（add/list/claim/complete/update），支持父子代理协作的 Kanban 语义。
+  - 定时能力沿用 1.5.0 已切到 `NativeAgentAdapter` 的自动化引擎（`tests/test_w71_kernel_cutover.py` 覆盖）；新增四个工具（内置工具 109→113），`delegate_task`/`spawn_job` 副作用域为 `delegation`、`task_board` 为 `state_write`、`job_status` 只读。
+- **P1-5 插件与协议边界（`entelechy/core/plugin_system.py`、`tools/mcp_manager.py`、`protocol/acp_server.py`、`sdk.py`、`core/skill_manager.py`、`api_server.py`）**：
+  - 插件 manifest（`plugin.json`）：`engines.entelechy` 语义化版本约束（`>=`/`>`/`<=`/`<`/`=`/`^`/逗号组合/`*`，支持 2/3 段版本）、`version_satisfies`、`PluginManager.discover/install_from_directory/set_enabled/load_into`；不兼容插件安装直接拒绝（`PluginError`），已存在的不兼容插件在 discover 中标记 `compatible: false` 且加载时跳过并记入 errors；插件工具以 `source="plugin:<name>"` 注册，单插件加载失败隔离；API `GET /plugins`、`POST /plugins/install`。
+  - MCP OAuth 与按需加载：`MCPServerConfig.from_oauth(name, url, token/token_env, extra_headers)` 缺失 token 时 fail-closed 抛错，生成 `Authorization: Bearer ...`；`add_server(config, lazy=True)` 延迟工具发现，`invoke_tool` 首次调用未命中时按需发现再路由。
+  - ACP server（`entelechy/protocol/acp_server.py`）：JSON-RPC 2.0 最小协议（`initialize`/`session/new`/`session/prompt`/`session/cancel`，错误码 -32601/-32602/-32002/-32000，通知无响应，stdio 循环与 `python -m entelechy.protocol.acp_server --url ...` 入口），可桥接任意 runner_fn 或默认走本地 HTTP `/task`。
+  - 轻量 SDK（`entelechy/sdk.py`）：`EntelechyClient` 封装 `health/version/run_task/chat/inspector/scorecards`（可注入 httpx client，便于测试与本地脚本集成）。
+  - 技能格式对齐 agentskills.io（`SkillManager`）：`SKILL.md` 解析 `license`、`allowed-tools`（并入 `tools_required`）、`compatibility`；新增 `export_agentskills(name, target_dir)` 与 `install_agentskills(source_dir)`（强制 name+description，往返保真）。
+- **P1-6 记忆与自进化主循环接线（`entelechy/memory/user_files.py`、`core/memory_bootstrap.py`、`core/runner.py`、`core/skill_curator.py`、`api_server.py`）**：
+  - 人类可读长期记忆 `UserMemoryFiles`（`MEMORY.md` / `USER.md`）：`append_memory/append_user`（`- ` 前缀、去重、按字符上限淘汰最旧行、原子写）、`replace_*`、`render()`、`curate(max_lines)`、`stats()`；默认根 `ENTELECHY_MEMORY_DIR` 或 `~/.entelechy/memory`。
+  - `build_layered_memory` 注入 MEMORY.md/USER.md 段（仅当显式传入 `memory_dir`，避免测试/隔离运行读写宿主家目录），返回 `user_memory_chars`；`api_server._build_runner_for_run` 显式传入 `memory_dir` 与 `skill_dir`。
+  - Runner 新增 `AgentRuntimePolicy.enable_learning_loop`（默认开启）与 `_post_run_learning`：成功收尾后记录 episode（EpisodicStore）→ 对 `auto_capabilities` 中存在的技能调用 `SkillMemory.record_usage` → 质量未通过/存在缺口时把失败教训写入 MEMORY.md → 追加 `run.learning` 事件（含 episode_id/skills/memory_note）。
+  - 技能策展 `curate_skills` / `restore_skill`：归档超期未用或低成功率技能到 `<skill_dir>/_archive/` 并写 `.archive_provenance.json`（记录归档时间/原因/使用次数/成功率/来源），跳过 pinned/protected，支持 dry_run 与可逆恢复；API `POST /skills/curate`。保留既有 `PromotionGate` 人工证据门禁作为 Entelechy 的差异点（未绕过、未放宽）。
+- **P1-7 轨迹检查器与开发者面板（`entelechy/core/trace_inspector.py`、`api_server.py`、`client/src/components/TracePanel.tsx` 等）**：
+  - `build_run_inspector(store, run_id, include_messages, max_result_chars, tools_schema)`：纯事件溯源重建每轮 `model.response` 的 prompt（`derive_messages_from_events(upto_seq=...)`，消息数/角色统计/最近 12 条预览）、挂接工具调用（状态/成功标记/参数与结果预览/耗时 ms/重试次数）、汇总统计（轮次/工具数/错误数/总耗时/事件计数/质量门禁/执行报告）与可选工具 schema 快照（工具数/名称/序列化字符数）。
+  - `load_scorecards()` 读取 `benchmarks/scorecards/*.json` 汇总记分卡中心；API `GET /runs/{run_id}/inspector`、`GET /benchmarks/scorecards`。
+  - 前端新增 `TracePanel`（Rail 新增「轨迹检查」入口）：手动输入 run_id 或选择当前会话最近运行，展示统计卡片、Schema 快照、逐轮 Prompt 消息、工具调用耗时/参数/结果与基准记分卡；`api.ts` 增加 `getRunInspector`/`getScorecards` 类型与请求函数，`strings.ts` 新增 `rail.trace.*` 与 `trace.*` 中英键，`09-workbench.css` 新增轨迹面板样式（字号均 ≥12px 以通过无障碍静态审计），配 `TracePanel.test.tsx`。
+- **测试**：新增 `tests/test_w72_native_agents.py` 9 项（子代理隔离上下文与父事件、AllowlistExecutor 越权拦截、越权调用不进基础 executor、delegate_task handler、parallel_solve 原生扇出、/swarm/run 原生引擎端点、NativeJobManager 生命周期/持久化/取消、spawn_job/job_status、共享任务板与工具）、`tests/test_w73_protocol_plugins.py` 9 项（版本约束、插件安装/发现/加载/禁用/重复安装、不兼容拒绝与标记、MCP OAuth fail-closed、lazy 按需发现、ACP 协议流、SDK 对 API、agentskills 往返与缺 description 拒绝）、`tests/test_w74_memory_curator.py` 4 项（MEMORY/USER 追加去重截断策展、分层记忆注入、runner 学习闭环与失败教训、技能策展归档/跳过 pinned/恢复/dry_run/低成功率）、`tests/test_w75_trace_inspector.py` 3 项（检查器轮次/工具/耗时/schema、记分卡加载、API inspector/scorecards/plugins/curate）；`tests/test_w03_tool_profiles_harness.py` 工具数 109→113；`tests/test_w04_runner.py` 终态事件断言兼容尾部 `run.learning`；后端全量 **2044 passed / 2 skipped**（2046 collected）。
+- **前端门禁**：Vitest **17 文件 63 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AXE_PASS`（0 违规）、`VISUAL_BASELINE_PASS`（diff 0.0001）、`scripts/a11y_audit.py` PASS。
+- **验证说明**：本批为能力纵深与可观测/协议层新增，未改动既有基准策略，未重跑五基准（上一版记分卡仍为 `benchmarks/scorecards/v1.3.0.json`，overall 0.927）；所有新增能力均以确定性契约/端到端测试验证，未伪造基准数字。
+- **已知边界（如实说明）**：legacy `ContainerAgentPool` 与 `SwarmV2` 类仍未接入原生主路径（原生侧以独立 session/run + `AllowlistExecutor` + `NativeJobManager` 提供隔离与并发；`parallel_solve` 与 `/swarm/run` 已切 native 引擎，`/swarm/retry` 仍依赖 legacy manifest 重试）；MCP OAuth 仅支持静态 Bearer header（不含交互式 OAuth 授权/刷新流程）；ACP 实现最小协议子集（initialize/session.new/session.prompt/session.cancel）；插件为本地信任目录加载（无独立沙箱）。
+- **发布**：`scripts/release.sh --version 1.6.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.6.0；`/health` 返回 degraded/needs_setup（本机 provider=kimi 无密钥，属配置态；database healthy）。
+
 ## [1.5.0] - 2026-12-23
 ### 架构地基（P0）：内核 seam 化 + 会话事件溯源 + 沙箱 fail-closed + legacy 主链路切流
 - **P0-1 内核 seam 化与依赖倒置（`entelechy/core/kernel.py`、[session_runtime.py](entelechy/core/session_runtime.py)）**：

@@ -221,6 +221,16 @@ class SkillManager:
                     spec.inputs = [{"name": v.strip()} for v in value.split(",") if v.strip()]
                 elif key == "outputs":
                     spec.outputs = [{"name": v.strip()} for v in value.split(",") if v.strip()]
+                elif key in {"license", "license "}:
+                    spec.metadata["license"] = value
+                elif key in {"allowed-tools", "allowed_tools"}:
+                    allowed = re.findall(r'[\w-]+', value)
+                    spec.metadata["allowed_tools"] = allowed
+                    for tool in allowed:
+                        if tool not in spec.tools_required:
+                            spec.tools_required.append(tool)
+                elif key == "compatibility":
+                    spec.metadata["compatibility"] = value
         else:
             # No frontmatter, treat entire content as instructions
             body = content.strip()
@@ -507,3 +517,64 @@ tools: []
                     "tools": spec.tools_required,
                 })
         return skills
+
+    # ------------------------------------------------------------------
+    # P1-5: agentskills.io 兼容导出/安装（name/description/license/allowed-tools）
+    # ------------------------------------------------------------------
+    def _skill_dir_for(self, name: str) -> str | None:
+        for base_dir in [self._local_dir, self._installed_dir]:
+            candidate = os.path.join(base_dir, name)
+            if os.path.exists(os.path.join(candidate, self.SKILL_FILENAME)):
+                return candidate
+        return None
+
+    def export_agentskills(self, name: str, target_dir: str | Path) -> str:
+        """Export a skill in agentskills.io layout (SKILL.md + references/scripts)."""
+        import shutil
+
+        spec = self.load_skill(name)
+        if spec is None:
+            raise ValueError(f"skill not found: {name}")
+        source_dir = self._skill_dir_for(spec.name)
+        target = Path(target_dir).expanduser()
+        target.mkdir(parents=True, exist_ok=True)
+        allowed = ", ".join(spec.tools_required or [])
+        lines = [
+            "---",
+            f"name: {spec.name}",
+            f"description: {spec.description}",
+            f"version: {spec.version}",
+        ]
+        if spec.author:
+            lines.append(f"author: {spec.author}")
+        lines.append(f"license: {spec.metadata.get('license') or 'MIT'}")
+        if allowed:
+            lines.append(f"allowed-tools: {allowed}")
+        if spec.triggers:
+            lines.append(f"triggers: [{', '.join(spec.triggers)}]")
+        lines.extend(["---", "", spec.instructions or "", ""])
+        (target / self.SKILL_FILENAME).write_text("\n".join(lines), encoding="utf-8")
+        if source_dir:
+            for sub in ("references", "scripts"):
+                src = Path(source_dir) / sub
+                if src.is_dir():
+                    dest = target / sub
+                    if dest.exists():
+                        shutil.rmtree(dest, ignore_errors=True)
+                    shutil.copytree(src, dest)
+        return str(target)
+
+    def install_agentskills(self, source_dir: str | Path, name: str | None = None) -> SkillInstallResult:
+        """Install an agentskills.io package (requires name + description frontmatter)."""
+        source = Path(source_dir)
+        skill_md = source / self.SKILL_FILENAME
+        if not skill_md.is_file():
+            return SkillInstallResult(False, name or source.name, f"No {self.SKILL_FILENAME} found in {source_dir}")
+        spec = self._parse_skill_md(str(skill_md), str(source))
+        if spec is None:
+            return SkillInstallResult(False, name or source.name, "Failed to parse SKILL.md")
+        if not spec.name or not spec.description:
+            return SkillInstallResult(
+                False, name or spec.name, "agentskills.io requires both name and description in frontmatter"
+            )
+        return self.install_from_directory(str(source), name=name)

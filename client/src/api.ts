@@ -703,6 +703,99 @@ export const getSession = (id: string) =>
 export const getSessionRuns = (id: string) =>
   getJSON<SessionRunsResp>(`/sessions/${id}/runs`);
 
+// P1-7: trace inspector (per-turn prompt / tools / duration / schema) + benchmark scorecards.
+export interface InspectorToolCall {
+  invocation_id?: string;
+  tool_name: string;
+  status: string;
+  success?: boolean | null;
+  iteration?: number | null;
+  arguments_preview?: string;
+  result_preview?: string;
+  error?: string;
+  duration_ms?: number | null;
+  attempt_count?: number | null;
+}
+
+export interface InspectorPromptMessage {
+  seq?: number;
+  role: string;
+  content_preview?: string;
+  tool_call_id?: string | null;
+  tool_calls?: string[];
+}
+
+export interface InspectorTurn {
+  iteration: number;
+  seq?: number;
+  timestamp?: number | string | null;
+  model_info?: Record<string, unknown>;
+  tool_call_count: number;
+  prompt: {
+    message_count?: number;
+    role_counts?: Record<string, number>;
+    messages?: InspectorPromptMessage[];
+  };
+  tools: InspectorToolCall[];
+}
+
+export interface RunInspectorResp {
+  run_id: string;
+  session_id?: string;
+  status?: string;
+  kind?: string;
+  spec?: { task_preview?: string; tool_profile?: string };
+  summary: {
+    turn_count: number;
+    tool_call_count: number;
+    tool_error_count: number;
+    total_tool_duration_ms: number;
+    event_counts: Record<string, number>;
+    quality_passed?: boolean | null;
+    has_execution_report?: boolean;
+  };
+  turns: InspectorTurn[];
+  schema?: { tool_count?: number; tool_names?: string[]; serialized_chars?: number };
+}
+
+export interface ScorecardTask {
+  id?: string;
+  domain?: string;
+  status?: string;
+  elapsed_s?: number | null;
+  iterations?: number | null;
+  tool_calls?: number | null;
+  score?: number | null;
+  error?: string | null;
+}
+
+export interface Scorecard {
+  label: string;
+  overall_score?: number | null;
+  suite?: string;
+  version?: string;
+  git_commit?: string;
+  model?: string;
+  provider?: string;
+  finished_at?: string;
+  tasks: ScorecardTask[];
+}
+
+export const getRunInspector = (
+  runId: string,
+  opts?: { includeMessages?: boolean; includeSchema?: boolean; maxResultChars?: number }
+) => {
+  const qs = new URLSearchParams();
+  if (opts?.includeMessages === false) qs.set("include_messages", "false");
+  if (opts?.includeSchema) qs.set("include_schema", "true");
+  if (opts?.maxResultChars) qs.set("max_result_chars", String(opts.maxResultChars));
+  const query = qs.toString();
+  return getJSON<RunInspectorResp>(`/runs/${encodeURIComponent(runId)}/inspector${query ? `?${query}` : ""}`);
+};
+
+export const getScorecards = () =>
+  getJSON<{ count: number; scorecards: Scorecard[] }>("/benchmarks/scorecards");
+
 // C7: persistent goals + resume ("继续上次任务").
 export interface GoalRecord {
   goal_id: string;

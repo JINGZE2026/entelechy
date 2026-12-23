@@ -2269,6 +2269,193 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         )
 
     @registry.register(
+        name="delegate_task",
+        description=(
+            "P1-4 native sub-agent: delegate a self-contained sub-task to an isolated sub-agent "
+            "with its own context and optional tool allowlist. Only the structured conclusion "
+            "is returned (findings / evidence or artifact paths / unresolved issues). Use for "
+            "parallelizable research, independent verification or side tasks; sub-agents do not "
+            "see the parent conversation."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Self-contained sub-task description with expected output"},
+                "name": {"type": "string", "description": "Short role name, e.g. 'researcher' / 'reviewer'"},
+                "tools": {"type": "array", "items": {"type": "string"}, "description": "Optional allowlist of tool names for the sub-agent (default: inherit parent tools)"},
+                "max_iterations": {"type": "integer", "default": 8},
+                "max_tool_calls": {"type": "integer", "default": 25},
+            },
+            "required": ["task"],
+        },
+        category="agent",
+    )
+    async def _delegate_task(**kwargs):
+        from entelechy.core.native_subagent import run_subagent
+
+        context = kwargs.get("context") or {}
+        runner = context.get("_runner")
+        if runner is None:
+            return {"success": False, "error": "delegate_task 只能在原生 runner 运行上下文中调用"}
+        return await run_subagent(
+            runner,
+            task=str(kwargs.get("task") or ""),
+            name=str(kwargs.get("name") or "subagent"),
+            tools=kwargs.get("tools"),
+            max_iterations=int(kwargs.get("max_iterations") or 8),
+            max_tool_calls=int(kwargs.get("max_tool_calls") or 25),
+            session_id=str(context.get("session_id") or ""),
+        )
+
+    @registry.register(
+        name="spawn_job",
+        description=(
+            "P1-4 background job: start a native sub-agent job asynchronously so the main "
+            "conversation can continue. Returns a job_id; poll results later with job_status."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short job title"},
+                "prompt": {"type": "string", "description": "Self-contained job instructions"},
+                "max_iterations": {"type": "integer", "default": 10},
+                "max_tool_calls": {"type": "integer", "default": 30},
+            },
+            "required": ["prompt"],
+        },
+        category="agent",
+    )
+    async def _spawn_job(**kwargs):
+        from entelechy.core.native_jobs import NativeJobManager
+
+        context = kwargs.get("context") or {}
+        runner = context.get("_runner")
+        db_path = getattr(getattr(runner, "store", None), "db_path", None) if runner is not None else None
+        if runner is None or not db_path:
+            return {"success": False, "error": "spawn_job 需要原生 runner 运行上下文与 RunStore"}
+        manager = NativeJobManager.for_db(db_path)
+        job = manager.submit(
+            parent_runner=runner,
+            title=str(kwargs.get("title") or "后台作业"),
+            prompt=str(kwargs.get("prompt") or ""),
+            session_id=str(context.get("session_id") or ""),
+            max_iterations=int(kwargs.get("max_iterations") or 10),
+            max_tool_calls=int(kwargs.get("max_tool_calls") or 30),
+        )
+        return {
+            "success": True,
+            "result": f"后台作业已启动：{job.get('job_id')}（{job.get('title')}）。主对话可继续，稍后用 job_status 查询结果。",
+            "job": job,
+        }
+
+    @registry.register(
+        name="job_status",
+        description=(
+            "P1-4 background job status: get one job by job_id, or list recent jobs of the "
+            "current session when job_id is omitted (status/result/error/iterations)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job id returned by spawn_job (omit to list)"},
+                "limit": {"type": "integer", "default": 10},
+            },
+        },
+        category="agent",
+    )
+    async def _job_status(**kwargs):
+        from entelechy.core.native_jobs import NativeJobManager
+
+        context = kwargs.get("context") or {}
+        runner = context.get("_runner")
+        db_path = getattr(getattr(runner, "store", None), "db_path", None) if runner is not None else None
+        if not db_path:
+            return {"success": False, "error": "job_status 需要原生 runner 运行上下文"}
+        manager = NativeJobManager.for_db(db_path)
+        job_id = str(kwargs.get("job_id") or "").strip()
+        if job_id:
+            job = manager.get(job_id)
+            if job is None:
+                return {"success": False, "error": f"作业不存在: {job_id}"}
+            return {"success": True, "job": job}
+        jobs = manager.list(
+            session_id=str(context.get("session_id") or "") or None,
+            limit=int(kwargs.get("limit") or 10),
+        )
+        return {"success": True, "jobs": jobs, "count": len(jobs)}
+
+    @registry.register(
+        name="task_board",
+        description=(
+            "P1-4 shared task board for parent/child agent collaboration (Kanban semantics). "
+            "action=add(title, detail?) | list(status?) | claim(task_id, owner) | "
+            "complete(task_id, detail?) | update(task_id, status/owner/detail/title)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["add", "list", "claim", "complete", "update"]},
+                "task_id": {"type": "string"},
+                "title": {"type": "string"},
+                "detail": {"type": "string"},
+                "status": {"type": "string", "enum": ["pending", "in_progress", "blocked", "done", "cancelled"]},
+                "owner": {"type": "string"},
+                "limit": {"type": "integer", "default": 30},
+            },
+            "required": ["action"],
+        },
+        category="agent",
+    )
+    async def _task_board(**kwargs):
+        from entelechy.core.task_board import SharedTaskBoard
+
+        context = kwargs.get("context") or {}
+        runner = context.get("_runner")
+        db_path = getattr(getattr(runner, "store", None), "db_path", None) if runner is not None else None
+        if not db_path:
+            return {"success": False, "error": "task_board 需要原生 runner 运行上下文"}
+        board = SharedTaskBoard(db_path)
+        action = str(kwargs.get("action") or "list").lower()
+        session_id = str(kwargs.get("session_id") or context.get("session_id") or "")
+        try:
+            if action == "add":
+                task = board.add(
+                    title=str(kwargs.get("title") or ""),
+                    session_id=session_id,
+                    detail=str(kwargs.get("detail") or ""),
+                    owner=str(kwargs.get("owner") or ""),
+                    status=str(kwargs.get("status") or "pending"),
+                )
+                return {"success": True, "task": task}
+            if action == "list":
+                tasks = board.list(
+                    session_id=session_id or None,
+                    status=kwargs.get("status") or None,
+                    limit=int(kwargs.get("limit") or 30),
+                )
+                return {"success": True, "tasks": tasks, "count": len(tasks)}
+            task_id = str(kwargs.get("task_id") or "")
+            if action == "claim":
+                task = board.claim(task_id, str(kwargs.get("owner") or "agent"))
+            elif action == "complete":
+                task = board.complete(task_id, detail=kwargs.get("detail"))
+            elif action == "update":
+                task = board.update(
+                    task_id,
+                    status=kwargs.get("status") or None,
+                    owner=kwargs.get("owner") or None,
+                    detail=kwargs.get("detail") or None,
+                    title=kwargs.get("title") or None,
+                )
+            else:
+                return {"success": False, "error": f"不支持的 action: {action}"}
+            if task is None:
+                return {"success": False, "error": f"任务不存在: {task_id}"}
+            return {"success": True, "task": task}
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+
+    @registry.register(
         name="run_stata_analysis",
         description=(
             "Run Stata .do file for statistical analysis. Requires Stata installed. "
@@ -2332,10 +2519,30 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         from entelechy.config import AgentConfig
         from entelechy.swarm.parallel import ParallelSwarm
 
-        cfg = AgentConfig.load_default()
         task = kwargs.get("task") or kwargs.get("query") or ""
         roles = kwargs.get("roles")
         synthesize = kwargs.get("synthesize", True)
+        # P1-4: when invoked from the native main loop, fan out through native
+        # sub-agents (isolated runs in the same RunStore) instead of legacy ReActAgent.
+        context = kwargs.get("context") or {}
+        native_runner = context.get("_runner")
+        if native_runner is not None:
+            from entelechy.core.native_subagent import run_parallel_subagents
+
+            native_res = await run_parallel_subagents(
+                native_runner, task=task, roles=roles, synthesize=synthesize,
+            )
+            return {
+                "success": native_res["success"],
+                "synthesis": native_res["synthesis"],
+                "sub_results": [
+                    {"role": s["role"], "answer": s["answer"][:2000], "ok": s["ok"], "error": s["error"]}
+                    for s in native_res["sub_results"]
+                ],
+                "duration": native_res["duration"],
+                "engine": "native",
+            }
+        cfg = AgentConfig.load_default()
         swarm = ParallelSwarm(cfg)
         progress = (kwargs.get("context") or {}).get("progress_callback")
         try:

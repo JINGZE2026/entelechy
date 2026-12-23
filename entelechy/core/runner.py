@@ -183,6 +183,8 @@ class AgentRuntimePolicy:
     # where runs burned the whole tool budget on retrieval without producing files).
     hard_retrieval_quota: bool = True
     retrieval_tool_cap: int = 0  # 0 = auto (max(4, max_tool_calls // 3))
+    # P1-6: self-evolution loop (episode + skill usage + MEMORY.md lessons).
+    enable_learning_loop: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -945,6 +947,9 @@ class NativeAgentRunner:
             "approval_granted": bool(inv.get("approval_id")),
             "untrusted_content": self._untrusted_content_seen,
             "idempotency_key": self.store.idempotency_key(run_id, invocation_id),
+            # P1-4: native tools (delegate_task/spawn_job/task_board) need the
+            # active runner to spawn isolated native sub-agents.
+            "_runner": self,
             # C3: sub-agents / deep research report live progress through this.
             "progress_callback": self._make_progress_callback(run_id, inv["tool_name"]),
         }
@@ -1223,6 +1228,9 @@ class NativeAgentRunner:
                 layered = await build_layered_memory(
                     task_text,
                     explicit_text=str(self.context.get("explicit_memory_text") or ""),
+                    session_id=session_id,
+                    db_path=str(getattr(self.store, "db_path", "") or "") or None,
+                    memory_dir=self.context.get("memory_dir") or None,
                 )
                 if layered.get("text"):
                     self.context["memory_context_text"] = layered["text"]
@@ -1232,6 +1240,7 @@ class NativeAgentRunner:
                             "explicit_chars": layered.get("explicit_chars", 0),
                             "episodes": layered.get("episodes", 0),
                             "reflections": layered.get("reflections", 0),
+                            "user_memory_chars": layered.get("user_memory_chars", 0),
                         })
                     except Exception:  # noqa: BLE001
                         pass
@@ -1668,10 +1677,94 @@ class NativeAgentRunner:
             except RunConflictError:
                 final = self.store.get_run(run_id) or current
             self._sync_goal(run_id, "completed")
+            # P1-6: self-evolution loop — record episode, skill usage, MEMORY.md lessons.
+            await self._post_run_learning(
+                run_id=run_id, task_text=task_text, answer=answer,
+                session_id=session_id, quality_dict=quality_dict, gaps=gaps,
+            )
             await self._emit("run.finished", {
                 "run_id": run_id, "status": final.get("status"), "answer": answer,
             })
             return self._result(final, answer=answer, iterations=model_calls + 1)
+
+    async def _post_run_learning(
+        self,
+        *,
+        run_id: str,
+        task_text: str,
+        answer: str,
+        session_id: str,
+        quality_dict: dict[str, Any] | None = None,
+        gaps: list[str] | None = None,
+    ) -> None:
+        """P1-6: close the self-evolution loop on the native main path.
+
+        - episode -> EpisodicStore (future layered memory retrieval);
+        - skill usage -> SkillMemory (provenance / success rate);
+        - failed rubric / unmet milestones -> MEMORY.md lesson (dedup + cap);
+        - emit ``run.learning`` event for observability.
+        """
+        if not getattr(self.policy, "enable_learning_loop", True):
+            return
+        db_path = str(getattr(self.store, "db_path", "") or "")
+        if not db_path:
+            return
+        summary: dict[str, Any] = {"episode_id": None, "skills": [], "memory_note": ""}
+        passed = True
+        if isinstance(quality_dict, dict):
+            passed = bool(quality_dict.get("passed", True))
+        success = passed and not gaps
+        try:
+            from entelechy.core.memory_bootstrap import record_episode
+
+            ep_id = await record_episode(
+                task_text, answer, success=success, trace=[],
+                project=str(self.context.get("project") or session_id or "default"),
+                db_path=db_path,
+            )
+            summary["episode_id"] = ep_id
+        except Exception:  # noqa: BLE001
+            logger.debug("episode recording skipped", exc_info=True)
+        # skill usage (auto_capabilities is a list of skill/MCP names)
+        skills = self.context.get("auto_capabilities") or []
+        skill_dir = self.context.get("skill_dir")
+        if skill_dir and isinstance(skills, list) and skills:
+            try:
+                from entelechy.memory.skill_memory import SkillMemory
+
+                skill_mem = SkillMemory(skill_dir=str(skill_dir))
+                recorded: list[str] = []
+                for name in skills:
+                    if not isinstance(name, str) or not name:
+                        continue
+                    try:
+                        if skill_mem.read_skill(name) is None:
+                            continue
+                        skill_mem.record_usage(name, success=success)
+                        recorded.append(name)
+                    except Exception:  # noqa: BLE001
+                        continue
+                summary["skills"] = recorded
+            except Exception:  # noqa: BLE001
+                logger.debug("skill usage recording skipped", exc_info=True)
+        # MEMORY.md lesson on failure / gaps (only when an explicit memory_dir
+        # is configured, so isolated runs never write to the host home dir).
+        memory_dir = self.context.get("memory_dir")
+        if not success and memory_dir:
+            try:
+                from entelechy.memory.user_files import UserMemoryFiles
+
+                files = UserMemoryFiles(memory_dir)
+                reason = "; ".join(str(g) for g in (gaps or [])[:3]) or "质量 rubric 未通过"
+                note = f"[{time.strftime('%Y-%m-%d')}] 任务「{str(task_text)[:60]}」未通过：{reason}"
+                files.append_memory(note)
+                summary["memory_note"] = note[:200]
+            except Exception:  # noqa: BLE001
+                logger.debug("MEMORY.md lesson write skipped", exc_info=True)
+        try:
+            self.store.append_event(run_id, "run.learning", summary)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---- C1 helpers -------------------------------------------------------
 

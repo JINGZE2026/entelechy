@@ -49,6 +49,7 @@ const GatewayPanel = lazy(() => import("./components/GatewayPanel"));
 const FileBrowser = lazy(() => import("./components/FileBrowser"));
 const EvolutionPanel = lazy(() => import("./components/EvolutionPanel"));
 const TaskCenterPanel = lazy(() => import("./components/TaskCenterPanel"));
+const TracePanel = lazy(() => import("./components/TracePanel"));
 
 function Shell() {
   const toast = useToast();
@@ -1463,6 +1464,7 @@ function Shell() {
                 {view === "code" && <CodePanel onClose={goChat} defaultFolder={activeProjectFolder} />}
                 {view === "files" && <FileBrowser onClose={goChat} rootPath={activeProjectFolder} />}
                 {view === "gateway" && <GatewayPanel onClose={goChat} />}
+                {view === "trace" && <TracePanel onClose={goChat} sessionId={activeId} />}
               </Suspense>
             </div>
           )}

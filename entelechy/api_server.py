@@ -1271,6 +1271,15 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
                 break
         if mem_ctx.get("text"):
             context["explicit_memory_text"] = mem_ctx["text"]
+        # P1-6: memory/skill dirs for self-evolution loop + MEMORY.md/USER.md.
+        try:
+            evolution_cfg = getattr(agent_cfg, "evolution", None)
+            skill_dir = getattr(evolution_cfg, "skill_dir", None) if evolution_cfg is not None else None
+            if skill_dir:
+                context["skill_dir"] = str(skill_dir)
+        except Exception:  # noqa: BLE001
+            pass
+        context["memory_dir"] = str(get_data_paths().config_dir / "memory")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Explicit memory injection failed for run %s: %s", run_id, exc)
     # C1: auto-load matching skills / MCP tools into the run context.
@@ -4401,6 +4410,97 @@ def create_app():
         except RunNotFoundError:
             raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
 
+    @app.get("/runs/{run_id}/inspector")
+    async def run_inspector_endpoint(
+        run_id: str,
+        include_messages: bool = True,
+        max_result_chars: int = 400,
+        include_schema: bool = False,
+    ):
+        """P1-7: trace inspector — per-turn prompt / tools / duration / schema view."""
+        from entelechy.core.trace_inspector import build_run_inspector
+
+        store = _require_run_store()
+        if store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+        tools_schema = None
+        if include_schema:
+            cached = _api_state.get("_schema_snapshot")
+            if cached is None:
+                try:
+                    from entelechy.tools import register_builtin_tools
+                    from entelechy.tools.registry import ToolRegistry
+
+                    cfg = _api_state.get("config") or AgentConfig.load_default()
+                    registry = ToolRegistry(cfg.tools)
+                    register_builtin_tools(registry)
+                    cached = registry.to_openai_functions()
+                except Exception:  # noqa: BLE001
+                    cached = []
+                _api_state["_schema_snapshot"] = cached
+            tools_schema = cached
+        try:
+            return build_run_inspector(
+                store, run_id,
+                include_messages=include_messages,
+                max_result_chars=max(50, int(max_result_chars)),
+                tools_schema=tools_schema,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+
+    @app.get("/benchmarks/scorecards")
+    async def benchmark_scorecards_endpoint():
+        """P1-7: benchmark scorecard observability center."""
+        from entelechy.core.trace_inspector import load_scorecards
+
+        return load_scorecards()
+
+    @app.get("/plugins")
+    async def list_plugins_endpoint():
+        """P1-5: discovered local plugins with compatibility status."""
+        from entelechy.core.plugin_system import PluginManager
+
+        manager = PluginManager()
+        return {"plugins_dir": str(manager.plugins_dir), "plugins": manager.discover()}
+
+    @app.post("/plugins/install")
+    async def install_plugin_endpoint(request: Request):
+        """P1-5: install a local plugin directory (manifest + engines check)."""
+        from entelechy.core.plugin_system import PluginError, PluginManager
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        source = str(body.get("path") or "").strip()
+        if not source:
+            raise HTTPException(status_code=422, detail="path is required")
+        try:
+            return PluginManager().install_from_directory(source, replace=bool(body.get("replace")))
+        except PluginError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/skills/curate")
+    async def curate_skills_endpoint(request: Request):
+        """P1-6: archive stale/low-success skills (reversible, respects pinned)."""
+        from entelechy.core.skill_curator import curate_skills
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        cfg = _api_state.get("config") or AgentConfig.load_default()
+        skill_dir = str(body.get("skill_dir") or cfg.evolution.skill_dir)
+        return curate_skills(
+            skill_dir,
+            archive_unused_days=int(body.get("archive_unused_days") or 30),
+            min_success_rate=body.get("min_success_rate"),
+            dry_run=bool(body.get("dry_run", False)),
+        )
+
     @app.get("/goals")
     async def list_goals_endpoint(
         session_id: str | None = None, resumable_only: bool = False, limit: int = 50
@@ -5652,35 +5752,54 @@ def create_app():
         max_concurrent = max(1, min(int(payload.get("max_concurrent", 4)), 32))
         timeout_per = max(1.0, min(float(payload.get("timeout_per", 180.0)), 3600.0))
         from entelechy.config import AgentConfig
-        from entelechy.swarm.parallel import ParallelSwarm
+        from entelechy.core.native_subagent import run_parallel_subagents
+        from entelechy.core.runner import AgentRuntimePolicy, NativeAgentRunner
 
-        cfg = AgentConfig.load_default()
-        swarm = ParallelSwarm(cfg)
+        cfg = _api_state.get("config") or AgentConfig.load_default()
+        session_id = str(payload.get("session_id") or "swarm")
+        runtime = _get_native_runtime(session_id)
+        agent_cfg = getattr(runtime, "config", None) or cfg
+        policy = AgentRuntimePolicy.from_config(agent_cfg)
         try:
-            res = await swarm.run(task, roles=roles, synthesize=synthesize,
-                                  max_concurrent=max_concurrent, timeout_per=timeout_per)
-        finally:
-            await swarm.close()
+            from dataclasses import replace as _dc_replace
+
+            policy = _dc_replace(policy, enable_planning=False, enable_rubric_gate=False)
+        except Exception:  # noqa: BLE001
+            pass
+        runner = NativeAgentRunner(
+            store=_get_or_create_run_store(),
+            gateway=getattr(runtime, "llm", None),
+            executor=getattr(runtime, "executor", None),
+            policy=policy,
+            worker_id="swarm-native",
+            tool_profile=getattr(agent_cfg.tools, "default_profile", "core") or "core",
+            context={
+                "workspace": str(getattr(agent_cfg, "workspace", None) or os.getcwd()),
+                "session_id": session_id,
+            },
+        )
+        native_res = await run_parallel_subagents(
+            runner, task=task, roles=roles, synthesize=synthesize,
+            max_concurrent=max_concurrent, timeout_per=timeout_per,
+        )
         return {
-            "success": True,
+            "success": native_res["success"],
             "task": task,
-            "synthesis": res.synthesis,
+            "synthesis": native_res["synthesis"],
             "sub_results": [
                 {
-                    "role": s.role,
-                    "answer": str(s.answer or "")[:3000],
-                    "ok": s.ok,
-                    "error": s.error,
-                    "elapsed": s.elapsed,
-                    "attempts": s.attempts,
-                    "artifacts": s.artifacts,
+                    "role": s["role"],
+                    "answer": str(s.get("answer") or "")[:3000],
+                    "ok": s["ok"],
+                    "error": s.get("error"),
+                    "elapsed": s.get("elapsed"),
+                    "run_id": s.get("run_id"),
+                    "session_id": s.get("session_id"),
                 }
-                for s in res.sub_results
+                for s in native_res["sub_results"]
             ],
-            "duration": res.duration,
-            "run_dir": res.run_dir,
-            "manifest_path": res.manifest_path,
-            "recovered": res.recovered,
+            "duration": native_res["duration"],
+            "engine": "native",
         }
 
     @app.post("/swarm/retry")

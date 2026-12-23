@@ -45,6 +45,42 @@ class MCPServerConfig:
     retry_delay: float = 5.0
     auto_reconnect: bool = True
 
+    @classmethod
+    def from_oauth(
+        cls,
+        name: str,
+        url: str,
+        *,
+        token: str = "",
+        token_env: str = "",
+        transport: "TransportType" = TransportType.HTTP,
+        extra_headers: dict[str, str] | None = None,
+        timeout: float = 30.0,
+    ) -> "MCPServerConfig":
+        """Build a config for an OAuth-protected MCP server (Bearer header).
+
+        P1-5: fail-closed — if no token is available (arg or env var) raise
+        instead of connecting without credentials.
+        """
+        import os
+
+        resolved = str(token or "").strip()
+        if not resolved and token_env:
+            resolved = str(os.environ.get(token_env) or "").strip()
+        if not resolved:
+            raise ValueError(
+                f"OAuth token required for MCP server '{name}' (pass token or set {token_env or 'token_env'})"
+            )
+        headers = dict(extra_headers or {})
+        headers["Authorization"] = f"Bearer {resolved}"
+        return cls(
+            name=name,
+            transport=transport,
+            url=url,
+            headers=headers,
+            timeout=timeout,
+        )
+
 
 @dataclass
 class MCPServerState:
@@ -57,6 +93,8 @@ class MCPServerState:
     last_failure: float = 0.0
     process: subprocess.Popen | None = None  # For stdio transport
     client: httpx.AsyncClient | None = None  # For HTTP/SSE transport
+    # P1-5: on-demand tool loading (skip discovery until first invoke/refresh)
+    lazy_tools: bool = False
 
 
 class MCPToolCache:
@@ -128,13 +166,16 @@ class MCPManager:
     # Server management
     # ------------------------------------------------------------------
 
-    async def add_server(self, config: MCPServerConfig) -> bool:
-        """Add and connect to an MCP server. Returns True on success."""
+    async def add_server(self, config: MCPServerConfig, *, lazy: bool = False) -> bool:
+        """Add and connect to an MCP server. Returns True on success.
+
+        ``lazy=True`` defers tool discovery until first invoke/refresh (P1-5).
+        """
         if config.name in self._servers:
             logger.warning("MCP server '%s' already exists", config.name)
             return False
 
-        state = MCPServerState(config=config)
+        state = MCPServerState(config=config, lazy_tools=bool(lazy))
         self._servers[config.name] = state
 
         connected = await self._connect_server(state)
@@ -196,7 +237,8 @@ class MCPManager:
         if result is not None:
             state.connected = True
             state.last_ping = time.time()
-            await self._discover_tools(state)
+            if not getattr(state, "lazy_tools", False):
+                await self._discover_tools(state)
             return True
         return False
 
@@ -222,7 +264,8 @@ class MCPManager:
         if result is not None:
             state.connected = True
             state.last_ping = time.time()
-            await self._discover_tools(state)
+            if not getattr(state, "lazy_tools", False):
+                await self._discover_tools(state)
             return True
         return False
 
@@ -253,7 +296,8 @@ class MCPManager:
             if result is not None:
                 state.connected = True
                 state.last_ping = time.time()
-                await self._discover_tools(state)
+                if not getattr(state, "lazy_tools", False):
+                    await self._discover_tools(state)
                 return True
         except Exception as e:
             logger.error("Stdio connect failed for '%s': %s", state.config.name, e)
@@ -424,17 +468,22 @@ class MCPManager:
         Looks up which server owns the tool, routes the call,
         and optionally caches the result.
         """
-        # Check cache
-        if use_cache:
+        # P1-5 on-demand loading: discover lazy servers only when needed.
+        server_name = self._tool_to_server.get(tool_name)
+        if not server_name:
+            for lazy_state in self._servers.values():
+                if lazy_state.connected and lazy_state.lazy_tools and not lazy_state.tools:
+                    await self._discover_tools(lazy_state)
             server_name = self._tool_to_server.get(tool_name)
-            if server_name:
-                cached = self._cache.get(server_name, tool_name, arguments)
-                if cached is not None:
-                    logger.debug("Cache hit for tool '%s'", tool_name)
-                    return cached
+
+        # Check cache
+        if use_cache and server_name:
+            cached = self._cache.get(server_name, tool_name, arguments)
+            if cached is not None:
+                logger.debug("Cache hit for tool '%s'", tool_name)
+                return cached
 
         # Find server
-        server_name = self._tool_to_server.get(tool_name)
         if not server_name or server_name not in self._servers:
             raise KeyError(f"Tool '{tool_name}' not found in any MCP server")
         state = self._servers[server_name]

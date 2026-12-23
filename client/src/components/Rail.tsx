@@ -16,7 +16,8 @@ export type ViewId =
   | "skills"
   | "files"
   | "code"
-  | "gateway";
+  | "gateway"
+  | "trace";
 
 export type RailItem = {
   id: ViewId;
@@ -42,6 +43,7 @@ const RAIL_DEFS: RailDef[] = [
   { id: "code", icon: "code", labelKey: "rail.code.label", hintKey: "rail.code.hint" },
   { id: "files", icon: "folder", labelKey: "rail.files.label", hintKey: "rail.files.hint" },
   { id: "gateway", icon: "radio", labelKey: "rail.gateway.label", hintKey: "rail.gateway.hint" },
+  { id: "trace", icon: "trace", labelKey: "rail.trace.label", hintKey: "rail.trace.hint" },
 ];
 
 /** Resolve rail items in the current locale. Call at render time, not module load. */
