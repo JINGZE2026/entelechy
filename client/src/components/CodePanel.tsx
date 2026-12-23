@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { t, tf, useLocale } from "../i18n/strings";
 import {
   baselineCodeSession,
   cleanupCodeSession,
@@ -23,6 +24,7 @@ export default function CodePanel({
   onClose: () => void;
   defaultFolder?: string;
 }) {
+  useLocale();
   const [sessions, setSessions] = useState<CodeSession[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [repo, setRepo] = useState(defaultFolder);
@@ -48,7 +50,7 @@ export default function CodePanel({
       setSessions(r.sessions);
       setSelected((cur) => (cur && r.sessions.some((s) => s.id === cur) ? cur : r.sessions[0]?.id || null));
     } catch (e) {
-      notify("err", "加载会话失败：" + (e as Error).message);
+      notify("err", tf("code.toast.loadFailed", { error: (e as Error).message }));
     }
   }, [notify]);
 
@@ -65,7 +67,7 @@ export default function CodePanel({
 
   const onCreate = async () => {
     if (!repo.trim() || !task.trim()) {
-      notify("err", "请填写仓库路径与任务描述");
+      notify("err", t("code.toast.needRepoTask"));
       return;
     }
     setCreating(true);
@@ -76,10 +78,10 @@ export default function CodePanel({
       setRepo("");
       setFormOpen(false);
       setSelected(s.id);
-      notify("ok", "已创建隔离工作树，可点「运行」让 Agent 实现");
+      notify("ok", t("code.toast.created"));
       await refresh();
     } catch (e) {
-      notify("err", "创建失败：" + (e as Error).message);
+      notify("err", tf("code.toast.createFailed", { error: (e as Error).message }));
     } finally {
       setCreating(false);
     }
@@ -100,37 +102,37 @@ export default function CodePanel({
   const runOne = (id: string) =>
     withBusy(id, async () => {
       await runCodeSession(id, maxFixAttempts);
-      return "实现完成，已自动运行测试";
+      return t("code.toast.implemented");
     });
 
   const verifyOne = (id: string) =>
     withBusy(id, async () => {
       const r = await verifyCodeSession(id);
-      if (!r.ran) return r.message || "无测试可跑";
-      if (r.success) return "测试通过 ✅";
+      if (!r.ran) return r.message || t("code.toast.noTests");
+      if (r.success) return t("code.toast.testsPassed");
       const analysis = r.failure_analysis;
       if (analysis?.new_failures?.length) {
-        return "测试未通过 ❌（新增失败：" + analysis.new_failures.slice(0, 3).join(", ") + "）";
+        return tf("code.toast.testsFailedNew", { tests: analysis.new_failures.slice(0, 3).join(", ") });
       }
       if (analysis?.existing_failures?.length) {
-        return "测试未通过 ❌（仅原有失败：" + analysis.existing_failures.slice(0, 3).join(", ") + "）";
+        return tf("code.toast.testsFailedExisting", { tests: analysis.existing_failures.slice(0, 3).join(", ") });
       }
-      return "测试未通过 ❌";
+      return t("code.toast.testsFailed");
     });
 
   const baselineOne = (id: string) =>
     withBusy(id, async () => {
       const r = await baselineCodeSession(id);
-      if (!r.ran) return r.message || "基线测试未运行";
+      if (!r.ran) return r.message || t("code.toast.baselineNotRun");
       return r.success
-        ? "基线测试通过 ✅"
-        : `基线存在失败（${r.failed_tests?.length || 0} 项），已与修改后结果分开记录`;
+        ? t("code.toast.baselinePassed")
+        : tf("code.toast.baselineFailed", { count: r.failed_tests?.length || 0 });
     });
 
   const commitOne = (id: string) =>
     withBusy(id, async () => {
       const r = await commitCodeSession(id);
-      return r.success ? `已本地提交 ${String(r.commit || "").slice(0, 10)}（未 push / 未开 PR）` : r.message;
+      return r.success ? tf("code.toast.committed", { sha: String(r.commit || "").slice(0, 10) }) : r.message;
     });
 
   const prOne = (id: string) =>
@@ -138,21 +140,21 @@ export default function CodePanel({
       const r = await openPrCodeSession(id);
       if (r.success && r.url) {
         window.open(r.url, "_blank");
-        return "PR 已创建：" + r.url;
+        return tf("code.toast.prCreated", { url: r.url });
       }
-      if (r.commands) return r.message || "未自动开 PR";
-      return r.message || "开 PR 失败";
+      if (r.commands) return r.message || t("code.toast.prNotOpened");
+      return r.message || t("code.toast.prFailed");
     });
 
   const cleanupOne = (id: string) =>
     withBusy(id, async () => {
       await cleanupCodeSession(id);
-      return "已清理工作树与分支";
+      return t("code.toast.cleaned");
     });
 
   const resetOne = (id: string) =>
     withBusy(id, async () => {
-      if (!window.confirm("撤销该代码会话中的全部修改？此操作不可恢复。")) return "已取消";
+      if (!window.confirm(t("code.toast.resetConfirm"))) return t("code.toast.cancelled");
       const r = await resetCodeSession(id);
       return r.message;
     });
@@ -163,17 +165,17 @@ export default function CodePanel({
     <PanelShell
       className="code-panel"
       leading={(
-        <button type="button" className="iconbtn" onClick={onClose} title="关闭">
+        <button type="button" className="iconbtn" onClick={onClose} title={t("code.close")} aria-label={t("code.close")}>
           <Icon name="x" />
         </button>
       )}
       icon="code"
-      title="代码工作台"
-      subtitle="隔离工作树 · 测试门禁 · 自动 PR"
+      title={t("code.title")}
+      subtitle={t("code.subtitle")}
       actions={(
         <button type="button" className="btn primary" onClick={() => setFormOpen((o) => !o)}>
           <Icon name={formOpen ? "chevronDown" : "plus"} size={15} />
-          新建会话
+          {t("code.newSession")}
         </button>
       )}
     >
@@ -181,27 +183,27 @@ export default function CodePanel({
         <div className="code-create">
           {defaultFolder && (
             <div style={{ fontSize: 12, color: "var(--text-3)", marginBottom: 8 }}>
-              当前项目目录：<code>{defaultFolder}</code>
+              {t("code.currentDir")}<code>{defaultFolder}</code>
               {repo !== defaultFolder && (
                 <button type="button"
                   className="btn"
                   style={{ marginLeft: 8, height: 24, padding: "0 8px" }}
                   onClick={() => setRepo(defaultFolder)}
                 >
-                  使用当前项目目录
+                  {t("code.useCurrentDir")}
                 </button>
               )}
             </div>
           )}
           <div className="code-create-grid">
             <input
-              placeholder="仓库路径，如 /Users/me/project"
+              placeholder={t("code.repoPlaceholder")}
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
               autoFocus
             />
             <input
-              placeholder="任务描述，如：给 User 增加 email 字段校验"
+              placeholder={t("code.taskPlaceholder")}
               value={task}
               onChange={(e) => setTask(e.target.value)}
             />
@@ -209,29 +211,26 @@ export default function CodePanel({
           <div className="code-create-row">
             <input
               className="code-base"
-              placeholder="base 分支"
+              placeholder={t("code.basePlaceholder")}
               value={base}
               onChange={(e) => setBase(e.target.value)}
             />
             <input
-              placeholder="预声明测试命令（可选，如 python -m pytest -q）"
+              placeholder={t("code.testCmdPlaceholder")}
               value={testCmd}
               onChange={(e) => setTestCmd(e.target.value)}
               style={{ minWidth: 260 }}
-              title="受限执行：仅允许测试运行器，拒绝 shell 元字符；留空则自动检测"
+              title={t("code.testCmdTitle")}
             />
             <button type="button" className="btn" disabled={creating} onClick={onCreate}>
               {creating ? <Icon name="spinner" className="spin" /> : <Icon name="plus" />}
-              {creating ? "创建中…" : "创建会话"}
+              {creating ? t("code.creating") : t("code.create")}
             </button>
             <label className="code-fix-setting">
-              <span>自动修复</span>
+              <span>{t("code.autoFix")}</span>
               <select value={maxFixAttempts} onChange={(e) => setMaxFixAttempts(Number(e.target.value))}>
-                <option value={0}>关闭</option>
-                <option value={1}>1 轮</option>
-                <option value={2}>2 轮</option>
-                <option value={3}>3 轮</option>
-                <option value={5}>5 轮</option>
+                <option value={0}>{t("code.autoFixOff")}</option>
+                {[1, 2, 3, 5].map((n) => <option key={n} value={n}>{tf("code.autoFixRounds", { n })}</option>)}
               </select>
             </label>
           </div>
@@ -243,12 +242,12 @@ export default function CodePanel({
           {sessions.length === 0 ? (
             <div className="code-empty">
               <span className="code-empty-ic"><Icon name="code" size={26} /></span>
-              <strong>还没有代码会话</strong>
+              <strong>{t("code.emptyTitle")}</strong>
               <p>
-                填写仓库与任务，Entelechy 会在<em>隔离工作树</em>上自动实现代码、运行测试门禁，并可一键提 PR。
+                {t("code.emptyDesc1")}<em>{t("code.emptyDescEm")}</em>{t("code.emptyDesc2")}
               </p>
               <button type="button" className="btn primary" onClick={() => setFormOpen(true)}>
-                <Icon name="plus" size={15} /> 开始第一个任务
+                <Icon name="plus" size={15} /> {t("code.startFirst")}
               </button>
             </div>
           ) : (
@@ -292,7 +291,7 @@ export default function CodePanel({
           ) : (
             <div className="wb-main-empty">
               <Icon name="code" size={30} />
-              <span>选择左侧会话查看详情</span>
+              <span>{t("code.selectHint")}</span>
             </div>
           )}
         </div>

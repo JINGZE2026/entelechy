@@ -1,5 +1,23 @@
 import { useEffect, type RefObject } from "react";
 
+/**
+ * Close an overlay/menu on Escape. Listeners run in capture phase so a modal
+ * above the page closes first, and only when `active` is true.
+ */
+export function useEscape(active: boolean, onEscape: () => void): void {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onEscape();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [active, onEscape]);
+}
+
 const FOCUSABLE = [
   "a[href]",
   "area[href]",

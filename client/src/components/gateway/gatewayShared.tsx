@@ -1,3 +1,5 @@
+import { localeTag, t, tf } from "../../i18n/strings";
+
 export type BrandChannel = "ilink" | "wecom" | "feishu" | "dingtalk" | "qq";
 
 /** Brand marks are intentionally separate from the app's utility icon set. */
@@ -15,16 +17,16 @@ export const QR_TTL_MS = 5 * 60 * 1000;
 export function fmtAgo(ts: number): string {
   if (!ts) return "";
   const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (s < 60) return "刚刚";
-  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
-  return `${Math.floor(s / 86400)} 天前`;
+  if (s < 60) return t("auto.ago.justNow");
+  if (s < 3600) return tf("auto.ago.minutes", { n: Math.floor(s / 60) });
+  if (s < 86400) return tf("auto.ago.hours", { n: Math.floor(s / 3600) });
+  return tf("auto.ago.days", { n: Math.floor(s / 86400) });
 }
 
 export function fmtClock(ts: number): string {
   if (!ts) return "";
   try {
-    return new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return new Date(ts * 1000).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
   } catch {
     return "";
   }

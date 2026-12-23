@@ -36,8 +36,12 @@ class TestKeyboardAndControls:
 
     def test_capability_cards_handle_keyboard(self):
         skills = _read(SRC / "components" / "SkillsPanel.tsx")
-        assert 'e.key === "Enter" || e.key === " "' in skills
-        assert "e.currentTarget.click()" in skills
+        # v1.8.0: cards are real <button> hits (no role="button" wrappers around
+        # nested action buttons), so Enter/Space work natively and axe's
+        # nested-interactive violation is gone.
+        assert 'className="capability-card__hit"' in skills
+        assert 'role="button"' not in skills
+        assert 'tabIndex={0}' not in skills
 
     def test_dead_windowbar_nav_removed_and_markdown_alt(self):
         app = _read(SRC / "App.tsx")

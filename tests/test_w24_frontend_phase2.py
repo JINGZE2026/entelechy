@@ -45,7 +45,10 @@ class TestStructuredMessageFlow:
         chat = _read(SRC / "components" / "ChatPanel.tsx")
         assert 'className="turn-steps"' in chat
         # v0.9.41: no task shell; WorkBuddy-style inline elapsed/live meta inside the message.
-        assert "msg__elapsed" in chat and "已处理" in chat
+        # v1.8.0: copy is resolved through the shared i18n table.
+        strings = _read(SRC / "i18n" / "strings.ts")
+        assert "msg__elapsed" in chat and 'tf("chat.elapsed"' in chat
+        assert '"chat.elapsed": "已处理 {elapsed}"' in strings
         assert "ExecutionSummary" not in chat and "execution-summary" not in chat
         assert '<button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>允许一次</button>' in chat
         assert '<button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>拒绝</button>' in chat

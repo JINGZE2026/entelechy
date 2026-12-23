@@ -1,13 +1,15 @@
 import { Icon } from "../../lib/icons";
+import { t, tf, useLocale } from "../../i18n/strings";
 import type { GatewayStatus } from "../../api";
 import { fmtAgo } from "./gatewayShared";
 
 export default function GatewayLogs({ status }: { status: GatewayStatus | null }) {
+  useLocale();
   if (!status || status.logs.length === 0) return null;
   return (
             <details className="gw-logs">
               <summary>
-                通知记录（{status.log_count}）
+                {tf("gw.logs.title", { count: status.log_count })}
                 <span className="browser-text-chevron"><Icon name="chevronDown" size={12} /></span>
               </summary>
               <div className="gw-logs-list">
@@ -18,7 +20,7 @@ export default function GatewayLogs({ status }: { status: GatewayStatus | null }
                     <span className="gw-log-ch">{status.channels[l.channel]?.label || l.channel}</span>
                     <span className="gw-log-title">{l.title}</span>
                     <span className={`gw-log-status${l.ok ? " ok" : " err"}`}>
-                      {l.ok ? "成功" : l.error ? l.error.slice(0, 40) : "失败"}
+                      {l.ok ? t("gw.logs.ok") : l.error ? l.error.slice(0, 40) : t("gw.logs.fail")}
                     </span>
                   </div>
                 ))}

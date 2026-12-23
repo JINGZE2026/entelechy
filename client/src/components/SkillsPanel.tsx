@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { t, tf, useLocale, type StringKey } from "../i18n/strings";
+import { useEscape, useFocusTrap } from "../lib/focus";
 import * as api from "../api";
 import type { GatewayChannelInfo, RemoteSkill, SkillMarketItem } from "../api";
 
@@ -7,45 +9,157 @@ interface Props { onClose: () => void; onUseSkill: (name: string) => void; onOpe
 type HubTab = "skills" | "plugins" | "connectors" | "partners";
 type SkillTab = "local" | "market";
 
-const SKILL_CATEGORIES = ["精选", "办公协作", "内容创作", "研究分析", "数据处理", "开发工具", "学习教育"];
-const PLUGIN_CATEGORIES = ["全部", "内容创作", "办公提效", "研究分析", "开发工具", "数据处理", "已添加"];
-const PARTNER_CATEGORIES = ["全部", "内容创作", "办公提效", "开发工具", "学习教育", "我的伙伴"];
-const PLUGINS = [
-  { id: "research", icon: "globe", title: "深度研究", desc: "自动检索资料、交叉验证来源并输出结构化报告", category: "研究分析", tags: ["多源检索", "引用溯源", "研究报告"] },
-  { id: "browser", icon: "search", title: "浏览器自动化", desc: "打开网页、提取信息、填写表单并完成重复操作", category: "办公提效", tags: ["网页操作", "数据采集", "自动填表"] },
-  { id: "document", icon: "book", title: "文档工厂", desc: "生成和整理 Word、PDF、PPT 等专业文档", category: "内容创作", tags: ["Word", "PDF", "演示文稿"] },
-  { id: "code", icon: "code", title: "代码工程师", desc: "编写、调试、审查代码并运行隔离测试", category: "开发工具", tags: ["代码审查", "测试", "重构"] },
-  { id: "data", icon: "sliders", title: "数据分析师", desc: "读取表格并完成清洗、分析、可视化和结论提炼", category: "数据处理", tags: ["表格分析", "图表", "洞察"] },
-  { id: "media", icon: "image", title: "视觉创作", desc: "根据主题生成图片、海报和视觉素材", category: "内容创作", tags: ["图片生成", "海报", "创意设计"] },
+const SKILL_CATEGORIES: { id: string; key: StringKey }[] = [
+  { id: "featured", key: "cap.cat.featured" },
+  { id: "office", key: "cap.cat.office" },
+  { id: "content", key: "cap.cat.content" },
+  { id: "research", key: "cap.cat.research" },
+  { id: "data", key: "cap.cat.data" },
+  { id: "dev", key: "cap.cat.dev" },
+  { id: "learn", key: "cap.cat.learn" },
 ];
-type Partner = { id: string; icon: string; title: string; desc: string; category: string; tags: string[]; custom?: boolean };
-const DEFAULT_PARTNERS: Partner[] = [
-  { id: "analyst", icon: "chart", title: "数据分析师", desc: "擅长业务数据分析与指标诊断，帮你从数据中找到答案", category: "办公提效", tags: ["业务分析", "经营诊断"] },
-  { id: "ppt", icon: "image", title: "PPT 制作专家", desc: "把零散的业务思路整理成有逻辑、有视觉的演示文稿", category: "内容创作", tags: ["演示策划", "网页演示"] },
-  { id: "designer", icon: "sparkles", title: "UI 设计师", desc: "专注设计系统与组件规范，打磨界面细节和交互体验", category: "内容创作", tags: ["界面原型", "组件规范"] },
-  { id: "writer", icon: "message", title: "内容创作伙伴", desc: "从选题、撰写到发布，持续产出有观点的内容", category: "内容创作", tags: ["选题", "写作", "编辑"] },
-  { id: "engineer", icon: "code", title: "高级开发工程师", desc: "帮你把想法变成真正能用的产品，定位问题并完成修复", category: "开发工具", tags: ["功能开发", "问题排查"] },
-  { id: "strategy", icon: "briefcase", title: "战略报告顾问", desc: "面向职场写作与知识工作，输出清晰有说服力的报告", category: "办公提效", tags: ["执行摘要", "决策报告"] },
-  { id: "interview", icon: "user", title: "AI 面试陪练官", desc: "面向求职者提供简历诊断、模拟面试和成长建议", category: "学习教育", tags: ["面试训练", "职业发展"] },
-  { id: "marketing", icon: "globe", title: "增长运营专家", desc: "围绕产品卖点、用户画像和渠道策略制定增长计划", category: "办公提效", tags: ["用户洞察", "增长策略"] },
-  { id: "teacher", icon: "book", title: "学习教练", desc: "把复杂知识拆成容易理解、可以坚持的学习路径", category: "学习教育", tags: ["知识梳理", "学习计划"] },
+const PLUGIN_CATEGORIES: { id: string; key: StringKey }[] = [
+  { id: "all", key: "cap.cat.all" },
+  { id: "content", key: "cap.cat.content" },
+  { id: "officeBoost", key: "cap.cat.officeBoost" },
+  { id: "research", key: "cap.cat.research" },
+  { id: "dev", key: "cap.cat.dev" },
+  { id: "data", key: "cap.cat.data" },
+  { id: "added", key: "cap.cat.added" },
+];
+const PARTNER_CATEGORIES: { id: string; key: StringKey }[] = [
+  { id: "all", key: "cap.cat.all" },
+  { id: "content", key: "cap.cat.content" },
+  { id: "officeBoost", key: "cap.cat.officeBoost" },
+  { id: "dev", key: "cap.cat.dev" },
+  { id: "learn", key: "cap.cat.learn" },
+  { id: "minePartners", key: "cap.cat.minePartners" },
+];
+
+type PluginDef = { id: string; icon: string; cat: string; titleKey: StringKey; descKey: StringKey; tagKeys: StringKey[] };
+const PLUGINS: PluginDef[] = [
+  { id: "research", icon: "globe", cat: "research", titleKey: "cap.plugin.research.title", descKey: "cap.plugin.research.desc", tagKeys: ["cap.plugin.research.t0", "cap.plugin.research.t1", "cap.plugin.research.t2"] },
+  { id: "browser", icon: "search", cat: "officeBoost", titleKey: "cap.plugin.browser.title", descKey: "cap.plugin.browser.desc", tagKeys: ["cap.plugin.browser.t0", "cap.plugin.browser.t1", "cap.plugin.browser.t2"] },
+  { id: "document", icon: "book", cat: "content", titleKey: "cap.plugin.document.title", descKey: "cap.plugin.document.desc", tagKeys: ["cap.plugin.document.t0", "cap.plugin.document.t1", "cap.plugin.document.t2"] },
+  { id: "code", icon: "code", cat: "dev", titleKey: "cap.plugin.code.title", descKey: "cap.plugin.code.desc", tagKeys: ["cap.plugin.code.t0", "cap.plugin.code.t1", "cap.plugin.code.t2"] },
+  { id: "data", icon: "sliders", cat: "data", titleKey: "cap.plugin.data.title", descKey: "cap.plugin.data.desc", tagKeys: ["cap.plugin.data.t0", "cap.plugin.data.t1", "cap.plugin.data.t2"] },
+  { id: "media", icon: "image", cat: "content", titleKey: "cap.plugin.media.title", descKey: "cap.plugin.media.desc", tagKeys: ["cap.plugin.media.t0", "cap.plugin.media.t1", "cap.plugin.media.t2"] },
+];
+
+type PartnerDef = { id: string; icon: string; cat: string; titleKey: StringKey; descKey: StringKey; tagKeys: StringKey[]; custom?: boolean };
+const DEFAULT_PARTNERS: PartnerDef[] = [
+  { id: "analyst", icon: "chart", cat: "officeBoost", titleKey: "cap.partner.analyst.title", descKey: "cap.partner.analyst.desc", tagKeys: ["cap.partner.analyst.t0", "cap.partner.analyst.t1"] },
+  { id: "ppt", icon: "image", cat: "content", titleKey: "cap.partner.ppt.title", descKey: "cap.partner.ppt.desc", tagKeys: ["cap.partner.ppt.t0", "cap.partner.ppt.t1"] },
+  { id: "designer", icon: "sparkles", cat: "content", titleKey: "cap.partner.designer.title", descKey: "cap.partner.designer.desc", tagKeys: ["cap.partner.designer.t0", "cap.partner.designer.t1"] },
+  { id: "writer", icon: "message", cat: "content", titleKey: "cap.partner.writer.title", descKey: "cap.partner.writer.desc", tagKeys: ["cap.partner.writer.t0", "cap.partner.writer.t1", "cap.partner.writer.t2"] },
+  { id: "engineer", icon: "code", cat: "dev", titleKey: "cap.partner.engineer.title", descKey: "cap.partner.engineer.desc", tagKeys: ["cap.partner.engineer.t0", "cap.partner.engineer.t1"] },
+  { id: "strategy", icon: "briefcase", cat: "officeBoost", titleKey: "cap.partner.strategy.title", descKey: "cap.partner.strategy.desc", tagKeys: ["cap.partner.strategy.t0", "cap.partner.strategy.t1"] },
+  { id: "interview", icon: "user", cat: "learn", titleKey: "cap.partner.interview.title", descKey: "cap.partner.interview.desc", tagKeys: ["cap.partner.interview.t0", "cap.partner.interview.t1"] },
+  { id: "marketing", icon: "globe", cat: "officeBoost", titleKey: "cap.partner.marketing.title", descKey: "cap.partner.marketing.desc", tagKeys: ["cap.partner.marketing.t0", "cap.partner.marketing.t1"] },
+  { id: "teacher", icon: "book", cat: "learn", titleKey: "cap.partner.teacher.title", descKey: "cap.partner.teacher.desc", tagKeys: ["cap.partner.teacher.t0", "cap.partner.teacher.t1"] },
 ];
 const CONNECTOR_FALLBACK = [
-  { id: "feishu", label: "飞书", icon: "link", desc: "直接处理飞书文档、日历和消息", group: "办公协作" },
-  { id: "wecom", label: "企业微信", icon: "message", desc: "通过企业微信接收任务结果和通知", group: "办公协作" },
-  { id: "dingtalk", label: "钉钉", icon: "bell", desc: "连接钉钉消息与组织协作能力", group: "办公协作" },
-  { id: "notion", label: "Notion", icon: "book", desc: "查找资料、整理知识库和项目文档", group: "知识管理" },
-  { id: "telegram", label: "Telegram", icon: "send", desc: "通过 Telegram 接收智能体通知", group: "消息渠道" },
-  { id: "webhook", label: "Webhook", icon: "globe", desc: "使用标准 Webhook 连接你的业务系统", group: "开发工具" },
+  { id: "feishu", icon: "link", descKey: "cap.conn.feishu.desc" as StringKey, groupKey: "cap.cat.office" as StringKey },
+  { id: "wecom", icon: "message", descKey: "cap.conn.wecom.desc" as StringKey, groupKey: "cap.cat.office" as StringKey },
+  { id: "dingtalk", icon: "bell", descKey: "cap.conn.dingtalk.desc" as StringKey, groupKey: "cap.cat.office" as StringKey },
+  { id: "notion", icon: "book", descKey: "cap.conn.notion.desc" as StringKey, groupKey: "cap.cat.knowledge" as StringKey },
+  { id: "telegram", icon: "send", descKey: "cap.conn.telegram.desc" as StringKey, groupKey: "cap.cat.channel" as StringKey },
+  { id: "webhook", icon: "globe", descKey: "cap.conn.webhook.desc" as StringKey, groupKey: "cap.cat.dev" as StringKey },
 ];
-const SOURCE_LABEL: Record<string, string> = { builtin: "内置", user: "用户", project: "项目", installed: "已安装" };
+
+const BUILTIN_SKILL_KEYS: Record<string, { title: StringKey; desc: StringKey }> = {
+  browser_automation: { title: "cap.skill.browser_automation.title", desc: "cap.skill.browser_automation.desc" },
+  code_analysis: { title: "cap.skill.code_analysis.title", desc: "cap.skill.code_analysis.desc" },
+  data_processing: { title: "cap.skill.data_processing.title", desc: "cap.skill.data_processing.desc" },
+  deep_reasoning: { title: "cap.skill.deep_reasoning.title", desc: "cap.skill.deep_reasoning.desc" },
+  document_processing: { title: "cap.skill.document_processing.title", desc: "cap.skill.document_processing.desc" },
+  file_generation: { title: "cap.skill.file_generation.title", desc: "cap.skill.file_generation.desc" },
+  human_approval: { title: "cap.skill.human_approval.title", desc: "cap.skill.human_approval.desc" },
+  mcp_tools: { title: "cap.skill.mcp_tools.title", desc: "cap.skill.mcp_tools.desc" },
+  model_routing: { title: "cap.skill.model_routing.title", desc: "cap.skill.model_routing.desc" },
+  multi_agent: { title: "cap.skill.multi_agent.title", desc: "cap.skill.multi_agent.desc" },
+  notification: { title: "cap.skill.notification.title", desc: "cap.skill.notification.desc" },
+  rag_qa: { title: "cap.skill.rag_qa.title", desc: "cap.skill.rag_qa.desc" },
+  scheduling: { title: "cap.skill.scheduling.title", desc: "cap.skill.scheduling.desc" },
+  task_planning: { title: "cap.skill.task_planning.title", desc: "cap.skill.task_planning.desc" },
+  web_research: { title: "cap.skill.web_research.title", desc: "cap.skill.web_research.desc" },
+  workflow_design: { title: "cap.skill.workflow_design.title", desc: "cap.skill.workflow_design.desc" },
+};
+
+const CAT_KEYS: Record<string, StringKey> = {
+  featured: "cap.cat.featured",
+  all: "cap.cat.all",
+  added: "cap.cat.added",
+  minePartners: "cap.cat.minePartners",
+  office: "cap.cat.office",
+  officeBoost: "cap.cat.officeBoost",
+  content: "cap.cat.content",
+  research: "cap.cat.research",
+  data: "cap.cat.data",
+  dev: "cap.cat.dev",
+  learn: "cap.cat.learn",
+  knowledge: "cap.cat.knowledge",
+  channel: "cap.cat.channel",
+};
+
+function readCustomPartners(): PartnerDef[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem("entelechy_custom_partners_v1") || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.map((item: any) => ({
+      id: String(item.id || `custom_${Date.now()}`),
+      icon: item.icon || "robot",
+      cat: "minePartners",
+      titleKey: (item.titleKey || item.title || "") as StringKey,
+      descKey: (item.descKey || item.desc || "") as StringKey,
+      tagKeys: Array.isArray(item.tagKeys) ? item.tagKeys : [t("cap.partner.customTag")],
+      custom: true,
+    })).filter((item) => item.titleKey);
+  } catch {
+    return [];
+  }
+}
+
+const SOURCE_KEYS: Record<string, StringKey> = {
+  builtin: "cap.source.builtin",
+  user: "cap.source.user",
+  project: "cap.source.project",
+  installed: "cap.source.installed",
+};
+function sourceLabel(src: string): string {
+  return SOURCE_KEYS[src] ? t(SOURCE_KEYS[src]) : src;
+}
 function sourceClass(src: string): string { return src === "builtin" ? "b" : src === "installed" || src === "user" ? "ok" : "accent"; }
 
+function skillDisplay(s: SkillMarketItem): { title: string; desc: string } {
+  const keys = s.source === "builtin" ? BUILTIN_SKILL_KEYS[s.name] : undefined;
+  if (keys) return { title: t(keys.title), desc: t(keys.desc) };
+  return { title: s.name, desc: s.description || t("cap.detail.noDesc") };
+}
+
+type DetailState = {
+  kind: "skill" | "plugin" | "connector" | "partner";
+  title: string;
+  eyebrow: string;
+  icon: string;
+  desc: string;
+  tags: string[];
+  meta: { label: string; value: string }[];
+  permissions?: string;
+  actionLabel?: string;
+  added?: boolean;
+  onAction?: () => void;
+  enabled?: boolean;
+  onToggle?: () => void;
+  toggleAria?: string;
+};
+
 export default function SkillsPanel({ onClose, onUseSkill, onOpenGateway }: Props) {
+  useLocale();
   const [hubTab, setHubTab] = useState<HubTab>("skills");
   const [skillTab, setSkillTab] = useState<SkillTab>("local");
   const [scope, setScope] = useState<"all" | "mine">("all");
-  const [category, setCategory] = useState("精选");
+  const [category, setCategory] = useState("featured");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<SkillMarketItem[]>([]);
   const [remote, setRemote] = useState<RemoteSkill[]>([]);
@@ -61,85 +175,564 @@ export default function SkillsPanel({ onClose, onUseSkill, onOpenGateway }: Prop
   const [runOutput, setRunOutput] = useState<{ name: string; text: string } | null>(null);
   const [installedPlugins, setInstalledPlugins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("entelechy_plugins_v1") || "[]"); } catch { return []; } });
   const [addedPartners, setAddedPartners] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("entelechy_partners_v1") || "[]"); } catch { return []; } });
-  const [customPartners, setCustomPartners] = useState<Partner[]>(() => { try { return JSON.parse(localStorage.getItem("entelechy_custom_partners_v1") || "[]"); } catch { return []; } });
+  const [customPartners, setCustomPartners] = useState<PartnerDef[]>(readCustomPartners);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createPrompt, setCreatePrompt] = useState("");
-  const [detail, setDetail] = useState<{ title: string; eyebrow: string; icon: string; desc: string; tags: string[]; action?: string; added?: boolean; onAction?: () => void } | null>(null);
+  const [detail, setDetail] = useState<DetailState | null>(null);
+
+  const detailRef = useRef<HTMLElement>(null);
+  const createRef = useRef<HTMLDivElement>(null);
+  const closeDetail = useCallback(() => setDetail(null), []);
+  const closeCreate = useCallback(() => setCreateOpen(false), []);
+  useFocusTrap(detailRef, Boolean(detail));
+  useEscape(Boolean(detail), closeDetail);
+  useFocusTrap(createRef, createOpen);
+  useEscape(createOpen, closeCreate);
 
   const refresh = useCallback(async () => {
     setLoading(true); setError(null);
     try {
       const [skills, gateway] = await Promise.all([api.getSkillCatalog().catch(() => ({ skills: [] as SkillMarketItem[], count: 0 })), api.getGatewayStatus().catch(() => null)]);
       setItems(skills.skills || []); if (gateway) setGwChannels(Object.values(gateway.channels || {}));
-    } catch (e: any) { setError(e?.message || "加载能力中心失败"); } finally { setLoading(false); }
+    } catch (e: any) { setError(e?.message || t("cap.error.load")); } finally { setLoading(false); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => { if (message) { const t = window.setTimeout(() => setMessage(null), 2800); return () => window.clearTimeout(t); } }, [message]);
+  useEffect(() => { if (message) { const timer = window.setTimeout(() => setMessage(null), 2800); return () => window.clearTimeout(timer); } }, [message]);
+
   const doSearch = useCallback(async (q: string) => {
     if (!q.trim()) { setRemote([]); setLocalHits([]); return; }
     setSearching(true);
     try { const r = await api.searchSkills(q, 20); setLocalHits(r.local); setRemote(r.remote); setRemoteAvailable(r.remote_available); setSearchNote(r.note || ""); }
-    catch (e: any) { setError(e?.message || "搜索失败"); } finally { setSearching(false); }
+    catch (e: any) { setError(e?.message || t("cap.error.search")); } finally { setSearching(false); }
   }, []);
+
   const installedCount = useMemo(() => items.filter((s) => s.installed).length, [items]);
-  const partners = useMemo(() => [...customPartners, ...DEFAULT_PARTNERS], [customPartners]);
+  const scopeSkills = useMemo(
+    () => items.filter((s) => (scope === "mine" ? s.installed : (s.installed || ["builtin", "user", "project"].includes(s.source)))),
+    [items, scope],
+  );
+  const partners = useMemo<PartnerDef[]>(
+    () => [...customPartners, ...DEFAULT_PARTNERS],
+    [customPartners],
+  );
+  const partnerTitle = (p: PartnerDef) => (p.custom ? p.titleKey : t(p.titleKey));
+  const partnerDesc = (p: PartnerDef) => (p.custom ? p.descKey : t(p.descKey));
+  const partnerTags = (p: PartnerDef) => (p.custom ? p.tagKeys : p.tagKeys.map((k) => t(k)));
+
+  const matchCat = useCallback((raw: string | undefined, catId: string) => {
+    if (catId === "featured" || catId === "all") return true;
+    const label = CAT_KEYS[catId] ? t(CAT_KEYS[catId]) : catId;
+    const value = (raw || "").toLowerCase();
+    return value === catId || value === label.toLowerCase();
+  }, []);
+
   const visiblePlugins = useMemo(() => PLUGINS.filter((p) => {
-    const categoryMatch = category === "全部" || (category === "已添加" ? installedPlugins.includes(p.id) : p.category === category);
+    const title = t(p.titleKey); const desc = t(p.descKey); const tags = p.tagKeys.map((k) => t(k)).join("");
+    const categoryMatch = category === "all" || (category === "added" ? installedPlugins.includes(p.id) : p.cat === category);
     const scopeMatch = scope === "all" || installedPlugins.includes(p.id);
-    return categoryMatch && scopeMatch && (!query.trim() || `${p.title}${p.desc}${p.tags.join("")}`.toLowerCase().includes(query.trim().toLowerCase()));
+    return categoryMatch && scopeMatch && (!query.trim() || `${title}${desc}${tags}`.toLowerCase().includes(query.trim().toLowerCase()));
   }), [category, installedPlugins, query, scope]);
+
   const visiblePartners = useMemo(() => partners.filter((p) => {
-    const categoryMatch = category === "全部" || (category === "我的伙伴" ? p.custom : p.category === category);
+    const title = partnerTitle(p); const desc = partnerDesc(p); const tags = partnerTags(p).join("");
+    const categoryMatch = category === "all" || (category === "minePartners" ? Boolean(p.custom) : p.cat === category);
     const scopeMatch = scope === "all" || addedPartners.includes(p.id);
-    return categoryMatch && scopeMatch && (!query.trim() || `${p.title}${p.desc}${p.tags.join("")}`.toLowerCase().includes(query.trim().toLowerCase()));
+    return categoryMatch && scopeMatch && (!query.trim() || `${title}${desc}${tags}`.toLowerCase().includes(query.trim().toLowerCase()));
   }), [addedPartners, category, partners, query, scope]);
-  const connectors = useMemo(() => gwChannels.length > 0 ? gwChannels.map((c) => ({ id: c.id, label: c.label, icon: c.icon || "link", desc: c.desc, group: c.group || "连接器", bound: c.bound, enabled: c.enabled })) : CONNECTOR_FALLBACK.map((c) => ({ ...c, bound: false, enabled: true })), [gwChannels]);
+
+  const connectors = useMemo(() => gwChannels.length > 0
+    ? gwChannels.map((c) => ({ id: c.id, label: c.label, icon: c.icon || "link", desc: c.desc, group: c.group || t("cap.eyebrow.connector"), bound: c.bound, enabled: c.enabled }))
+    : CONNECTOR_FALLBACK.map((c) => ({ id: c.id, label: t(`cap.conn.${c.id}.label` as StringKey), icon: c.icon, desc: t(c.descKey), group: t(c.groupKey), bound: false, enabled: true })),
+  [gwChannels]);
   const visibleConnectors = useMemo(() => scope === "mine" ? connectors.filter((c) => c.bound) : connectors, [connectors, scope]);
-  const localSkillItems = useMemo(() => items.filter((s) => (scope === "mine" ? s.installed : (s.installed || ["builtin", "user", "project"].includes(s.source))) && (category === "精选" || category === "全部" || !category || s.category === category) && (!query.trim() || `${s.name}${s.description}`.toLowerCase().includes(query.trim().toLowerCase()))), [category, items, query, scope]);
+
+  const localSkillItems = useMemo(() => scopeSkills.filter((s) => {
+    const match = matchCat(s.category, category) && (!query.trim() || `${s.name}${s.description}${skillDisplay(s).title}${skillDisplay(s).desc}`.toLowerCase().includes(query.trim().toLowerCase()));
+    return match;
+  }), [category, matchCat, query, scopeSkills]);
 
   const runSkill = async (name: string) => {
     setBusyName(name); setError(null);
-    try { const r = await api.runSkill(name); const text = r.mode === "script" ? (r.error ? `错误：${r.error}` : r.output || "（无输出）") : r.instructions.slice(0, 1500) + (r.instructions.length > 1500 ? "\n…（已截断）" : ""); setRunOutput({ name, text }); onUseSkill(name); }
-    catch (e: any) { setError(e?.message || "运行失败"); } finally { setBusyName(null); }
+    try {
+      const r = await api.runSkill(name);
+      const text = r.mode === "script"
+        ? (r.error ? tf("cap.run.error", { error: r.error }) : r.output || t("cap.run.empty"))
+        : r.instructions.slice(0, 1500) + (r.instructions.length > 1500 ? `\n${t("cap.run.truncated")}` : "");
+      setRunOutput({ name, text }); onUseSkill(name);
+    } catch (e: any) { setError(e?.message || t("cap.error.run")); } finally { setBusyName(null); }
   };
   const installSkill = async (slug: string) => {
     setBusyName(slug); setError(null);
-    try { const r = await api.installSkill(slug); if (!r.success) throw new Error(r.message || "安装失败"); setMessage({ ok: true, text: "技能已添加" }); await refresh(); }
-    catch (e: any) { setError(e?.message || "安装失败"); } finally { setBusyName(null); }
+    try { const r = await api.installSkill(slug); if (!r.success) throw new Error(r.message || t("cap.error.install")); setMessage({ ok: true, text: t("cap.toast.skillAdded") }); await refresh(); }
+    catch (e: any) { setError(e?.message || t("cap.error.install")); } finally { setBusyName(null); }
   };
-  const uninstallSkill = async (name: string) => { setBusyName(name); try { await api.uninstallSkill(name); setMessage({ ok: true, text: "技能已移除" }); await refresh(); } catch (e: any) { setError(e?.message || "移除失败"); } finally { setBusyName(null); } };
-  const togglePlugin = (id: string, title: string) => { const next = installedPlugins.includes(id) ? installedPlugins.filter((x) => x !== id) : [...installedPlugins, id]; setInstalledPlugins(next); localStorage.setItem("entelechy_plugins_v1", JSON.stringify(next)); setMessage({ ok: true, text: next.includes(id) ? `${title} 已添加到能力中心` : `${title} 已移除` }); };
-  const togglePartner = (id: string, title: string) => { const next = addedPartners.includes(id) ? addedPartners.filter((x) => x !== id) : [...addedPartners, id]; setAddedPartners(next); localStorage.setItem("entelechy_partners_v1", JSON.stringify(next)); setMessage({ ok: true, text: next.includes(id) ? `${title} 已加入我的伙伴` : `${title} 已移除` }); };
-  const testConnector = async (id: string, label: string) => { setBusyName(id); try { const r = await api.testGateway(id); setMessage({ ok: !!r.ok, text: r.ok ? `${label} 连接正常` : (r.error || "连接测试失败") }); } catch (e: any) { setMessage({ ok: false, text: e?.message || "连接测试失败" }); } finally { setBusyName(null); } };
-  const createPartner = () => { const title = createName.trim(); if (!title) return; const id = `custom_${Date.now()}`; const item: Partner = { id, icon: "robot", title, desc: createPrompt.trim() || "一个可以在工作任务中调用的专属伙伴", category: "我的伙伴", tags: ["自定义"], custom: true }; const next = [item, ...customPartners]; setCustomPartners(next); localStorage.setItem("entelechy_custom_partners_v1", JSON.stringify(next)); setAddedPartners((prev) => [...prev, id]); setCreateName(""); setCreatePrompt(""); setCreateOpen(false); setMessage({ ok: true, text: "伙伴已创建" }); };
+  const uninstallSkill = async (name: string) => { setBusyName(name); try { await api.uninstallSkill(name); setMessage({ ok: true, text: t("cap.toast.skillRemoved") }); await refresh(); } catch (e: any) { setError(e?.message || t("cap.error.uninstall")); } finally { setBusyName(null); } };
+  const togglePlugin = (id: string, title: string) => {
+    const next = installedPlugins.includes(id) ? installedPlugins.filter((x) => x !== id) : [...installedPlugins, id];
+    setInstalledPlugins(next); localStorage.setItem("entelechy_plugins_v1", JSON.stringify(next));
+    setMessage({ ok: true, text: next.includes(id) ? tf("cap.toast.pluginAdded", { title }) : tf("cap.toast.pluginRemoved", { title }) });
+  };
+  const togglePartner = (id: string, title: string) => {
+    const next = addedPartners.includes(id) ? addedPartners.filter((x) => x !== id) : [...addedPartners, id];
+    setAddedPartners(next); localStorage.setItem("entelechy_partners_v1", JSON.stringify(next));
+    setMessage({ ok: true, text: next.includes(id) ? tf("cap.toast.partnerAdded", { title }) : tf("cap.toast.partnerRemoved", { title }) });
+  };
+  const testConnector = async (id: string, label: string) => {
+    setBusyName(id);
+    try { const r = await api.testGateway(id); setMessage({ ok: !!r.ok, text: r.ok ? tf("cap.toast.connOk", { label }) : (r.error || t("cap.error.connect")) }); }
+    catch (e: any) { setMessage({ ok: false, text: e?.message || t("cap.error.connect") }); } finally { setBusyName(null); }
+  };
+  const createPartner = () => {
+    const title = createName.trim(); if (!title) return;
+    const id = `custom_${Date.now()}`;
+    const item: PartnerDef = {
+      id, icon: "robot", cat: "minePartners",
+      titleKey: title as StringKey, descKey: (createPrompt.trim() || t("cap.partner.defaultDesc")) as StringKey,
+      tagKeys: [t("cap.partner.customTag") as StringKey], custom: true,
+    };
+    const next = [item, ...customPartners];
+    setCustomPartners(next); localStorage.setItem("entelechy_custom_partners_v1", JSON.stringify(next));
+    setAddedPartners((prev) => [...prev, id]);
+    setCreateName(""); setCreatePrompt(""); setCreateOpen(false);
+    setMessage({ ok: true, text: t("cap.toast.partnerCreated") });
+  };
 
-  const hubTabs: [HubTab, string, string][] = [["skills", "sparkles", "技能"], ["plugins", "layers", "插件"], ["connectors", "link", "连接器"], ["partners", "robot", "工作伙伴"]];
+  const hubTabs: [HubTab, string, StringKey][] = [
+    ["skills", "sparkles", "cap.tab.skills"],
+    ["plugins", "layers", "cap.tab.plugins"],
+    ["connectors", "link", "cap.tab.connectors"],
+    ["partners", "robot", "cap.tab.partners"],
+  ];
   const activeCategories = hubTab === "skills" ? SKILL_CATEGORIES : hubTab === "partners" ? PARTNER_CATEGORIES : PLUGIN_CATEGORIES;
-  const switchTab = (tab: HubTab) => { setHubTab(tab); setQuery(""); setCategory(tab === "skills" ? "精选" : "全部"); };
+  const switchTab = (tab: HubTab) => { setHubTab(tab); setQuery(""); setCategory(tab === "skills" ? "featured" : "all"); };
+
+  const openSkillDetail = (s: SkillMarketItem) => {
+    const d = skillDisplay(s);
+    const enabled = s.installed || s.source !== "installed";
+    setDetail({
+      kind: "skill",
+      title: d.title,
+      eyebrow: `${sourceLabel(s.source)} · ${s.name}`,
+      icon: "sparkles",
+      desc: d.desc,
+      tags: s.triggers || [],
+      meta: [
+        { label: t("cap.detail.source"), value: sourceLabel(s.source) },
+        { label: t("cap.detail.version"), value: s.version || "—" },
+        { label: t("cap.detail.author"), value: s.author || "—" },
+        { label: t("cap.detail.category"), value: s.category || "—" },
+        ...(s.path ? [{ label: t("cap.detail.path"), value: s.path }] : []),
+      ],
+      permissions: s.has_scripts ? t("cap.detail.permScript") : t("cap.detail.permPrompt"),
+      actionLabel: t("cap.action.run"),
+      onAction: () => runSkill(s.name),
+      enabled,
+      onToggle: s.source === "installed" ? () => uninstallSkill(s.name) : undefined,
+      toggleAria: tf("cap.detail.enabledAria", { name: d.title }),
+    });
+  };
+
+  const openPluginDetail = (p: PluginDef) => {
+    const title = t(p.titleKey); const added = installedPlugins.includes(p.id);
+    setDetail({
+      kind: "plugin", title, eyebrow: t("cap.eyebrow.plugin"), icon: p.icon, desc: t(p.descKey),
+      tags: p.tagKeys.map((k) => t(k)),
+      meta: [{ label: t("cap.detail.category"), value: CAT_KEYS[p.cat] ? t(CAT_KEYS[p.cat]) : t("cap.cat.all") }],
+      actionLabel: added ? t("cap.action.removePlugin") : t("cap.action.addPlugin"),
+      added,
+      onAction: () => togglePlugin(p.id, title),
+      enabled: added,
+      onToggle: () => togglePlugin(p.id, title),
+      toggleAria: tf("cap.detail.enabledAria", { name: title }),
+    });
+  };
+
+  const openConnectorDetail = (c: (typeof connectors)[number]) => {
+    setDetail({
+      kind: "connector",
+      title: c.label,
+      eyebrow: c.bound ? t("cap.eyebrow.connected") : t("cap.eyebrow.connector"),
+      icon: c.icon,
+      desc: c.desc || t("cap.eyebrow.connector"),
+      tags: [c.group, c.enabled ? t("cap.detail.enabled") : t("cap.detail.disabled")],
+      meta: [{ label: t("cap.detail.category"), value: c.group }, { label: t("cap.detail.status"), value: c.bound ? t("cap.eyebrow.connected") : t("cap.detail.disabled") }],
+      actionLabel: c.bound ? t("cap.action.testConn") : t("cap.action.connect"),
+      added: c.bound,
+      onAction: c.bound ? () => testConnector(c.id, c.label) : () => onOpenGateway?.(),
+    });
+  };
+
+  const openPartnerDetail = (p: PartnerDef) => {
+    const title = partnerTitle(p); const added = addedPartners.includes(p.id);
+    setDetail({
+      kind: "partner",
+      title,
+      eyebrow: p.custom ? t("cap.partner.mine") : t("cap.partner.badge"),
+      icon: p.icon,
+      desc: partnerDesc(p),
+      tags: partnerTags(p),
+      meta: [{ label: t("cap.detail.category"), value: p.custom ? t("cap.partner.mine") : (CAT_KEYS[p.cat] ? t(CAT_KEYS[p.cat]) : t("cap.cat.all")) }],
+      actionLabel: added ? t("cap.action.removePartner") : t("cap.action.addPartner"),
+      added,
+      onAction: () => { togglePartner(p.id, title); if (!added) onUseSkill(`${t("cap.partner.badge")}: ${title}`); },
+      enabled: added,
+      onToggle: () => togglePartner(p.id, title),
+      toggleAria: tf("cap.detail.enabledAria", { name: title }),
+    });
+  };
+
+  const skillCount = scope === "mine" ? installedCount : scopeSkills.length;
 
   return (
     <div className="capability-hub" onClick={onClose}>
       <div className="capability-hub__shell" onClick={(e) => e.stopPropagation()}>
         <header className="capability-hub__head">
-          <div className="capability-hub__title"><Icon name="layers" size={19} /><div><span>能力中心</span><strong>技能、插件、连接器与工作伙伴</strong></div></div>
-          <div className="capability-hub__head-actions"><label className="capability-hub__search"><Icon name="search" size={15} /><input value={query} onChange={(e) => { setQuery(e.target.value); if (hubTab === "skills" && skillTab === "market") doSearch(e.target.value); }} placeholder={hubTab === "skills" ? "搜索技能" : "搜索"} /></label><button type="button" className={`hub-head-btn${scope === "mine" ? " is-active" : ""}`} onClick={() => { setScope((s) => s === "all" ? "mine" : "all"); setSkillTab("local"); setQuery(""); }}><Icon name="briefcase" size={14} /> {scope === "mine" ? "全部能力" : "我的能力"}</button><button type="button" className="hub-head-btn hub-head-btn--icon" onClick={() => refresh()} disabled={loading} title="刷新能力状态"><Icon name="refresh" size={14} className={loading ? "spin" : ""} /></button>{hubTab === "partners" && <button type="button" className="hub-head-btn hub-head-btn--primary" onClick={() => setCreateOpen(true)}><Icon name="plus" size={14} /> 新建</button>}<button type="button" className="hub-head-btn hub-head-btn--close" onClick={onClose} title="返回"><Icon name="x" size={16} /></button></div>
+          <div className="capability-hub__title">
+            <Icon name="layers" size={19} />
+            <div><span>{t("cap.title")}</span><strong>{t("cap.subtitle")}</strong></div>
+          </div>
+          <div className="capability-hub__head-actions">
+            <label className="capability-hub__search">
+              <Icon name="search" size={15} />
+              <input
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); if (hubTab === "skills" && skillTab === "market") doSearch(e.target.value); }}
+                placeholder={hubTab === "skills" ? t("cap.search.skill") : t("cap.search")}
+              />
+            </label>
+            <button type="button" className={`hub-head-btn${scope === "mine" ? " is-active" : ""}`} onClick={() => { setScope((s) => (s === "all" ? "mine" : "all")); setSkillTab("local"); setQuery(""); }}>
+              <Icon name="briefcase" size={14} /> {scope === "mine" ? t("cap.scope.all") : t("cap.scope.mine")}
+            </button>
+            <button type="button" className="hub-head-btn hub-head-btn--icon" onClick={() => refresh()} disabled={loading} title={t("cap.refresh")} aria-label={t("cap.refresh")}>
+              <Icon name="refresh" size={14} className={loading ? "spin" : ""} />
+            </button>
+            {hubTab === "partners" && (
+              <button type="button" className="hub-head-btn hub-head-btn--primary" onClick={() => setCreateOpen(true)}>
+                <Icon name="plus" size={14} /> {t("cap.new")}
+              </button>
+            )}
+            <button type="button" className="hub-head-btn hub-head-btn--close" onClick={onClose} title={t("cap.close")} aria-label={t("cap.close")}>
+              <Icon name="x" size={16} />
+            </button>
+          </div>
         </header>
-        <nav className="capability-hub__tabs" aria-label="能力类型">{hubTabs.map(([id, icon, label]) => <button type="button" key={id} className={hubTab === id ? "active" : ""} onClick={() => switchTab(id)}><Icon name={icon} size={15} />{label}</button>)}</nav>
-        {hubTab !== "connectors" && <nav className="capability-hub__categories">{activeCategories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item}</button>)}</nav>}
-        {error && <div className="capability-hub__error"><Icon name="alert" size={14} />{error}</div>}
-        {message && <div className={`capability-hub__toast ${message.ok ? "ok" : "err"}`}><Icon name={message.ok ? "check" : "alert"} size={14} />{message.text}</div>}
+        <nav className="capability-hub__tabs" aria-label={t("cap.tabsAria")}>
+          {hubTabs.map(([id, icon, labelKey]) => (
+            <button type="button" key={id} className={hubTab === id ? "active" : ""} onClick={() => switchTab(id)}>
+              <Icon name={icon} size={15} />{t(labelKey)}
+            </button>
+          ))}
+        </nav>
+        {hubTab !== "connectors" && (
+          <nav className="capability-hub__categories">
+            {activeCategories.map((item) => (
+              <button type="button" key={item.id} className={category === item.id ? "active" : ""} onClick={() => setCategory(item.id)}>
+                {t(item.key)}
+              </button>
+            ))}
+          </nav>
+        )}
+        {error && <div className="capability-hub__error" role="alert"><Icon name="alert" size={14} />{error}</div>}
+        {message && <div className={`capability-hub__toast ${message.ok ? "ok" : "err"}`} role="status"><Icon name={message.ok ? "check" : "alert"} size={14} />{message.text}</div>}
         <main className="capability-hub__body">
-          <div className="capability-scope"><span className="capability-scope__dot" />{scope === "mine" ? "我的能力" : "能力目录"}<small>{scope === "mine" ? "已添加并可直接用于工作任务" : "选择一项能力，查看详情后立即启用"}</small></div>
-          {hubTab === "skills" && <><div className="capability-hub__subtabs"><button type="button" className={skillTab === "local" ? "active" : ""} onClick={() => setSkillTab("local")}>我的技能 <span>{installedCount}</span></button><button type="button" className={skillTab === "market" ? "active" : ""} onClick={() => setSkillTab("market")}>探索市场</button></div>{loading && <div className="capability-hub__loading">加载能力中…</div>}{skillTab === "local" && !loading && <div className="capability-card-grid">{localSkillItems.map((s) => <div className="capability-card skill-capability" key={s.name} onClick={() => setDetail({ title: s.name, eyebrow: SOURCE_LABEL[s.source] || "技能", icon: "sparkles", desc: s.description || "暂无描述", tags: s.triggers.slice(0, 5), action: "运行技能", onAction: () => runSkill(s.name) })} role="button" tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click(); } }}><div className="capability-card__icon"><Icon name="sparkles" size={19} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{s.name}</strong><span className={`capability-badge ${sourceClass(s.source)}`}>{SOURCE_LABEL[s.source] || s.source}</span></div><p>{s.description || "暂无描述"}</p><div className="capability-card__tags">{s.triggers.slice(0, 3).map((t) => <span key={t}>{t}</span>)}</div></div><div className="capability-card__actions"><button type="button" className="capability-add" onClick={(e) => { e.stopPropagation(); runSkill(s.name); }} disabled={busyName === s.name} title="运行技能"><Icon name="play" size={15} /></button>{s.installed && <button type="button" className="capability-more" onClick={(e) => { e.stopPropagation(); uninstallSkill(s.name); }} title="移除"><Icon name="trash" size={13} /></button>}</div></div>)}</div>}{skillTab === "local" && !loading && localSkillItems.length === 0 && <div className="capability-empty"><Icon name="sparkles" size={28} /><strong>{scope === "mine" ? "还没有已添加的能力" : "还没有本地技能"}</strong><p>切换到“探索市场”添加社区技能。</p></div>}{skillTab === "market" && <div className="capability-card-grid">{localHits.map((s) => <div className="capability-card" key={s.name}><div className="capability-card__icon"><Icon name="sparkles" size={19} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{s.name}</strong><span className="capability-badge">本地</span></div><p>{s.description}</p></div><button type="button" className="capability-add" onClick={() => runSkill(s.name)}><Icon name="play" size={15} /></button></div>)}{remote.map((s) => <div className="capability-card" key={s.slug}><div className="capability-card__icon capability-card__icon--blue"><Icon name="download" size={18} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{s.name}</strong><span className="capability-badge">{s.category || "社区技能"}</span></div><p>{s.description || "社区贡献的可复用技能"}</p><div className="capability-card__tags"><span>{s.author || "社区"}</span>{s.downloads > 0 && <span>{s.downloads} 下载</span>}</div></div><button type="button" className="capability-add" onClick={() => installSkill(s.slug)} disabled={busyName === s.slug} title="添加"><Icon name="plus" size={17} /></button></div>)}</div>}{skillTab === "market" && !searching && !remote.length && !localHits.length && <div className="capability-empty"><Icon name="search" size={28} /><strong>{remoteAvailable ? "搜索你需要的技能" : "技能市场暂时离线"}</strong><p>{searchNote || "输入关键词，发现更多可安装能力。"}</p></div>}</>}
-          {hubTab === "plugins" && <><div className="capability-section-label">精选插件 <span>为工作任务提供可组合的专业能力</span></div><div className="capability-card-grid capability-card-grid--three">{visiblePlugins.map((p) => <div className="capability-card capability-card--vertical" key={p.id} onClick={() => setDetail({ title: p.title, eyebrow: "插件", icon: p.icon, desc: p.desc, tags: p.tags, action: installedPlugins.includes(p.id) ? "移除插件" : "添加插件", added: installedPlugins.includes(p.id), onAction: () => togglePlugin(p.id, p.title) })} role="button" tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click(); } }}><div className="capability-card__icon"><Icon name={p.icon} size={20} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{p.title}</strong><span className="capability-badge">插件</span></div><p>{p.desc}</p><div className="capability-card__tags">{p.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></div><button type="button" className={`capability-wide-action ${installedPlugins.includes(p.id) ? "is-added" : ""}`} onClick={(e) => { e.stopPropagation(); togglePlugin(p.id, p.title); }}>{installedPlugins.includes(p.id) ? <><Icon name="check" size={14} /> 已添加</> : <><Icon name="plus" size={14} /> 添加</>}</button></div>)}</div>{!visiblePlugins.length && <div className="capability-empty capability-empty--compact"><Icon name="layers" size={26} /><strong>还没有匹配的插件</strong><p>切换到“全部”查看可添加的专业能力。</p></div>}</>}
-          {hubTab === "connectors" && <><div className="capability-section-label">可用连接器 <span>把 Entelechy 接入你每天使用的工具</span></div><div className="capability-card-grid capability-card-grid--three">{visibleConnectors.map((c) => <div className="capability-card capability-card--vertical" key={c.id} onClick={() => setDetail({ title: c.label, eyebrow: c.bound ? "已连接" : "连接器", icon: c.icon, desc: c.desc || "连接外部工具和消息渠道", tags: [c.group, c.enabled ? "可用" : "未启用"], action: c.bound ? "测试连接" : "去连接", added: c.bound, onAction: c.bound ? () => testConnector(c.id, c.label) : () => onOpenGateway?.() })} role="button" tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click(); } }}><div className="capability-card__icon capability-card__icon--connector"><Icon name={c.icon} size={20} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{c.label}</strong><span className={`capability-badge ${c.bound ? "ok" : ""}`}>{c.bound ? "已连接" : "连接器"}</span></div><p>{c.desc || "连接外部工具和消息渠道"}</p><div className="capability-card__tags"><span>{c.group}</span>{c.enabled && <span>可用</span>}</div></div>{c.bound ? <button type="button" className="capability-wide-action is-added" onClick={(e) => { e.stopPropagation(); testConnector(c.id, c.label); }} disabled={busyName === c.id}><Icon name="check" size={14} /> 测试</button> : <button type="button" className="capability-wide-action" onClick={(e) => { e.stopPropagation(); onOpenGateway?.(); }}><Icon name="plus" size={14} /> 去连接</button>}</div>)}</div>{!visibleConnectors.length && <div className="capability-empty capability-empty--compact"><Icon name="link" size={26} /><strong>还没有已连接的工具</strong><p>切换到“全部能力”并去网关完成连接。</p></div>}</>}
-          {hubTab === "partners" && <><div className="capability-section-label">工作伙伴 · 小队 <span>把常用角色添加到你的工作空间</span></div><div className="capability-card-grid capability-card-grid--three">{visiblePartners.map((p) => <div className="capability-card capability-card--vertical capability-card--partner" key={p.id} onClick={() => setDetail({ title: p.title, eyebrow: p.custom ? "我的伙伴" : "工作伙伴", icon: p.icon, desc: p.desc, tags: p.tags, action: addedPartners.includes(p.id) ? "移除伙伴" : "添加伙伴", added: addedPartners.includes(p.id), onAction: () => { togglePartner(p.id, p.title); if (!addedPartners.includes(p.id)) onUseSkill(`伙伴：${p.title}`); } })} role="button" tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.currentTarget.click(); } }}><div className="partner-avatar"><Icon name={p.icon} size={23} /></div><div className="capability-card__main"><div className="capability-card__title"><strong>{p.title}</strong>{p.custom && <span className="capability-badge ok">我的</span>}</div><p>{p.desc}</p><div className="capability-card__tags">{p.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></div><button type="button" className={`capability-wide-action ${addedPartners.includes(p.id) ? "is-added" : ""}`} onClick={(e) => { e.stopPropagation(); togglePartner(p.id, p.title); if (!addedPartners.includes(p.id)) onUseSkill(`伙伴：${p.title}`); }}>{addedPartners.includes(p.id) ? <><Icon name="check" size={14} /> 已加入</> : <><Icon name="plus" size={14} /> 添加伙伴</>}</button></div>)}</div>{!visiblePartners.length && <div className="capability-empty capability-empty--compact"><Icon name="robot" size={26} /><strong>还没有匹配的工作伙伴</strong><p>切换到“全部”或创建一个专属伙伴。</p></div>}</>}
+          <div className="capability-scope">
+            <span className="capability-scope__dot" />
+            {scope === "mine" ? t("cap.scope.mine") : t("cap.scope.catalog")}
+            <small>{scope === "mine" ? t("cap.scope.mineSub") : t("cap.scope.catalogSub")}</small>
+          </div>
+
+          {hubTab === "skills" && (
+            <>
+              <div className="capability-hub__subtabs">
+                <button type="button" className={skillTab === "local" ? "active" : ""} onClick={() => setSkillTab("local")}>
+                  {scope === "mine" ? t("cap.localTab.mine") : t("cap.localTab.local")} <span>{skillCount}</span>
+                </button>
+                <button type="button" className={skillTab === "market" ? "active" : ""} onClick={() => setSkillTab("market")}>
+                  {t("cap.localTab.market")}
+                </button>
+              </div>
+              {loading && <div className="capability-hub__loading">{t("cap.loading")}</div>}
+              {skillTab === "local" && !loading && (
+                <div className="capability-card-grid">
+                  {localSkillItems.map((s) => {
+                    const d = skillDisplay(s);
+                    return (
+                      <article className="capability-card skill-capability" key={s.name}>
+                        <button type="button" className="capability-card__hit" onClick={() => openSkillDetail(s)}>
+                          <span className="capability-card__icon"><Icon name="sparkles" size={19} /></span>
+                          <span className="capability-card__main">
+                            <span className="capability-card__title">
+                              <strong>{d.title}</strong>
+                              <span className={`capability-badge ${sourceClass(s.source)}`}>{sourceLabel(s.source)}</span>
+                            </span>
+                            {d.title !== s.name && <span className="capability-card__id">{s.name}</span>}
+                            <span className="capability-card__desc">{d.desc}</span>
+                            <span className="capability-card__tags">{(s.triggers || []).slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</span>
+                          </span>
+                        </button>
+                        <div className="capability-card__actions">
+                          <button type="button" className="capability-add" onClick={() => runSkill(s.name)} disabled={busyName === s.name} title={t("cap.action.run")} aria-label={`${t("cap.action.run")} ${d.title}`}>
+                            <Icon name="play" size={15} />
+                          </button>
+                          {s.source === "installed" && (
+                            <button type="button" className="capability-more" onClick={() => uninstallSkill(s.name)} title={t("cap.action.remove")} aria-label={`${t("cap.action.remove")} ${d.title}`}>
+                              <Icon name="trash" size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              {skillTab === "local" && !loading && localSkillItems.length === 0 && (
+                <div className="capability-empty">
+                  <Icon name="sparkles" size={28} />
+                  <strong>{scope === "mine" ? t("cap.empty.mine.title") : t("cap.empty.local.title")}</strong>
+                  <p>{t("cap.empty.local.desc")}</p>
+                </div>
+              )}
+              {skillTab === "market" && (
+                <div className="capability-card-grid">
+                  {localHits.map((s) => (
+                    <article className="capability-card" key={s.name}>
+                      <span className="capability-card__icon"><Icon name="sparkles" size={19} /></span>
+                      <span className="capability-card__main">
+                        <span className="capability-card__title"><strong>{skillDisplay(s).title}</strong><span className="capability-badge">{t("cap.market.localBadge")}</span></span>
+                        <span className="capability-card__desc">{skillDisplay(s).desc}</span>
+                      </span>
+                      <button type="button" className="capability-add" onClick={() => runSkill(s.name)} title={t("cap.action.run")} aria-label={`${t("cap.action.run")} ${skillDisplay(s).title}`}>
+                        <Icon name="play" size={15} />
+                      </button>
+                    </article>
+                  ))}
+                  {remote.map((s) => (
+                    <article className="capability-card" key={s.slug}>
+                      <span className="capability-card__icon capability-card__icon--blue"><Icon name="download" size={18} /></span>
+                      <span className="capability-card__main">
+                        <span className="capability-card__title"><strong>{s.name}</strong><span className="capability-badge">{s.category || t("cap.market.communityBadge")}</span></span>
+                        <span className="capability-card__desc">{s.description || t("cap.market.communityDesc")}</span>
+                        <span className="capability-card__tags">
+                          <span>{s.author || t("cap.market.communityAuthor")}</span>
+                          {s.downloads > 0 && <span>{tf("cap.market.downloads", { count: s.downloads })}</span>}
+                        </span>
+                      </span>
+                      <button type="button" className="capability-add" onClick={() => installSkill(s.slug)} disabled={busyName === s.slug} title={t("cap.action.add")} aria-label={`${t("cap.action.add")} ${s.name}`}>
+                        <Icon name="plus" size={17} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              )}
+              {skillTab === "market" && !searching && !remote.length && !localHits.length && (
+                <div className="capability-empty">
+                  <Icon name="search" size={28} />
+                  <strong>{remoteAvailable ? t("cap.market.emptyTitle") : t("cap.market.offlineTitle")}</strong>
+                  <p>{searchNote || t("cap.market.emptyHint")}</p>
+                </div>
+              )}
+            </>
+          )}
+
+          {hubTab === "plugins" && (
+            <>
+              <div className="capability-section-label">{t("cap.section.plugins")} <span>{t("cap.section.pluginsSub")}</span></div>
+              <div className="capability-card-grid capability-card-grid--three">
+                {visiblePlugins.map((p) => {
+                  const added = installedPlugins.includes(p.id);
+                  return (
+                    <article className="capability-card capability-card--vertical" key={p.id}>
+                      <button type="button" className="capability-card__hit" onClick={() => openPluginDetail(p)}>
+                        <span className="capability-card__icon"><Icon name={p.icon} size={20} /></span>
+                        <span className="capability-card__main">
+                          <span className="capability-card__title"><strong>{t(p.titleKey)}</strong><span className="capability-badge">{t("cap.eyebrow.plugin")}</span></span>
+                          <span className="capability-card__desc">{t(p.descKey)}</span>
+                          <span className="capability-card__tags">{p.tagKeys.map((k) => <span key={k}>{t(k)}</span>)}</span>
+                        </span>
+                      </button>
+                      <button type="button" className={`capability-wide-action ${added ? "is-added" : ""}`} onClick={() => togglePlugin(p.id, t(p.titleKey))}>
+                        {added ? <><Icon name="check" size={14} /> {t("cap.action.added")}</> : <><Icon name="plus" size={14} /> {t("cap.action.add")}</>}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+              {!visiblePlugins.length && (
+                <div className="capability-empty capability-empty--compact">
+                  <Icon name="layers" size={26} />
+                  <strong>{t("cap.empty.plugins.title")}</strong>
+                  <p>{t("cap.empty.plugins.desc")}</p>
+                </div>
+              )}
+            </>
+          )}
+
+          {hubTab === "connectors" && (
+            <>
+              <div className="capability-section-label">{t("cap.section.connectors")} <span>{t("cap.section.connectorsSub")}</span></div>
+              <div className="capability-card-grid capability-card-grid--three">
+                {visibleConnectors.map((c) => (
+                  <article className="capability-card capability-card--vertical" key={c.id}>
+                    <button type="button" className="capability-card__hit" onClick={() => openConnectorDetail(c)}>
+                      <span className="capability-card__icon capability-card__icon--connector"><Icon name={c.icon} size={20} /></span>
+                      <span className="capability-card__main">
+                        <span className="capability-card__title"><strong>{c.label}</strong><span className={`capability-badge ${c.bound ? "ok" : ""}`}>{c.bound ? t("cap.eyebrow.connected") : t("cap.eyebrow.connector")}</span></span>
+                        <span className="capability-card__desc">{c.desc || t("cap.eyebrow.connector")}</span>
+                        <span className="capability-card__tags"><span>{c.group}</span>{c.enabled && <span>{t("cap.detail.enabled")}</span>}</span>
+                      </span>
+                    </button>
+                    {c.bound ? (
+                      <button type="button" className="capability-wide-action is-added" onClick={() => testConnector(c.id, c.label)} disabled={busyName === c.id}>
+                        <Icon name="check" size={14} /> {t("cap.action.test")}
+                      </button>
+                    ) : (
+                      <button type="button" className="capability-wide-action" onClick={() => onOpenGateway?.()}>
+                        <Icon name="plus" size={14} /> {t("cap.action.connect")}
+                      </button>
+                    )}
+                  </article>
+                ))}
+              </div>
+              {!visibleConnectors.length && (
+                <div className="capability-empty capability-empty--compact">
+                  <Icon name="link" size={26} />
+                  <strong>{t("cap.empty.connectors.title")}</strong>
+                  <p>{t("cap.empty.connectors.desc")}</p>
+                </div>
+              )}
+            </>
+          )}
+
+          {hubTab === "partners" && (
+            <>
+              <div className="capability-section-label">{t("cap.section.partners")} <span>{t("cap.section.partnersSub")}</span></div>
+              <div className="capability-card-grid capability-card-grid--three">
+                {visiblePartners.map((p) => {
+                  const added = addedPartners.includes(p.id);
+                  return (
+                    <article className="capability-card capability-card--vertical capability-card--partner" key={p.id}>
+                      <button type="button" className="capability-card__hit" onClick={() => openPartnerDetail(p)}>
+                        <span className="partner-avatar"><Icon name={p.icon} size={23} /></span>
+                        <span className="capability-card__main">
+                          <span className="capability-card__title"><strong>{partnerTitle(p)}</strong>{p.custom && <span className="capability-badge ok">{t("cap.partner.customBadge")}</span>}</span>
+                          <span className="capability-card__desc">{partnerDesc(p)}</span>
+                          <span className="capability-card__tags">{partnerTags(p).map((tag) => <span key={tag}>{tag}</span>)}</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`capability-wide-action ${added ? "is-added" : ""}`}
+                        onClick={() => { togglePartner(p.id, partnerTitle(p)); if (!added) onUseSkill(`${t("cap.partner.badge")}: ${partnerTitle(p)}`); }}
+                      >
+                        {added ? <><Icon name="check" size={14} /> {t("cap.action.addedPartner")}</> : <><Icon name="plus" size={14} /> {t("cap.action.addPartner")}</>}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+              {!visiblePartners.length && (
+                <div className="capability-empty capability-empty--compact">
+                  <Icon name="robot" size={26} />
+                  <strong>{t("cap.empty.partners.title")}</strong>
+                  <p>{t("cap.empty.partners.desc")}</p>
+                </div>
+              )}
+            </>
+          )}
         </main>
-        {runOutput && <div className="capability-runout"><div><Icon name="terminal" size={13} /> {runOutput.name} <button type="button" onClick={() => setRunOutput(null)}><Icon name="x" size={13} /></button></div><pre>{runOutput.text}</pre></div>}
+        {runOutput && (
+          <div className="capability-runout">
+            <div>
+              <Icon name="terminal" size={13} /> {runOutput.name}
+              <button type="button" onClick={() => setRunOutput(null)} aria-label={t("cap.close")}><Icon name="x" size={13} /></button>
+            </div>
+            <pre>{runOutput.text}</pre>
+          </div>
+        )}
       </div>
-      {createOpen && <div className="partner-create-backdrop" onClick={(e) => { e.stopPropagation(); setCreateOpen(false); }}><div className="partner-create" onClick={(e) => e.stopPropagation()}><div className="partner-create__head"><strong>新建工作伙伴</strong><button type="button" onClick={() => setCreateOpen(false)}><Icon name="x" size={16} /></button></div><div className="partner-create__body"><input value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="伙伴名称，例如：项目助理" autoFocus /><textarea value={createPrompt} onChange={(e) => setCreatePrompt(e.target.value)} placeholder="描述这个伙伴擅长什么工作" rows={4} /></div><div className="partner-create__foot"><button type="button" className="btn" onClick={() => setCreateOpen(false)}>取消</button><button type="button" className="btn primary" disabled={!createName.trim()} onClick={createPartner}>创建伙伴</button></div></div></div>}
-      {detail && <div className="capability-detail-backdrop" onClick={() => setDetail(null)}><section className="capability-detail" onClick={(e) => e.stopPropagation()}><div className="capability-detail__top"><div className="capability-detail__icon"><Icon name={detail.icon} size={24} /></div><button type="button" className="capability-detail__close" onClick={() => setDetail(null)} aria-label="关闭"><Icon name="x" size={17} /></button></div><span className="capability-detail__eyebrow">{detail.eyebrow}</span><h2>{detail.title}</h2><p>{detail.desc}</p><div className="capability-detail__tags">{detail.tags.map((tag) => <span key={tag}>{tag}</span>)}</div><div className="capability-detail__foot"><button type="button" className="btn" onClick={() => setDetail(null)}>稍后处理</button>{detail.action && <button type="button" className={`btn primary${detail.added ? " is-added" : ""}`} onClick={() => { detail.onAction?.(); setDetail(null); }}>{detail.action}</button>}</div></section></div>}
+
+      {createOpen && (
+        <div className="partner-create-backdrop" onClick={(e) => { e.stopPropagation(); setCreateOpen(false); }}>
+          <div className="partner-create" ref={createRef} role="dialog" aria-modal="true" aria-labelledby="partner-create-title" onClick={(e) => e.stopPropagation()}>
+            <div className="partner-create__head">
+              <strong id="partner-create-title">{t("cap.partner.createTitle")}</strong>
+              <button type="button" onClick={() => setCreateOpen(false)} aria-label={t("cap.close")}><Icon name="x" size={16} /></button>
+            </div>
+            <div className="partner-create__body">
+              <input value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder={t("cap.partner.namePlaceholder")} autoFocus />
+              <textarea value={createPrompt} onChange={(e) => setCreatePrompt(e.target.value)} placeholder={t("cap.partner.promptPlaceholder")} rows={4} />
+            </div>
+            <div className="partner-create__foot">
+              <button type="button" className="btn" onClick={() => setCreateOpen(false)}>{t("dialog.cancel")}</button>
+              <button type="button" className="btn primary" disabled={!createName.trim()} onClick={createPartner}>{t("cap.partner.create")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {detail && (
+        <div className="capability-detail-backdrop" onClick={closeDetail}>
+          <section className="capability-detail" ref={detailRef} role="dialog" aria-modal="true" aria-labelledby="capability-detail-title" onClick={(e) => e.stopPropagation()}>
+            <div className="capability-detail__top">
+              <div className="capability-detail__icon"><Icon name={detail.icon} size={24} /></div>
+              <button type="button" className="capability-detail__close" onClick={closeDetail} aria-label={t("cap.close")}><Icon name="x" size={17} /></button>
+            </div>
+            <span className="capability-detail__eyebrow">{detail.eyebrow}</span>
+            <h2 id="capability-detail-title">{detail.title}</h2>
+            <p>{detail.desc}</p>
+            {detail.meta.length > 0 && (
+              <dl className="capability-detail__meta">
+                {detail.meta.map((row) => (
+                  <div key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd title={row.value}>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {detail.enabled !== undefined && (
+              <div className="capability-detail__status">
+                <span>{t("cap.detail.status")}</span>
+                {detail.onToggle ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={detail.enabled}
+                    aria-label={detail.toggleAria || t("cap.detail.status")}
+                    className={`switch${detail.enabled ? " on" : ""}`}
+                    onClick={detail.onToggle}
+                  >
+                    <span className="switch-knob" />
+                  </button>
+                ) : (
+                  <strong>{detail.enabled ? t("cap.detail.enabled") : t("cap.detail.disabled")}</strong>
+                )}
+              </div>
+            )}
+            {detail.permissions && (
+              <div className="capability-detail__block">
+                <span className="capability-detail__label">{t("cap.detail.permissions")}</span>
+                <p>{detail.permissions}</p>
+              </div>
+            )}
+            {detail.tags.length > 0 && (
+              <div className="capability-detail__block">
+                <span className="capability-detail__label">{t("cap.detail.examples")}</span>
+                <div className="capability-detail__tags">{detail.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
+              </div>
+            )}
+            <div className="capability-detail__foot">
+              <button type="button" className="btn" onClick={closeDetail}>{t("cap.action.later")}</button>
+              {detail.actionLabel && (
+                <button type="button" className={`btn primary${detail.added ? " is-added" : ""}`} onClick={() => { detail.onAction?.(); setDetail(null); }}>
+                  {detail.actionLabel}
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

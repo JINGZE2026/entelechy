@@ -115,8 +115,8 @@ class TestPanelFamilyUnification:
         assert "{extra}" in shell
         for name, marker in (
             ("FileBrowser.tsx", 'title={t("fb.title")}'),
-            ("CodePanel.tsx", 'title="代码工作台"'),
-            ("GatewayPanel.tsx", 'title="消息网关"'),
+            ("CodePanel.tsx", 'title={t("code.title")}'),
+            ("GatewayPanel.tsx", 'title={t("gw.title")}'),
         ):
             src = _read(SRC / "components" / name)
             assert 'from "./PanelShell"' in src, name

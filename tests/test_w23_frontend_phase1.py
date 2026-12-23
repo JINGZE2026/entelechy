@@ -47,8 +47,8 @@ class TestPhase1Shell:
         sidebar = _read(SRC / "components" / "Sidebar.tsx")
         strings = _read(SRC / "i18n" / "strings.ts")
         for key, label in (
-            ("sidebar.nav.skills", "技能 · 连接器"),
-            ("sidebar.nav.evolution", "资料库 · 记忆"),
+            ("sidebar.nav.skills", "能力中心"),
+            ("sidebar.nav.evolution", "记忆中心"),
             ("sidebar.nav.code", "代码工作台"),
             ("sidebar.nav.files", "文件浏览"),
             ("sidebar.nav.gateway", "消息网关"),

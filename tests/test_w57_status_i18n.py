@@ -99,7 +99,7 @@ def test_status_dictionary_is_complete_bilingual():
     for key, value in (
         ("status.title", "成果工作台"),
         ("status.offline.title", "等待服务连接"),
-        ("status.perm.mode.autoEdit", "自动编辑"),
+        ("status.perm.mode.autoEdit", "自动执行可逆操作"),
         ("status.skills.meta", "v{version} · 使用 {count} 次"),
         ("status.cost.title", "Token 与费用"),
     ):

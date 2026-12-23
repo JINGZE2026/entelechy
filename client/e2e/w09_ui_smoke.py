@@ -292,6 +292,7 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="msedge", headless=True)
         page = browser.new_page()
+        page.add_init_script("localStorage.setItem('entelechy_api', 'http://localhost:8000');")
         page.route(api_re, mock.handle)
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_selector(".composer textarea", timeout=10000)

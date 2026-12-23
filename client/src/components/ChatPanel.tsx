@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { tf } from "../i18n/strings";
+import { t, tf } from "../i18n/strings";
+import { modelCapabilityKeys } from "../lib/models";
 import { windowTurns } from "../lib/turnWindow";
 import type { BackgroundTask, BackgroundTaskEvent, SessionItem, Step, Turn } from "../types";
 import { Icon } from "../lib/icons";
@@ -15,7 +16,7 @@ import PlanCard from "./PlanCard";
 import QualityCard from "./QualityCard";
 import { fmtTime } from "../lib/util";
 import { formatTaskDuration, hasTaskActivity, liveActivityCopy, turnDuration, turnStartMs } from "../lib/taskSummary";
-import { transcribeVoice, uploadFile, getFsTree, type CheckpointMeta, type FsNode } from "../api";
+import { transcribeVoice, uploadFile, getFsTree, type CheckpointMeta, type FsNode, type ModelProviderInfo, type SandboxStatus, type WorkspaceTrustStatus } from "../api";
 import { useToast } from "./Toast";
 
 export interface BgTaskEntry {
@@ -38,8 +39,17 @@ interface Props {
   onToggleInspector: () => void;
   inspectorToggleLabel?: string;
   model: { provider: string; model: string } | null;
-  models: { provider: string; label: string; models: string[] }[];
+  models: ModelProviderInfo[];
   onSelectModel: (provider: string, model: string) => void;
+  /** Setup state: no usable model API key yet. */
+  needsSetup?: boolean;
+  setupDismissed?: boolean;
+  onDismissSetup?: () => void;
+  onOpenSettings?: () => void;
+  onRetryLast?: () => void;
+  apiBase?: string;
+  sandbox?: SandboxStatus | null;
+  workspaceTrust?: WorkspaceTrustStatus | null;
   onOpenProject?: () => void;
   onOpenSkills?: () => void;
   project?: string;
@@ -352,6 +362,9 @@ function AssistantView({
   onApprovePermission,
   onOpenBrowser,
   onOpenArtifacts,
+  onRetry,
+  onOpenSettings,
+  apiBase,
 }: {
   turn: Turn;
   bgTasks: Record<string, BgTaskEntry>;
@@ -362,6 +375,9 @@ function AssistantView({
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
+  apiBase?: string;
 }) {
   const blocks = buildBlocks(turn.steps, !!turn.streaming);
   const elapsed = useTurnElapsed(turn);
@@ -371,7 +387,7 @@ function AssistantView({
   const showElapsed = hasTaskActivity(turn) || (Boolean(turn.streaming) && (Boolean(turn.phase) || turn.steps.length > 0));
   return (
     <>
-      {showElapsed && elapsed && <div className="msg__elapsed">已处理 {elapsed}</div>}
+      {showElapsed && elapsed && <div className="msg__elapsed">{tf("chat.elapsed", { elapsed })}</div>}
       {turn.plan && <PlanCard plan={turn.plan} streaming={!!turn.streaming} />}
       {turn.quality && (
         <QualityCard
@@ -448,17 +464,55 @@ function AssistantView({
       ) : (
         turn.streaming && !turn.research && !turn.plan && !live && (
           <div className="answer" style={{ color: "var(--text-3)" }}>
-            正在生成<span className="caret" />
+            {t("chat.thinking")}<span className="caret" />
           </div>
         )
       )}
       {turn.streaming && turn.content && <span className="caret" />}
       {live && (
         <div className="msg__live" role="status" aria-live="polite">
-          <span className="msg__live-dot" aria-hidden="true" />
+          <span className="msg__live-spinner" aria-hidden="true" />
           {live}
         </div>
       )}
+      {turn.failure && (() => {
+        const f = turn.failure;
+        const auth = f.kind === "auth";
+        const net = f.kind === "network" || f.kind === "timeout";
+        const title = auth ? t("chat.error.auth.title") : net ? t("chat.error.network.title") : t("chat.error.generic.title");
+        const desc = auth
+          ? tf("chat.error.auth.desc", { status: f.status ?? 401 })
+          : net
+            ? tf("chat.error.network.desc", { base: f.base || apiBase || "—" })
+            : f.message;
+        return (
+          <div className={`chat-error chat-error--${f.kind}`} role="alert">
+            <div className="chat-error__head">
+              <Icon name={auth ? "lock" : "alert"} size={15} />
+              <strong>{title}</strong>
+            </div>
+            <p className="chat-error__desc">{desc}</p>
+            {net && f.base && <p className="chat-error__meta">{tf("chat.error.baseHint", { base: f.base })}</p>}
+            <div className="chat-error__actions">
+              {auth && onOpenSettings && (
+                <button type="button" className="chip chip--primary" onClick={onOpenSettings}>
+                  {t("chat.error.openSettings")}
+                </button>
+              )}
+              {onRetry && (
+                <button type="button" className={`chip${!auth ? " chip--primary" : ""}`} onClick={onRetry}>
+                  {t("chat.error.retry")}
+                </button>
+              )}
+              {net && onOpenSettings && (
+                <button type="button" className="chip" onClick={onOpenSettings}>
+                  {t("chat.error.openSettings")}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
       {!turn.streaming && turn.deliverables && turn.deliverables.length > 0 && (
         <div className="turn-deliverables" aria-label="产物">
           {turn.deliverables.slice(0, 6).map((item) => (
@@ -498,6 +552,9 @@ const Message = memo(function Message({
   onApprovePermission,
   onOpenBrowser,
   onOpenArtifacts,
+  onRetry,
+  onOpenSettings,
+  apiBase,
 }: {
   turn: Turn;
   bgTasks: Record<string, BgTaskEntry>;
@@ -508,6 +565,9 @@ const Message = memo(function Message({
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
+  apiBase?: string;
 }) {
   const isUser = turn.role === "user";
   // User side renders as a pure pill (no avatar / role chrome) — the modern
@@ -532,20 +592,22 @@ const Message = memo(function Message({
           Entelechy
           <span className="msg__time">{fmtTime((turn as any).ts)}</span>
         </div>
-        <AssistantView turn={turn} bgTasks={bgTasks} onCancelBgTask={onCancelBgTask} onPauseBgTask={onPauseBgTask} onResumeBgTask={onResumeBgTask} onRetryBgTask={onRetryBgTask} onApprovePermission={onApprovePermission} onOpenBrowser={onOpenBrowser} onOpenArtifacts={onOpenArtifacts} />
+        <AssistantView turn={turn} bgTasks={bgTasks} onCancelBgTask={onCancelBgTask} onPauseBgTask={onPauseBgTask} onResumeBgTask={onResumeBgTask} onRetryBgTask={onRetryBgTask} onApprovePermission={onApprovePermission} onOpenBrowser={onOpenBrowser} onOpenArtifacts={onOpenArtifacts} onRetry={onRetry} onOpenSettings={onOpenSettings} apiBase={apiBase} />
       </div>
     </div>
   );
 });
 
-export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, model, models, onSelectModel, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest, recentSessions = [], onOpenSession }: Props) {
+export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest, recentSessions = [], onOpenSession }: Props) {
   const greeting = (() => {
     const h = new Date().getHours();
-    if (h < 12) return "上午好";
-    if (h < 18) return "下午好";
-    return "晚上好";
+    if (h < 12) return t("chat.greeting.morning");
+    if (h < 18) return t("chat.greeting.afternoon");
+    return t("chat.greeting.evening");
   })();
-  const sessionTitleText = (sessionTitle || "").trim() || "新工作任务";
+  const sessionTitleText = (sessionTitle || "").trim() || t("sidebar.newTask");
+  const currentProviderInfo = model ? models.find((g) => g.provider === model.provider) : null;
+  const modelUnavailable = Boolean(needsSetup) || currentProviderInfo?.has_key === false;
   const [scene, setScene] = useState<string>("全部");
   const [visibleLimit, setVisibleLimit] = useState(60);
   const { visible: visibleTurns, hidden: hiddenTurns } = useMemo(
@@ -612,6 +674,24 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [modelMenuOpen, projMenuOpen, permMenuOpen, skillMenuOpen, moreMenuOpen, presetMenuOpen]);
+
+  // Esc closes any open dropdown (and the clarification card) consistently.
+  useEffect(() => {
+    const anyOpen = modelMenuOpen || projMenuOpen || permMenuOpen || skillMenuOpen || moreMenuOpen || presetMenuOpen || Boolean(clarify);
+    if (!anyOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setModelMenuOpen(false);
+      setProjMenuOpen(false);
+      setPermMenuOpen(false);
+      setSkillMenuOpen(false);
+      setMoreMenuOpen(false);
+      setPresetMenuOpen(false);
+      setClarify(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [modelMenuOpen, projMenuOpen, permMenuOpen, skillMenuOpen, moreMenuOpen, presetMenuOpen, clarify]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -926,7 +1006,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
               <div className="hero__brand-lockup">
                 <img src="/logo-mark-transparent.png" alt="Entelechy" className="logo-img hero__brand-mark" />
               </div>
-              <div className="hero__greeting">{greeting}，超哥</div>
+              <div className="hero__greeting">{greeting}</div>
               {/* 纸面工坊标题；旧文案「今天想推进哪件事？」保留在 CHANGELOG / 历史版本中。 */}
               <h1 className="hero__title">
                 今天想把哪件事做完？
@@ -1019,6 +1099,9 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
                   onApprovePermission={onApprovePermission}
                   onOpenBrowser={onOpenBrowser}
                   onOpenArtifacts={onOpenArtifacts}
+                  onRetry={onRetryLast}
+                  onOpenSettings={onOpenSettings}
+                  apiBase={apiBase}
                 />
               ))}
             </>
@@ -1032,6 +1115,21 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
       </div>
 
       <div className="composer">
+        {needsSetup && !setupDismissed && (
+          <div className="setup-banner" role="status" aria-label={t("chat.setup.aria")}>
+            <span className="setup-banner__ic" aria-hidden="true"><Icon name="lock" size={15} /></span>
+            <span className="setup-banner__copy">
+              <strong>{t("setup.banner.title")}</strong>
+              <span>{t("setup.banner.desc")}</span>
+            </span>
+            <button type="button" className="btn primary setup-banner__action" onClick={onOpenSettings}>
+              {t("setup.banner.action")}
+            </button>
+            <button type="button" className="setup-banner__dismiss" aria-label={t("setup.banner.dismiss")} title={t("setup.banner.dismiss")} onClick={onDismissSetup}>
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+        )}
         <div className="composer__box">
           {attachments.length > 0 && (
             <div className="composer__attachments" aria-label="已添加附件">
@@ -1141,7 +1239,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
                       <Icon name="pause" size={14} />
                     </button>
                   )}
-                  <button type="button" className="composer__stop" onClick={onStop} title="断开输出（任务仍在后台运行）">
+                  <button type="button" className="composer__stop" onClick={onStop} title={t("chat.stopTitle")}>
                     <Icon name="stop" size={15} />
                   </button>
                 </>
@@ -1195,44 +1293,71 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
               {/* 权限模式 */}
               <div className="composer__chip-wrap">
                 <button
-                  className="composer__chip"
+                  className={`composer__chip${permissionMode === "full_auto" ? " is-warn" : ""}`}
                   type="button"
                   onClick={() => { setPermMenuOpen((o) => !o); setProjMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
-                  title="权限模式"
+                  title={t("status.perm.mode")}
                 >
-                  <Icon name="shield" size={14} />
+                  <Icon name={permissionMode === "full_auto" ? "shieldAlert" : "shield"} size={14} />
                   <span>
-                    {permissionMode === "full_auto" ? "全部同意" : permissionMode === "auto_edit" ? "按需确认" : permissionMode === "plan" ? "计划模式" : "始终询问"}
+                    {permissionMode === "full_auto" ? t("perm.mode.fullAuto") : permissionMode === "auto_edit" ? t("perm.mode.autoEdit") : permissionMode === "plan" ? t("perm.mode.plan") : t("perm.mode.suggest")}
                   </span>
                   <Icon name="chevronRight" size={11} />
                 </button>
                 {permMenuOpen && (
                   <div className="composer__menu">
-                    <div className="composer__menu-label">权限模式</div>
+                    <div className="composer__menu-label">{t("status.perm.mode")}</div>
                     <button type="button"
                       className={`composer__menu-item${permissionMode === "suggest" ? " is-selected" : ""}`}
                       onClick={() => { onPermissionModeChange?.("suggest"); setPermMenuOpen(false); }}
                     >
                       <Icon name="shieldAlert" size={13} />
-                      <span>始终询问</span>
-                      <span className="composer__menu-desc">每个工具调用都需确认</span>
+                      <span>{t("perm.mode.suggest")}</span>
+                      <span className="composer__menu-desc">{t("perm.mode.suggestDesc")}</span>
                     </button>
                     <button type="button"
                       className={`composer__menu-item${permissionMode === "auto_edit" ? " is-selected" : ""}`}
                       onClick={() => { onPermissionModeChange?.("auto_edit"); setPermMenuOpen(false); }}
                     >
                       <Icon name="shieldCheck" size={13} />
-                      <span>按需确认</span>
-                      <span className="composer__menu-desc">安全操作自动执行，危险操作询问</span>
+                      <span>{t("perm.mode.autoEdit")}</span>
+                      <span className="composer__menu-desc">{t("perm.mode.autoEditDesc")}</span>
                     </button>
                     <button type="button"
-                      className={`composer__menu-item${permissionMode === "full_auto" ? " is-selected" : ""}`}
+                      className={`composer__menu-item composer__menu-item--danger${permissionMode === "full_auto" ? " is-selected" : ""}`}
                       onClick={() => { onPermissionModeChange?.("full_auto"); setPermMenuOpen(false); }}
                     >
                       <Icon name="shieldFull" size={13} />
-                      <span>全部同意</span>
-                      <span className="composer__menu-desc">自动执行所有操作，不询问</span>
+                      <span>{t("perm.mode.fullAuto")}</span>
+                      <span className="composer__menu-desc">{t("perm.mode.fullAutoDesc")}</span>
                     </button>
+                    <button type="button"
+                      className={`composer__menu-item${permissionMode === "plan" ? " is-selected" : ""}`}
+                      onClick={() => { onPermissionModeChange?.("plan"); setPermMenuOpen(false); }}
+                    >
+                      <Icon name="plan" size={13} />
+                      <span>{t("perm.mode.plan")}</span>
+                      <span className="composer__menu-desc">{t("perm.mode.planDesc")}</span>
+                    </button>
+                    {(sandbox && typeof sandbox.available === "boolean" || workspaceTrust) && (
+                      <div className="composer__menu-note">
+                        {sandbox && typeof sandbox.available === "boolean" && (
+                          <span>
+                            {t("perm.sandbox.label")}：
+                            {sandbox.available && !sandbox.degraded
+                              ? tf("perm.sandbox.available", { backend: sandbox.backend || "seatbelt" })
+                              : sandbox.degraded
+                                ? tf("perm.sandbox.degraded", { reason: sandbox.reason || "—" })
+                                : tf("perm.sandbox.unavailable", { reason: sandbox.reason || "—" })}
+                          </span>
+                        )}
+                        {workspaceTrust && (
+                          <span>
+                            {t("perm.workspace.label")}：{workspaceTrust.trusted ? t("perm.workspace.trusted") : t("perm.workspace.untrusted")}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1338,7 +1463,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
                     </button>
                     <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); onOpenSkills?.(); }}>
                       <Icon name="grid" size={13} />
-                      <span>能力中心</span>
+                      <span>{t("cap.title")}</span>
                     </button>
                   </div>
                 )}
@@ -1348,25 +1473,60 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
 
               {/* 模型选择 */}
               <div className="composer__chip-wrap">
-                <button type="button" className="composer__chip composer__chip--model" onClick={() => { setModelMenuOpen((open) => !open); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setMoreMenuOpen(false); }} title="选择模型">
-                  <span className="composer__model-dot" />
-                  <span>{model?.model || "自动选择模型"}</span>
+                <button type="button" className={`composer__chip composer__chip--model${modelUnavailable ? " is-warn" : ""}`} onClick={() => { setModelMenuOpen((open) => !open); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setMoreMenuOpen(false); }} title={modelUnavailable ? t("model.menu.configureFirst") : t("topbar.model.switch")}>
+                  <span className={`composer__model-dot${modelUnavailable ? " is-warn" : ""}`} />
+                  <span>{model ? (modelUnavailable ? `${model.model} · ${t("model.status.unconfigured")}` : model.model) : t("setup.model.unconfigured")}</span>
                   <Icon name="chevronRight" size={11} />
                 </button>
                 {modelMenuOpen && (
                   <div className="composer__menu composer__menu--right">
-                    {models.length === 0 && <div className="composer__menu-empty">未连接模型</div>}
-                    {models.map((group) => (
-                      <div key={group.provider}>
-                        <div className="composer__menu-group">{group.label}</div>
-                        {group.models.map((m) => (
-                          <button type="button" key={m} className={`composer__menu-item${model?.provider === group.provider && model.model === m ? " is-selected" : ""}`} onClick={() => { onSelectModel(group.provider, m); setModelMenuOpen(false); }}>
-                            <span>{m}</span>
-                            {model?.provider === group.provider && model.model === m && <Icon name="check" size={13} />}
-                          </button>
-                        ))}
+                    {modelUnavailable && (
+                      <div className="composer__menu-note composer__menu-note--warn">
+                        <span>{t("model.menu.configureFirst")}</span>
+                        <button type="button" className="chip chip--primary" onClick={() => { setModelMenuOpen(false); onOpenSettings?.(); }}>{t("model.action.configure")}</button>
                       </div>
-                    ))}
+                    )}
+                    {models.length === 0 && <div className="composer__menu-empty">{t("topbar.model.noBackend")}</div>}
+                    {models.map((group) => {
+                      const configured = group.has_key !== false;
+                      return (
+                        <div key={group.provider}>
+                          <div className="composer__menu-group">
+                            <span>{group.label}</span>
+                            <span className={`model-provider-state${configured ? " is-on" : " is-off"}`}>
+                              {configured ? t("model.menu.providerConfigured") : t("model.menu.providerUnconfigured")}
+                            </span>
+                          </div>
+                          {group.models.map((m) => {
+                            const active = model?.provider === group.provider && model.model === m;
+                            return (
+                              <button
+                                type="button"
+                                key={m}
+                                className={`composer__menu-item${active ? " is-selected" : ""}${configured ? "" : " is-unavailable"}`}
+                                onClick={() => {
+                                  if (!configured) {
+                                    setModelMenuOpen(false);
+                                    onOpenSettings?.();
+                                    return;
+                                  }
+                                  onSelectModel(group.provider, m);
+                                  setModelMenuOpen(false);
+                                }}
+                              >
+                                <span>{m}</span>
+                                <span className="model-caps">
+                                  {modelCapabilityKeys(m).map((k) => <span className="model-cap" key={k}>{t(k)}</span>)}
+                                </span>
+                                {!configured
+                                  ? <span className="model-configure">{t("model.action.configure")}</span>
+                                  : active && <Icon name="check" size={13} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

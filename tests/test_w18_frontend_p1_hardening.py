@@ -68,7 +68,7 @@ class TestSmallFixes:
         assert "document.title" in app
         chat = _read(SRC / "components" / "ChatPanel.tsx")
         assert "sessionTitle?: string" in chat
-        assert 'const sessionTitleText = (sessionTitle || "").trim() || "新工作任务";' in chat
+        assert 'const sessionTitleText = (sessionTitle || "").trim() || t("sidebar.newTask");' in chat
         assert "{sessionTitleText}" in chat
         assert "<strong>新工作任务</strong>" not in chat
         assert '<div className="chat__title">新工作任务</div>' not in chat

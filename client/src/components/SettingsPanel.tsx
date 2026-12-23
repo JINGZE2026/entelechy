@@ -9,7 +9,7 @@ import type { ConfigResp } from "../types";
 interface Props {
   onClose: () => void;
   config: ConfigResp | null;
-  models: { provider: string; label: string; models: string[] }[];
+  models: api.ModelProviderInfo[];
   theme: "dark" | "light";
   onSetTheme: (t: "dark" | "light") => void;
   onSelectModel: (p: string, m: string) => void;
@@ -380,10 +380,10 @@ export default function SettingsPanel(p: Props) {
                   if (first) p.onSelectModel(prov, first);
                 }}
               >
-                {p.models.length === 0 && <option value={curProvider}>{curProvider || "未配置"}</option>}
+                {p.models.length === 0 && <option value={curProvider}>{curProvider || t("model.status.unconfigured")}</option>}
                 {p.models.map((m) => (
                   <option key={m.provider} value={m.provider}>
-                    {m.label} ({m.provider})
+                    {m.label} ({m.provider}){m.has_key === false ? ` · ${t("model.status.unconfigured")}` : ""}
                   </option>
                 ))}
               </select>
@@ -392,7 +392,7 @@ export default function SettingsPanel(p: Props) {
             <div className="field">
               <label>{t("settings.model.label")}</label>
               <select value={curModel} onChange={(e) => p.onSelectModel(curProvider, e.target.value)}>
-                {providerModels.length === 0 && <option value={curModel}>{curModel || "未配置"}</option>}
+                {providerModels.length === 0 && <option value={curModel}>{curModel || t("model.status.unconfigured")}</option>}
                 {providerModels.map((m) => (
                   <option key={m} value={m}>
                     {m}

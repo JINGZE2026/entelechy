@@ -1,4 +1,5 @@
 import { Icon } from "../../lib/icons";
+import { t, useLocale } from "../../i18n/strings";
 import type { GatewayStatus } from "../../api";
 import { BrandLogo, type BrandChannel } from "./gatewayShared";
 
@@ -13,27 +14,28 @@ type Props = {
 };
 
 export default function GatewayNav({ status, active, onActive, groups, boundCount }: Props) {
+  useLocale();
   return (
         <div className="gw-nav">
           <div className="gw-nav-heading">
             <div className="gw-nav-heading__icon"><Icon name="radio" size={15} /></div>
-            <div><strong>消息网关</strong><span>接入与通知</span></div>
+            <div><strong>{t("gw.nav.title")}</strong><span>{t("gw.nav.sub")}</span></div>
           </div>
           <div className="gw-nav-overview">
             <div className="gw-nav-ov-item">
               <span className="gw-ov-ic"><Icon name="link" size={11} /></span>
               <strong>{boundCount}</strong>
-              <span>已连接</span>
+              <span>{t("gw.nav.connected")}</span>
             </div>
             <div className="gw-nav-ov-item">
               <span className="gw-ov-ic"><Icon name="wechat" size={11} /></span>
               <strong>{status?.inbox_count || 0}</strong>
-              <span>微信消息</span>
+              <span>{t("gw.nav.messages")}</span>
             </div>
             <div className="gw-nav-ov-item">
               <span className="gw-ov-ic"><Icon name="zap" size={11} /></span>
               <strong>{status?.log_count || 0}</strong>
-              <span>通知</span>
+              <span>{t("gw.nav.notifications")}</span>
             </div>
           </div>
           {groups.map((g) => (

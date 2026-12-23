@@ -256,6 +256,13 @@ export interface Step {
   cached?: boolean;
 }
 
+export interface TurnFailure {
+  kind: "auth" | "network" | "timeout" | "other";
+  message: string;
+  status?: number;
+  base?: string;
+}
+
 export interface Turn {
   id: string;
   role: "user" | "assistant";
@@ -263,6 +270,8 @@ export interface Turn {
   steps: Step[];
   streaming?: boolean;
   ts?: string;
+  /** Structured run failure rendered as an actionable card (retry / settings). */
+  failure?: TurnFailure;
   /** Inline deep-research card (rendered inside the chat flow). */
   research?: {
     topic: string;

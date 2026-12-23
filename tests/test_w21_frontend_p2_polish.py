@@ -51,7 +51,7 @@ class TestI18nFoundation:
         assert "export const zhCN = {" in strings
         assert "export function t(key: StringKey): string" in strings
         assert '"settings.title": "设置"' in strings
-        assert '"rail.chat.label": "新工作任务"' in strings
+        assert '"rail.chat.label": "新建任务"' in strings
         assert (SRC / "i18n" / "strings.test.ts").is_file()
 
         rail = _read(SRC / "components" / "Rail.tsx")

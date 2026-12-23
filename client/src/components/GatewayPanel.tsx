@@ -3,6 +3,7 @@ import { Icon } from "../lib/icons";
 import * as api from "../api";
 import type { GatewayChannelInfo, GatewayStatus, InboxItem } from "../api";
 import { logIgnored } from "../lib/log";
+import { t, tf, useLocale } from "../i18n/strings";
 import { BrandLogo, QR_TTL_MS, type BrandChannel, type QrState } from "./gateway/gatewayShared";
 import GatewayInbox from "./gateway/GatewayInbox";
 import GatewayQrCard from "./gateway/GatewayQrCard";
@@ -18,6 +19,7 @@ interface Props {
 const CHANNEL_ORDER = ["ilink", "wecom", "feishu", "dingtalk", "qq"];
 
 export default function GatewayPanel({ onClose }: Props) {
+  useLocale();
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export default function GatewayPanel({ onClose }: Props) {
       const def = s.default;
       setSendChannel((prev) => (prev && s.channels[prev]?.bound ? prev : def || ""));
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "无法连接后端" });
+      setMsg({ ok: false, text: e?.message || t("gw.backendUnreachable") });
     } finally {
       setLoading(false);
     }
@@ -88,7 +90,7 @@ export default function GatewayPanel({ onClose }: Props) {
         setQr((prev) => (prev ? { ...prev, status: r.status } : prev));
         if (r.status === "confirmed") {
           setStatus(r as GatewayStatus);
-          setMsg({ ok: true, text: "微信绑定成功！" });
+          setMsg({ ok: true, text: t("gw.wechatBound") });
           refreshInbox();
         }
       } catch (err) {
@@ -114,10 +116,10 @@ export default function GatewayPanel({ onClose }: Props) {
         setWecomQr({ qrcode: r.scode, dataUri: r.qr_data_uri, status: "wait", startedAt: Date.now() });
         setWecomManual(false);
       } else {
-        setMsg({ ok: false, text: r.error || "获取二维码失败" });
+        setMsg({ ok: false, text: r.error || t("gw.qrFailed") });
       }
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "获取二维码失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.qrFailed") });
     } finally {
       setBusyId(null);
     }
@@ -133,7 +135,7 @@ export default function GatewayPanel({ onClose }: Props) {
         if (r.status === "success") {
           setWecomQr((prev) => (prev ? { ...prev, status: "confirmed" } : prev));
           setStatus(r as GatewayStatus);
-          setMsg({ ok: true, text: "企业微信机器人创建成功！" });
+          setMsg({ ok: true, text: t("gw.wecomCreated") });
         } else if (r.status === "expired") {
           setWecomQr((prev) => (prev ? { ...prev, status: "expired" } : prev));
         }
@@ -162,12 +164,12 @@ export default function GatewayPanel({ onClose }: Props) {
         setStatus(r);
         setForm((f) => ({ ...f, [ch.id]: {} }));
         setShowForm((s) => ({ ...s, [ch.id]: false }));
-        setMsg({ ok: true, text: `${ch.label} 已绑定` });
+        setMsg({ ok: true, text: tf("gw.bound", { label: ch.label }) });
       } else {
-        setMsg({ ok: false, text: r.error || "绑定失败" });
+        setMsg({ ok: false, text: r.error || t("gw.bindFailed") });
       }
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "绑定失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.bindFailed") });
     } finally {
       setBusyId(null);
     }
@@ -178,10 +180,10 @@ export default function GatewayPanel({ onClose }: Props) {
     setMsg(null);
     try {
       const r = await api.testGateway(ch.id);
-      setMsg(r.ok ? { ok: true, text: `${ch.label} 测试消息已发送，请查收手机` } : { ok: false, text: r.error || "发送失败" });
+      setMsg(r.ok ? { ok: true, text: tf("gw.testSent", { label: ch.label }) } : { ok: false, text: r.error || t("gw.sendFailed") });
       await refresh();
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "测试失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.testFailed") });
     } finally {
       setBusyId(null);
     }
@@ -193,14 +195,14 @@ export default function GatewayPanel({ onClose }: Props) {
       const r = await api.removeGatewayChannel(ch.id);
       if (r.ok) {
         setStatus(r);
-        setMsg({ ok: true, text: `${ch.label} 已解除绑定` });
+        setMsg({ ok: true, text: tf("gw.removed", { label: ch.label }) });
         if (ch.id === "ilink") {
           setQr(null);
           setInbox([]);
         }
       }
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "移除失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.removeFailed") });
     } finally {
       setBusyId(null);
     }
@@ -222,11 +224,11 @@ export default function GatewayPanel({ onClose }: Props) {
     setBusyId("send");
     setMsg(null);
     try {
-      const r = await api.sendGateway(sendMsgText.trim(), sendTitle.trim() || "Entelechy 通知", sendChannel);
-      setMsg(r.ok ? { ok: true, text: "已发送，请查收手机" } : { ok: false, text: r.error || "发送失败" });
+      const r = await api.sendGateway(sendMsgText.trim(), sendTitle.trim() || t("gw.defaultTitle"), sendChannel);
+      setMsg(r.ok ? { ok: true, text: t("gw.sentCheck") } : { ok: false, text: r.error || t("gw.sendFailed") });
       await refresh();
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "发送失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.sendFailed") });
     } finally {
       setBusyId(null);
     }
@@ -241,10 +243,10 @@ export default function GatewayPanel({ onClose }: Props) {
       if (r.ok) {
         setQr({ qrcode: r.qrcode, dataUri: r.qr_data_uri, status: "wait", startedAt: Date.now() });
       } else {
-        setMsg({ ok: false, text: r.error || "获取二维码失败" });
+        setMsg({ ok: false, text: r.error || t("gw.qrFailed") });
       }
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "获取二维码失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.qrFailed") });
     } finally {
       setBusyId(null);
     }
@@ -258,16 +260,16 @@ export default function GatewayPanel({ onClose }: Props) {
     try {
       const r = await api.replyGatewayInbox(it.id, text);
       if (r.ok) {
-        setMsg({ ok: true, text: "已回复到微信" });
+        setMsg({ ok: true, text: t("gw.replied") });
         setReplyDraft((d) => ({ ...d, [it.id]: "" }));
         setReplyOpen((o) => ({ ...o, [it.id]: false }));
         await refreshInbox();
       } else {
-        setMsg({ ok: false, text: r.error || "回复失败" });
+        setMsg({ ok: false, text: r.error || t("gw.replyFailed") });
         if (r.error?.includes("过期")) await refresh();
       }
     } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || "回复失败" });
+      setMsg({ ok: false, text: e?.message || t("gw.replyFailed") });
     } finally {
       setBusyId(null);
     }
@@ -294,41 +296,41 @@ export default function GatewayPanel({ onClose }: Props) {
         <div className="gw-hero">
           <span className="gw-hero-ic">
             <BrandLogo channel="ilink" size={28} />
-            <span className="gw-official-tag">官方</span>
+            <span className="gw-official-tag">{t("gw.official")}</span>
           </span>
-          <h3>微信</h3>
+          <h3>{t("gw.wechat")}</h3>
           <p className="gw-hero-desc">
-            使用微信官方 iLink 协议（<code>ilinkai.weixin.qq.com</code>），无需公网 IP、无需保持 PC 微信在线。
-            扫码绑定后：<strong>用户在微信发消息 → 这里出现收件箱 → 直接回复</strong>，双向对话。
+            {t("gw.ilinkDesc1")}<code>ilinkai.weixin.qq.com</code>{t("gw.ilinkDesc2")}
+            <strong>{t("gw.ilinkDescStrong")}</strong>{t("gw.ilinkDesc3")}
           </p>
           <ul className="gw-hero-points">
-            <li><Icon name="check" size={12} /> 官方通道，零封号风险</li>
-            <li><Icon name="check" size={12} /> 一键扫码绑定，凭证自动保存</li>
-            <li><Icon name="check" size={12} /> 长轮询收消息 + 会话关联回复</li>
+            <li><Icon name="check" size={12} /> {t("gw.ilinkPoint1")}</li>
+            <li><Icon name="check" size={12} /> {t("gw.ilinkPoint2")}</li>
+            <li><Icon name="check" size={12} /> {t("gw.ilinkPoint3")}</li>
           </ul>
           <div className="gw-hero-extra">
             <a className="gw-docs" href={ilink.docs_url || ilink.bind_url} target="_blank" rel="noreferrer">
-              <Icon name="externalLink" size={12} /> 官方协议文档
+              <Icon name="externalLink" size={12} /> {t("gw.docs")}
             </a>
           </div>
           {qr && qr.status !== "expired" ? (
             <GatewayQrCard
-              badge={<><Icon name="wechat" size={11} /> 微信扫码绑定</>}
+              badge={<><Icon name="wechat" size={11} /> {t("gw.qrBadgeWechat")}</>}
               dataUri={qr.dataUri}
-              alt="wechat bind qr"
+              alt={t("gw.qr.altWechat")}
               status={qr.status}
               statusText={qr.status === "confirmed"
-                ? "绑定成功！"
+                ? t("gw.qr.confirmed")
                 : qr.status === "scaned"
-                  ? "已扫码，请在手机上确认绑定…"
-                  : "请用微信扫描二维码完成绑定"}
-              ttlText={`二维码 ${qrSecondsLeft}s 后失效`}
+                  ? t("gw.qr.scaned")
+                  : t("gw.qr.wait")}
+              ttlText={tf("gw.qr.ttl", { seconds: qrSecondsLeft })}
               onCancel={() => setQr(null)}
             />
           ) : (
             <button type="button" className="btn primary gw-btn-grad gw-hero-btn" disabled={busyId === "ilink"} onClick={doIlinkQr}>
               <Icon name="qrcode" size={16} />
-              {busyId === "ilink" ? "正在生成…" : "一键扫码绑定"}
+              {busyId === "ilink" ? t("gw.qr.generating") : t("gw.qr.bindBtn")}
             </button>
           )}
         </div>
@@ -341,28 +343,28 @@ export default function GatewayPanel({ onClose }: Props) {
           <div className="gw-card-head">
             <span className="gw-ic brand-ilink"><Icon name="wechat" size={16} /></span>
             <div className="gw-card-title">
-              <strong>微信 · iLink 已连接</strong>
+              <strong>{t("gw.ilink.connected")}</strong>
               <div className="gw-card-desc">
-                Bot ID <code>{ilink.config?.bot_id || "—"}</code> · 绑定用户 <code>{ilink.config?.user_id || "—"}</code>
+                {t("gw.ilink.botId")} <code>{ilink.config?.bot_id || "—"}</code> · {t("gw.ilink.userId")} <code>{ilink.config?.user_id || "—"}</code>
               </div>
             </div>
             <div className="gw-badges">
               <span className={`gw-badge${status?.ilink_polling ? " ok" : ""}`}>
-                {status?.ilink_polling ? "接收中" : "已暂停"}
+                {status?.ilink_polling ? t("gw.ilink.receiving") : t("gw.ilink.paused")}
               </span>
             </div>
           </div>
           {sessionExpired && (
             <div className="gw-session-err">
-              <Icon name="alert" size={13} /> 微信会话已过期，请重新扫码绑定后继续收发消息。
+              <Icon name="alert" size={13} /> {t("gw.ilink.expired")}
             </div>
           )}
           <div className="gw-ops">
             <button type="button" className="chip" onClick={doIlinkQr}>
-              <Icon name="qrcode" size={12} /> 重新绑定
+              <Icon name="qrcode" size={12} /> {t("gw.ilink.rebind")}
             </button>
             <button type="button" className="chip danger" disabled={busyId === "ilink"} onClick={() => doRemove(ilink)}>
-              <Icon name="trash" size={12} /> 解除绑定
+              <Icon name="trash" size={12} /> {t("gw.unbind")}
             </button>
           </div>
         </div>
@@ -370,7 +372,7 @@ export default function GatewayPanel({ onClose }: Props) {
         {/* WeChat inbox */}
         <GatewayInbox
             chId="ilink"
-            label={"微信消息"}
+            label={t("gw.inboxLabel")}
             items={inbox.filter((it) => !it.channel || it.channel === "ilink")}
             busyId={busyId}
             replyOpen={replyOpen}
@@ -397,7 +399,7 @@ export default function GatewayPanel({ onClose }: Props) {
       <div key={ch.id} className={`gw-hero hero-${ch.id}`}>
         <span className="gw-hero-ic">
           <BrandLogo channel={ch.id as BrandChannel} size={28} />
-          <span className="gw-official-tag">官方</span>
+          <span className="gw-official-tag">{t("gw.official")}</span>
         </span>
         <h3>{ch.label}</h3>
         <p className="gw-hero-desc">{ch.desc}</p>
@@ -410,7 +412,7 @@ export default function GatewayPanel({ onClose }: Props) {
         )}
         <div className="gw-hero-extra">
           <a className="gw-docs" href={docs} target="_blank" rel="noreferrer">
-            <Icon name="externalLink" size={12} /> 官方教程
+            <Icon name="externalLink" size={12} /> {t("gw.docsTutorial")}
           </a>
         </div>
 
@@ -419,31 +421,31 @@ export default function GatewayPanel({ onClose }: Props) {
             {isWecom ? (
               wecomQr && wecomQr.status !== "expired" ? (
                 <GatewayQrCard
-                  badge={<><Icon name="briefcase" size={11} /> 企业微信扫码</>}
+                  badge={<><Icon name="briefcase" size={11} /> {t("gw.qrBadgeWecom")}</>}
                   badgeClass="wecom"
                   dataUri={wecomQr.dataUri}
-                  alt="wecom bind qr"
+                  alt={t("gw.qr.altWecom")}
                   status={wecomQr.status}
                   statusText={wecomQr.status === "confirmed"
-                    ? "机器人创建成功！"
+                    ? t("gw.wecom.creating")
                     : wecomQr.status === "scaned"
-                      ? "已扫码，请在手机上确认…"
-                      : "请用企业微信扫描二维码，一键创建智能机器人"}
-                  ttlText="二维码约 3 分钟后失效"
+                      ? t("gw.wecom.scaned")
+                      : t("gw.wecom.wait")}
+                  ttlText={t("gw.wecom.ttl")}
                   onCancel={() => setWecomQr(null)}
                 />
               ) : (
                 <>
                   <button type="button" className="btn primary gw-btn-grad gw-wecom-scan-btn" disabled={busyId === "wecom"} onClick={doWecomScan}>
-                    <Icon name="qrcode" size={15} /> {busyId === "wecom" ? "正在生成…" : "一键扫码创建机器人"}
+                    <Icon name="qrcode" size={15} /> {busyId === "wecom" ? t("gw.qr.generating") : t("gw.wecom.createBtn")}
                   </button>
                   <div className="gw-wecom-alt">
                     <span className="gw-wecom-alt-line" />
-                    <span className="gw-wecom-alt-t">或</span>
+                    <span className="gw-wecom-alt-t">{t("gw.wecom.or")}</span>
                     <span className="gw-wecom-alt-line" />
                   </div>
                   <button type="button" className="btn" onClick={() => setWecomManual((v) => !v)}>
-                    {wecomManual ? "收起" : "手动输入 Bot ID / Secret"}
+                    {wecomManual ? t("gw.wecom.collapse") : t("gw.wecom.manual")}
                   </button>
                   {wecomManual && (
                     <>
@@ -462,10 +464,10 @@ export default function GatewayPanel({ onClose }: Props) {
                       </div>
                       <div className="gw-ops">
                         <a className="btn" href={docs} target="_blank" rel="noreferrer">
-                          <Icon name="externalLink" size={13} /> 官方教程
+                          <Icon name="externalLink" size={13} /> {t("gw.docsTutorial")}
                         </a>
                         <button type="button" className="btn primary" disabled={isBusy} onClick={() => doBind(ch)}>
-                          {isBusy ? "绑定中…" : "确认绑定"}
+                          {isBusy ? t("gw.bindInProgress") : t("gw.confirmBind")}
                         </button>
                       </div>
                     </>
@@ -477,11 +479,11 @@ export default function GatewayPanel({ onClose }: Props) {
                 <div className="gw-hero-cta">
                   {ch.create_url && (
                     <a className="btn primary gw-btn-grad" href={ch.create_url} target="_blank" rel="noreferrer">
-                      <Icon name="externalLink" size={14} /> 创建入口
+                      <Icon name="externalLink" size={14} /> {t("gw.createEntry")}
                     </a>
                   )}
                   <button type="button" className="btn" onClick={() => setShowForm((s) => ({ ...s, [ch.id]: true }))}>
-                    <Icon name="plus" size={14} /> 绑定
+                    <Icon name="plus" size={14} /> {t("gw.bind")}
                   </button>
                 </div>
                 {ch.scan_note && (
@@ -507,12 +509,12 @@ export default function GatewayPanel({ onClose }: Props) {
                 </div>
                 <div className="gw-ops">
                   <a className="btn" href={docs} target="_blank" rel="noreferrer">
-                    <Icon name="externalLink" size={13} /> 官方教程
+                    <Icon name="externalLink" size={13} /> {t("gw.docsTutorial")}
                   </a>
                   <button type="button" className="btn primary" disabled={isBusy} onClick={() => doBind(ch)}>
-                    {isBusy ? "绑定中…" : "确认绑定"}
+                    {isBusy ? t("gw.bindInProgress") : t("gw.confirmBind")}
                   </button>
-                  <button type="button" className="btn" onClick={() => setShowForm((s) => ({ ...s, [ch.id]: false }))}>取消</button>
+                  <button type="button" className="btn" onClick={() => setShowForm((s) => ({ ...s, [ch.id]: false }))}>{t("gw.cancel")}</button>
                 </div>
               </>
             )}
@@ -524,15 +526,15 @@ export default function GatewayPanel({ onClose }: Props) {
               <div className="gw-card-head">
                 <span className={`gw-ic brand-${ch.id}`}><BrandLogo channel={ch.id as BrandChannel} size={18} /></span>
                 <div className="gw-card-title">
-                  <strong>{ch.label} 已连接</strong>
+                  <strong>{tf("gw.connected", { label: ch.label })}</strong>
                   <div className="gw-card-desc">
-                    {isBot ? "长连接接收中，在该 App 里给 Bot 发消息即可对话" : "主动推送通道，自动任务结果可直达群"}
+                    {isBot ? t("gw.botConnectedDesc") : t("gw.pushConnectedDesc")}
                   </div>
                 </div>
                 <div className="gw-badges">
-                  <span className="gw-badge ok">已连接</span>
-                  {ch.tested_ok && <span className="gw-badge">已验证</span>}
-                  {isDefault && <span className="gw-badge def">默认</span>}
+                  <span className="gw-badge ok">{t("gw.badge.connected")}</span>
+                  {ch.tested_ok && <span className="gw-badge">{t("gw.badge.verified")}</span>}
+                  {isDefault && <span className="gw-badge def">{t("gw.badge.default")}</span>}
                 </div>
               </div>
               <div className="gw-bound">
@@ -543,16 +545,16 @@ export default function GatewayPanel({ onClose }: Props) {
                 </div>
                 <div className="gw-ops">
                   {!isDefault && (
-                    <button type="button" className="chip" disabled={isBusy} onClick={() => doDefault(ch)}>设为默认</button>
+                    <button type="button" className="chip" disabled={isBusy} onClick={() => doDefault(ch)}>{t("gw.setDefault")}</button>
                   )}
                   {!isBot && (
                     <button type="button" className="chip" disabled={isBusy} onClick={() => doTest(ch)}>
                       {isBusy ? <Icon name="spinner" size={12} className="spin" /> : <Icon name="zap" size={12} />}
-                      测试发送
+                      {t("gw.testSend")}
                     </button>
                   )}
                   <button type="button" className="chip danger" disabled={isBusy} onClick={() => doRemove(ch)}>
-                    <Icon name="trash" size={12} /> 解除绑定
+                    <Icon name="trash" size={12} /> {t("gw.unbind")}
                   </button>
                 </div>
               </div>
@@ -561,7 +563,7 @@ export default function GatewayPanel({ onClose }: Props) {
             {isBot && (
               <GatewayInbox
             chId={ch.id}
-            label={`${ch.label}消息`}
+            label={tf("gw.inboxLabelOf", { label: ch.label })}
             items={chInbox}
             busyId={busyId}
             replyOpen={replyOpen}
@@ -586,7 +588,7 @@ export default function GatewayPanel({ onClose }: Props) {
     for (const id of CHANNEL_ORDER) {
       const ch = status.channels?.[id];
       if (!ch) continue;
-      const g = ch.group || "推送通道";
+      const g = ch.group || t("gw.group.push");
       const found = navGroups.find((x) => x.name === g);
       if (found) found.ids.push(id);
       else navGroups.push({ name: g, ids: [id] });
@@ -597,21 +599,21 @@ export default function GatewayPanel({ onClose }: Props) {
     <PanelShell
       className="gw-panel"
       leading={(
-        <button type="button" className="iconbtn" onClick={onClose} title="关闭">
+        <button type="button" className="iconbtn" onClick={onClose} title={t("gw.close")} aria-label={t("gw.close")}>
           <Icon name="x" />
         </button>
       )}
       icon="bell"
-      title="消息网关"
-      subtitle="官方通道 · 微信 iLink 扫码 / Webhook 接入"
+      title={t("gw.title")}
+      subtitle={t("gw.subtitle")}
       extra={(
         <span className={`gw-head-pill${bound.length > 0 ? " on" : ""}`}>
-          {bound.length}/{CHANNEL_ORDER.length} 已连接
+          {tf("gw.connectedCount", { bound: bound.length, total: CHANNEL_ORDER.length })}
         </span>
       )}
       actions={bound.length > 0 && active !== "ilink" ? (
         <button type="button" className="btn primary gw-btn-grad" disabled={busyId !== null} onClick={doSend}>
-          <Icon name="send" size={15} /> 发送测试
+          <Icon name="send" size={15} /> {t("gw.sendTest")}
         </button>
       ) : undefined}
     >
@@ -624,27 +626,27 @@ export default function GatewayPanel({ onClose }: Props) {
           <div className="gw-main-intro">
             <div>
               <span className="gw-main-kicker">MESSAGE CONTROL PLANE</span>
-              <h2>把工作结果送到你常用的消息工具</h2>
-              <p>连接微信、企业微信、飞书等渠道，接收任务通知，也可以直接回复消息。</p>
+              <h2>{t("gw.hero.title")}</h2>
+              <p>{t("gw.hero.desc")}</p>
             </div>
-            <button type="button" className="gw-refresh" onClick={() => { setLoading(true); refresh(); }} disabled={loading} title="刷新连接状态">
-              <Icon name="refresh" size={14} className={loading ? "spin" : ""} /> 刷新状态
+            <button type="button" className="gw-refresh" onClick={() => { setLoading(true); refresh(); }} disabled={loading} title={t("gw.refreshTitle")}>
+              <Icon name="refresh" size={14} className={loading ? "spin" : ""} /> {t("gw.refresh")}
             </button>
           </div>
           {msg && (
-            <div className={`gw-msg${msg.ok ? " ok" : " err"}`}>
+            <div className={`gw-msg${msg.ok ? " ok" : " err"}`} role="status">
               <Icon name={msg.ok ? "check" : "alert"} size={13} /> {msg.text}
             </div>
           )}
 
           {loading ? (
-            <div className="muted auto-loading">加载中…</div>
+            <div className="muted auto-loading">{t("gw.loading")}</div>
           ) : active === "ilink" ? (
             renderIlink()
           ) : activeCh ? (
             renderPushChannel(activeCh)
           ) : (
-            <div className="muted auto-loading">通道不存在</div>
+            <div className="muted auto-loading">{t("gw.channelMissing")}</div>
           )}
 
           <GatewayLogs status={status} />

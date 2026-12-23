@@ -5,6 +5,15 @@ import { fmtTime } from "../lib/util";
 import { t as tr, tf, useLocale } from "../i18n/strings";
 import type { ViewId } from "./Rail";
 
+function readIdList(key: string): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 interface Props {
   version: string;
   sessions: SessionItem[];
@@ -51,6 +60,29 @@ export default function Sidebar({
   const projRef = useRef<HTMLDivElement>(null);
   const [newName, setNewName] = useState("");
   const [newFolder, setNewFolder] = useState("");
+  const [pinned, setPinned] = useState<string[]>(() => readIdList("entelechy_pinned_sessions_v1"));
+  const [archived, setArchived] = useState<string[]>(() => readIdList("entelechy_archived_sessions_v1"));
+  const [showArchived, setShowArchived] = useState(false);
+  const [sessionMenu, setSessionMenu] = useState<string | null>(null);
+
+  const toggleId = (key: string, id: string, ids: string[], setIds: (next: string[]) => void) => {
+    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    setIds(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* storage disabled */ }
+  };
+
+  // Esc closes menus and the new-project modal.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMoreOpen(false);
+      setProjOpen(false);
+      setSessionMenu(null);
+      setNewProjOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   // Close project dropdown on outside click.
   useEffect(() => {
@@ -64,9 +96,22 @@ export default function Sidebar({
 
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
-    if (!kw) return sessions;
-    return sessions.filter((s) => (s.title || "").toLowerCase().includes(kw));
-  }, [sessions, q]);
+    const visible = sessions.filter((s) => !archived.includes(s.id));
+    if (!kw) return visible;
+    return visible.filter((s) =>
+      (s.title || "").toLowerCase().includes(kw) || (s.preview || "").toLowerCase().includes(kw)
+    );
+  }, [sessions, q, archived]);
+
+  const archivedSessions = useMemo(
+    () => sessions
+      .filter((s) => archived.includes(s.id))
+      .filter((s) => {
+        const kw = q.trim().toLowerCase();
+        return !kw || (s.title || "").toLowerCase().includes(kw) || (s.preview || "").toLowerCase().includes(kw);
+      }),
+    [sessions, archived, q],
+  );
 
   const byProject = useMemo(() => {
     const m = new Map<string, SessionItem[]>();
@@ -76,8 +121,16 @@ export default function Sidebar({
       arr.push(s);
       m.set(p, arr);
     }
+    for (const arr of m.values()) {
+      arr.sort((a, b) => {
+        const ap = pinned.includes(a.id) ? 1 : 0;
+        const bp = pinned.includes(b.id) ? 1 : 0;
+        if (ap !== bp) return bp - ap;
+        return (b.updated_at || "").localeCompare(a.updated_at || "");
+      });
+    }
     return m;
-  }, [filtered]);
+  }, [filtered, pinned]);
 
   const toggle = (p: string) =>
     setCollapsed((prev) => {
@@ -135,9 +188,17 @@ export default function Sidebar({
             <span>{tr("sidebar.newTask")}</span>
             <kbd>⌘N</kbd>
           </button>
-          {/* 纸面工坊 IA 收敛：一级导航只保留 自动化 / 能力；任务中心已合并进下方
-              任务列表；文件浏览、代码工作台、消息网关收进折叠的「更多」，并仍可
-              通过 ⌘K、右侧工作台与设置直达。 */}
+          {/* 一级导航：新建任务 / 任务中心 / 定时任务 / 能力中心；文件浏览、代码工作台、
+              消息网关与轨迹检查收进折叠的「更多」，仍可通过 ⌘K 与设置直达。 */}
+          <button
+            type="button"
+            className={`sidebar__nav-btn${view === "tasks" ? " is-active" : ""}`}
+            onClick={() => onView("tasks")}
+            title={tr("sidebar.nav.tasks")}
+          >
+            <Icon name="listChecks" size={15} />
+            <span>{tr("sidebar.nav.tasks")}</span>
+          </button>
           <button
             type="button"
             className={`sidebar__nav-btn${view === "automations" ? " is-active" : ""}`}
@@ -194,6 +255,15 @@ export default function Sidebar({
               >
                 <Icon name="gateway" size={15} />
                 <span>{tr("sidebar.nav.gateway")}</span>
+              </button>
+              <button
+                type="button"
+                className={`sidebar__nav-btn${view === "trace" ? " is-active" : ""}`}
+                onClick={() => onView("trace")}
+                title={tr("sidebar.nav.trace")}
+              >
+                <Icon name="trace" size={15} />
+                <span>{tr("sidebar.more.trace")}</span>
               </button>
             </div>
           )}
@@ -301,16 +371,32 @@ export default function Sidebar({
                   {items.map((s) => (
                     <div
                       key={s.id}
-                      className={`session ${s.id === activeId ? "active" : ""}`}
+                      className={`session ${s.id === activeId ? "active" : ""}${pinned.includes(s.id) ? " is-pinned" : ""}`}
                     >
                       <button type="button" className="session__open" onClick={() => onSelect(s.id)}>
                         <span className="session__dot" />
                         <span className="session__main">
-                          <span className="session__title">{s.title || tr("sidebar.session.untitled")}</span>
+                          <span className="session__title">
+                            {pinned.includes(s.id) && <span className="session__pin-mark" aria-label={tr("sidebar.session.pinned")} title={tr("sidebar.session.pinned")}><Icon name="checkpoint" size={10} /></span>}
+                            {s.title || tr("sidebar.session.untitled")}
+                          </span>
                           <span className="session__meta">
                             {tf("sidebar.session.meta", { count: s.message_count, time: fmtTime(s.updated_at) })}
                           </span>
                         </span>
+                      </button>
+                      <button type="button"
+                        className="session__more"
+                        title={tr("sidebar.session.more")}
+                        aria-label={tf("sidebar.session.moreAria", { title: s.title || "" })}
+                        aria-haspopup="menu"
+                        aria-expanded={sessionMenu === s.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSessionMenu((cur) => (cur === s.id ? null : s.id));
+                        }}
+                      >
+                        <Icon name="more" size={14} />
                       </button>
                       <button type="button"
                         className="session__del"
@@ -323,6 +409,18 @@ export default function Sidebar({
                       >
                         <Icon name="trash" size={13} />
                       </button>
+                      {sessionMenu === s.id && (
+                        <div className="session__menu" role="menu">
+                          <button type="button" role="menuitem" onClick={() => { toggleId("entelechy_pinned_sessions_v1", s.id, pinned, setPinned); setSessionMenu(null); }}>
+                            <Icon name="checkpoint" size={12} />
+                            {pinned.includes(s.id) ? tr("sidebar.session.unpin") : tr("sidebar.session.pin")}
+                          </button>
+                          <button type="button" role="menuitem" onClick={() => { toggleId("entelechy_archived_sessions_v1", s.id, archived, setArchived); setSessionMenu(null); }}>
+                            <Icon name="archive" size={12} />
+                            {tr("sidebar.session.archive")}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -330,6 +428,39 @@ export default function Sidebar({
             </div>
           );
         })}
+
+        {archivedSessions.length > 0 && (
+          <div className="sidebar__archived">
+            <button
+              type="button"
+              className="sidebar__archived-toggle"
+              aria-expanded={showArchived}
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              <Icon name={showArchived ? "chevronDown" : "chevronRight"} size={11} />
+              <span>{tf("sidebar.session.archivedTitle", { count: archivedSessions.length })}</span>
+            </button>
+            {showArchived && archivedSessions.map((s) => (
+              <div key={s.id} className="session session--archived">
+                <button type="button" className="session__open" onClick={() => onSelect(s.id)}>
+                  <span className="session__main">
+                    <span className="session__title">{s.title || tr("sidebar.session.untitled")}</span>
+                    <span className="session__meta">{tf("sidebar.session.meta", { count: s.message_count, time: fmtTime(s.updated_at) })}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="session__more"
+                  title={tr("sidebar.session.unarchive")}
+                  aria-label={tr("sidebar.session.unarchive")}
+                  onClick={() => toggleId("entelechy_archived_sessions_v1", s.id, archived, setArchived)}
+                >
+                  <Icon name="archive" size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="sidebar__foot">
@@ -363,12 +494,12 @@ export default function Sidebar({
           type="button"
           className="sidebar__user"
           onClick={onSettings}
-          title="账户与设置"
+          title={tr("sidebar.user.title")}
         >
-          <span className="sidebar__user-avatar" aria-hidden="true">超</span>
+          <span className="sidebar__user-avatar" aria-hidden="true">{tr("sidebar.user.avatar")}</span>
           <span className="sidebar__user-text">
-            <b>超哥</b>
-            <span>已登录 · 个人空间</span>
+            <b>{tr("sidebar.user.name")}</b>
+            <span>{tr("sidebar.user.sub")}</span>
           </span>
           <span className="sidebar__user-caret" aria-hidden="true"><Icon name="chevronDown" size={14} /></span>
         </button>

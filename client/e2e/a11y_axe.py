@@ -54,6 +54,7 @@ def main() -> int:
                 context = browser.new_context(viewport=VIEWPORT, reduced_motion="reduce")
                 page = context.new_page()
                 page.add_init_script(
+                    "localStorage.setItem('entelechy_api', 'http://localhost:8000');"
                     "localStorage.setItem('entelechy_theme_v2', %s);"
                     "localStorage.setItem('entelechy_drawer_open_v2', '1');"
                     "localStorage.setItem('entelechy_workbench_tab_v1:default', %s);"

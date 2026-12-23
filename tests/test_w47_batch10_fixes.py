@@ -40,8 +40,8 @@ def test_zh_cn_default_copy_preserved():
     zh = _zh_dict()
     assert zh["settings.title"] == "设置"
     assert zh["settings.tab.service"] == "服务与高级"
-    assert zh["rail.chat.label"] == "新工作任务"
-    assert zh["sidebar.newTask"] == "新工作任务"
+    assert zh["rail.chat.label"] == "新建任务"
+    assert zh["sidebar.newTask"] == "新建任务"
     assert zh["splash.starting"] == "正在启动本地智能体服务…"
     assert zh["terminal.exitCode"] == "退出码 {code}"
 

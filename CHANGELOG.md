@@ -2,6 +2,55 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.8.0] - 2026-12-23
+### 前端体验审查 15 项修复（P0 引导与反馈 / P1 信息架构与产品化 / P2 一致性、主题与 i18n）
+- **P0-1 未配置 API Key 引导（`App.tsx`、`ChatPanel.tsx`、`api.ts`、`strings.ts`）**：
+  - 输入框上方新增非侵入提示条「尚未配置模型 API Key → 去设置 / 暂时忽略」；发送前拦截未配置状态并自动打开设置（`chat.noKeyToast`）。
+  - `/config/llm` 仅当返回布尔 `has_api_key` 时更新配置态（避免部分/旧响应误判）；模型 chip 在未配置时显示警告色与「未配置」。
+  - HTTP 401/403 归类为 `ApiError.kind="auth"`，错误文案给出可操作指引；网络/超时错误携带当前服务地址。
+- **P0-2 发送后即时反馈（`App.tsx`、`ChatPanel.tsx`）**：
+  - 发送/续跑立即写入 `phase: "understanding"` 并显示 spinner + 实时阶段文案（理解/规划/执行/验证/交付），不再长时间空白；停止按钮与暂停/恢复保持可用。
+  - 失败回合新增结构化 `Turn.failure`（auth/network/timeout/other），渲染为错误卡片：认证错误提供「去设置 + 重试」，网络错误展示当前地址并提供「重试」，重试不会重复插入用户消息（`retryLast` + `skipUserTurn`）。
+- **P0-3 API base 自适应（`api.ts`、`client/e2e/*`）**：
+  - `getApiBase()` 顺序：`localStorage.entelechy_api` 显式覆盖 → 非开发端口（非 5173/1420）的 http(s) 页面使用 `window.location.origin`（后端托管于 18755 时自动化/记忆首屏不再 `Failed to fetch`）→ 开发默认 `localhost:8000`；Tauri 仍由 Shell 注入 sidecar 地址。
+  - e2e mock 脚本显式写入 `entelechy_api=http://localhost:8000`，保持离线门禁确定性。
+- **P1-4 命名与导航统一（`Sidebar.tsx`、`strings.ts`、`App.tsx`）**：
+  - 统一主术语：新建任务 / 任务中心 / 定时任务 / 能力中心 / 记忆中心；命令面板复用同一套 rail 文案，`app.cmd.new`、快捷键说明同步为「新建任务」。
+  - 侧栏新增一级「任务中心」入口；「更多」新增「轨迹检查」（桌面侧栏可达），保留文件/代码/网关。
+- **P1-5 能力中心（`SkillsPanel.tsx`、`06-panels.css`、`10-paper.css`）**：
+  - 卡片改为「主体 `<button class="capability-card__hit">` + 独立操作按钮」，移除 `role="button"` 包裹内嵌按钮；实测能力页与详情弹窗 axe 违规从 21 处 `nested-interactive` 降为 0（light/dark 均 0）。
+  - 详情弹窗补齐来源/版本/作者/分类/本地路径/启用状态开关/权限与能力/示例触发词；内置 16 个技能提供中英双语标题与描述（`cap.skill.*`）。
+  - 计数与 tab 边界修正：「本地技能 N」与「我的技能 N」按当前 scope 计算，不再出现「我的技能 0」却列出用户技能；支持 Esc 关闭、遮罩关闭与焦点陷阱。
+- **P1-6 记忆中心/自进化面板（`EvolutionPanel.tsx`、`api_server.py`、`api.ts`）**：
+  - 经验/反思/技能列表按 20 条分页（「加载更多」+「显示 shown / total」）、长文本折叠展开、关键词搜索、成功/失败筛选；记忆 tab 支持已归档开关、每页 10 条、当前结果计数。
+  - 208 徽标补充 `title` 与 `aria-label`（「共 N 条经验记录」）；经验/记忆支持弹窗编辑（替代 `window.prompt`）、归档、删除确认；反思支持编辑/删除；技能支持编辑摘要/归档；四类数据均支持导出 JSON。
+  - 后端新增 `PATCH/DELETE /evolution/reflections/{id}`、`PATCH/DELETE /evolution/skills/{name}`（删除为移入 `_archive/`），`/memory/search` 返回 `archived` 标记。
+- **P1-7 定时任务产品化（`AutomationsPanel.tsx`）**：
+  - 有任务时列表优先展示（统计条 + 我的定时任务），模板收进「展开/收起模板」；空态展示引导文案 + 模板。
+  - 每行补充真实执行模型、本机时区、通知渠道、失败原因（`auto-card-error`）、启停（`role="switch"`）、立即运行、运行历史（最近 5 次说明）与删除二次确认。
+  - 新建弹窗移除虚假的 auto/fast/quality 模型选择，改为展示实际配置模型；补充时区、运行环境、通知渠道与「暂不支持自定义 Cron」说明；支持 Esc 关闭 + 焦点陷阱。
+- **P1-8 权限与安全感知（`ChatPanel.tsx`、`StatusPanel.tsx`、`App.tsx`、`ConfirmDialog.tsx`）**：
+  - 权限模式重命名并补充风险说明：逐次确认 / 自动执行可逆操作 / 完全自主 / 仅规划；选择「完全自主」弹出风险确认对话框（Esc/遮罩/焦点陷阱），当前模式为完全自主时显示风险提示。
+  - 新增 `GET /sandbox/status` 与 `GET/POST /workspace/trust` 前端接线：工作台「权限边界」展示沙箱可用/降级/不可用、默认联网、工作区信任状态与信任/取消信任按钮；权限菜单底部同步展示沙箱与工作区状态。
+- **P1-9 工作台与会话管理（`App.tsx`、`Sidebar.tsx`）**：
+  - 任务运行中首个 `action` 或 `deliverables` 到达时自动打开成果工作台（每次运行仅自动打开一次，用户手动关闭后不反复打扰）。
+  - 侧栏空态紧凑化（`side-empty` 缩小内边距/字号）；会话支持本地置顶、归档（`entelechy_pinned_sessions_v1` / `entelechy_archived_sessions_v1`）、取消归档、删除，搜索覆盖标题与预览，置顶优先排序。
+- **P1-10 可观测入口（`Sidebar.tsx`、`StatusPanel.tsx`）**：侧栏「更多」新增「轨迹检查」；工作台「运行观测」新增「打开轨迹检查器」按钮。
+- **P2-11 Esc/遮罩/焦点陷阱统一（`lib/focus.ts`、各面板）**：
+  - 新增共享 `useEscape`；侧栏「更多」/项目菜单/会话菜单/新建项目弹窗、输入框全部下拉与澄清卡、能力详情/新建伙伴、定时任务弹窗、记忆编辑弹窗统一支持 Esc 关闭；新增共享 `ConfirmDialog`（Esc + 遮罩 + 焦点陷阱）。
+- **P2-12 深色主题与首页（`10-paper.css`）**：
+  - 深色 token 从近纯黑+冷金改为「暖色夜纸」分层（`--bg:#17140f`、`--surface-0:#1e1a14`、羊皮纸墨色强调 `--accent:#e3d2ae`），并统一旧版冷灰/蓝灰覆盖层，使深浅两套主题同属纸面工坊家族。
+  - 首页 hero 紧凑化：品牌标 60→48px、标题 `clamp(26px,2.8vw,34px)`、副标题与间距收紧、最近继续上移。
+- **P2-13 模型选择器（`lib/models.ts`、`ChatPanel.tsx`、`TopBar.tsx`、`SettingsPanel.tsx`）**：
+  - `/config/models` 的 `has_key` 透传至选择器：分组显示「已配置 Key / 未配置 Key」，不可用模型置灰并标注「去配置」，点击直接打开设置；当前模型未配置时 chip 警告。
+  - 模型项展示能力标签（快速 / 推理 / 长上下文 / 通用，按模型 id 启发式，不伪造上下文窗口数值）；设置页 provider 选项同步标注未配置。
+- **P2-14 i18n 收尾（`AutomationsPanel` / `SkillsPanel` / `CodePanel` / `GatewayPanel` 及 `code/*`、`gateway/*` 子模块）**：
+  - 四大面板与 6 个子模块全部迁移 `strings.ts`（新增 `cap.*`、`auto.*`、`code.*`、`gw.*` 等中英键），面板代码中不再硬编码中文 UI 文案（仅保留对后端错误串 `过期` 的数据判断）；时间格式统一走 `localeTag()`。
+- **P2-15 本机定位（`Sidebar.tsx`、`strings.ts`）**：左下角由「已登录 · 个人空间 / 超哥」改为「本机工作区 / 本地配置 · 数据不出设备」，与「本地存储 · 数据不出设备」一致；首页问候不再硬编码人名。
+- **测试**：新增 `tests/test_w79_ui_audit_fixes.py` 14 项（P0-P2 静态契约 + 记忆归档标记/反思编辑删除/技能摘要编辑归档端点）；新增 Vitest `api.base.test.ts`（4）、`SkillsPanel.test.tsx`（2，含无嵌套交互与 Esc 关闭）、`Sidebar.test.tsx`（2）、`AutomationsPanel.test.tsx`（3）、`EvolutionPanel.test.tsx`（2）；同步更新既有静态断言（w18/w19/w21/w23/w24/w26/w47/w57）与 `strings.test.ts`；后端全量 **2070 passed / 2 skipped**。
+- **前端门禁**：Vitest **23 文件 79 用例**、typecheck、ESLint 0/0、vite build、`scripts/a11y_audit.py` PASS、`A11Y_AXE_PASS`（三界面 0 违规）、能力页/详情弹窗额外 axe 检查 0 违规（light/dark）、`VISUAL_BASELINE_PASS`（基线已按有意视觉变更更新）。
+- **已知边界（如实说明）**：`client/e2e/w09_ui_smoke.py` 仍引用 1.6 之前已移除的 `.execution-summary__state`（1.7 起即已过期，不在发布门禁链路中）；ChatPanel/StatusPanel 等仍残留少量未迁移的硬编码文案（本批按审查范围完成 4 大面板与子模块）；技能「启用开关」对内置/用户技能为只读状态，仅已安装市场技能可切换（受后端能力限制）；深色主题与 hero 视觉变更已更新视觉基线。
+
 ## [1.7.0] - 2026-12-23
 ### 平台化收敛（P2）：legacy 隔离与主链路收敛 + 评测回归门禁 + 工具 schema 校验 + API 拆分 + 前端 i18n/会话窗口
 - **P2-8 legacy 收敛（`entelechy/legacy/agent.py`、`core/session_runtime.py`、`api_server.py`、`swarm/parallel.py`、`research/deep_research.py`）**：

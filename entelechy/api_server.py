@@ -2508,14 +2508,14 @@ def create_app():
                     if tag: filters.append("(',' || tags || ',') LIKE ?"); params.append(f"%,{tag},%")
                     where = ("WHERE " + " AND ".join(filters)) if filters else ""
                     raw = conn.execute(
-                        f"SELECT id, query, response, success, created_at, project, tags FROM episodes {where} ORDER BY id DESC LIMIT ?",
+                        f"SELECT id, query, response, success, created_at, project, tags, archived FROM episodes {where} ORDER BY id DESC LIMIT ?",
                         (*params, max(1, min(int(limit), 100))),
                     ).fetchall()
                 from types import SimpleNamespace
                 rows = [
                     SimpleNamespace(
                         id=r["id"], query=r["query"], response=r["response"], project=r["project"], tags=r["tags"].split(",") if r["tags"] else [],
-                        success=bool(r["success"]), timestamp=r["created_at"], score=0.0,
+                        success=bool(r["success"]), timestamp=r["created_at"], score=0.0, archived=bool(r["archived"]),
                     )
                     for r in raw
                 ]
@@ -2532,6 +2532,7 @@ def create_app():
                         "score": float(getattr(row, "score", 0.0) or 0.0),
                         "project": getattr(row, "project", project or "default"),
                         "tags": getattr(row, "tags", []),
+                        "archived": bool(getattr(row, "archived", False)),
                     }
                     for row in rows
                 ],
@@ -2584,6 +2585,99 @@ def create_app():
         except HTTPException:
             raise
         except _sq.Error as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.patch("/evolution/reflections/{reflection_id}")
+    async def update_evolution_reflection(reflection_id: int, req: dict):
+        """Edit one reflection (failure point / root cause / strategy)."""
+        config: AgentConfig = _api_state.get("config") or AgentConfig.load_default()
+        import sqlite3 as _sq
+
+        fields: list[str] = []
+        values: list[Any] = []
+        for key in ("failure_point", "root_cause", "strategy"):
+            if req.get(key) is not None:
+                fields.append(f"{key} = ?")
+                values.append(str(req[key]).strip())
+        if not fields:
+            raise HTTPException(status_code=400, detail="没有可更新字段")
+        values.append(int(reflection_id))
+        try:
+            with _sq.connect(config.memory.db_path) as conn:
+                cur = conn.execute(f"UPDATE reflections SET {', '.join(fields)} WHERE id = ?", values)
+                if cur.rowcount == 0:
+                    raise HTTPException(status_code=404, detail="反思不存在")
+                conn.commit()
+            return {"ok": True, "id": int(reflection_id)}
+        except HTTPException:
+            raise
+        except _sq.Error as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.delete("/evolution/reflections/{reflection_id}")
+    async def delete_evolution_reflection(reflection_id: int):
+        """Delete one reflection."""
+        config: AgentConfig = _api_state.get("config") or AgentConfig.load_default()
+        import sqlite3 as _sq
+
+        try:
+            with _sq.connect(config.memory.db_path) as conn:
+                cur = conn.execute("DELETE FROM reflections WHERE id = ?", (int(reflection_id),))
+                if cur.rowcount == 0:
+                    raise HTTPException(status_code=404, detail="反思不存在")
+                conn.commit()
+            return {"ok": True, "id": int(reflection_id)}
+        except HTTPException:
+            raise
+        except _sq.Error as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.patch("/evolution/skills/{name}")
+    async def update_evolution_skill(name: str, req: dict):
+        """Update the human-readable summary stored in a skill's meta.json."""
+        config: AgentConfig = _api_state.get("config") or AgentConfig.load_default()
+        import json as _json
+
+        summary = req.get("summary")
+        if summary is None:
+            raise HTTPException(status_code=400, detail="summary is required")
+        meta_path = os.path.join(config.evolution.skill_dir, name, "meta.json")
+        if not os.path.isfile(meta_path):
+            raise HTTPException(status_code=404, detail="技能不存在")
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                meta = _json.load(fh)
+            meta["description"] = str(summary).strip()
+            with open(meta_path, "w", encoding="utf-8") as fh:
+                _json.dump(meta, fh, ensure_ascii=False, indent=2)
+            return {"ok": True, "name": name}
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.delete("/evolution/skills/{name}")
+    async def delete_evolution_skill(name: str):
+        """Archive a crystallised skill (moved to <skill_dir>/_archive/<name>)."""
+        config: AgentConfig = _api_state.get("config") or AgentConfig.load_default()
+        import json as _json
+        import shutil as _shutil
+        import time as _time
+
+        root = Path(config.evolution.skill_dir)
+        src = root / name
+        if not src.is_dir():
+            raise HTTPException(status_code=404, detail="技能不存在")
+        dest = root / "_archive" / name
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                _shutil.rmtree(dest)
+            _shutil.move(str(src), str(dest))
+            (dest / ".archive_provenance.json").write_text(
+                _json.dumps({"archived_at": _time.time(), "reason": "user_archived"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            return {"ok": True, "name": name, "archived": True}
+        except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/evolution/candidates")

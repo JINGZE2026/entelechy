@@ -8,6 +8,7 @@ import RunMetricsBar, { type RunMetrics } from "./components/RunMetricsBar";
 import StatusPanel from "./components/StatusPanel";
 import TopBar, { type ModelInfo } from "./components/TopBar";
 import CommandPalette, { type Cmd } from "./components/CommandPalette";
+import ConfirmDialog from "./components/ConfirmDialog";
 import { ToastProvider, useToast } from "./components/Toast";
 import Splash from "./components/Splash";
 import Rail, { getRailItems, type ViewId } from "./components/Rail";
@@ -34,10 +35,25 @@ import type {
   StreamEvent,
   ToolInfo,
   Turn,
+  TurnFailure,
 } from "./types";
 
 // Deep-research intent: explicit phrases or the suggestion card (`research:`).
 const RESEARCH_RE = /深度研究|深度调研|调研报告|研究报告|研究一下|做个?研究|research/i;
+
+function classifyFailure(err: unknown): TurnFailure {
+  if (err instanceof api.ApiError) {
+    if (err.kind === "auth" || err.status === 401 || err.status === 403) {
+      return { kind: "auth", message: err.message, status: err.status, base: err.base };
+    }
+    if (err.kind === "network" || err.kind === "timeout") {
+      return { kind: err.kind, message: err.message, base: err.base };
+    }
+    return { kind: "other", message: err.message, base: err.base };
+  }
+  const anyErr = err as { message?: string } | null;
+  return { kind: "other", message: String(anyErr?.message || err) };
+}
 
 // Heavy panels are code-split and loaded on demand.
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
@@ -85,10 +101,14 @@ function Shell() {
 
   const [config, setConfig] = useState<ConfigResp | null>(null);
   const [permission, setPermission] = useState<api.PermissionStatus | null>(null);
+  const [sandbox, setSandbox] = useState<api.SandboxStatus | null>(null);
+  const [workspaceTrust, setWorkspaceTrust] = useState<api.WorkspaceTrustStatus | null>(null);
+  const [pendingPermission, setPendingPermission] = useState<api.PermissionStatus["mode"] | null>(null);
+  const [setupDismissed, setSetupDismissed] = useState(false);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [cost, setCost] = useState<CostResp | null>(null);
-  const [models, setModels] = useState<{ provider: string; label: string; models: string[] }[]>([]);
+  const [models, setModels] = useState<api.ModelProviderInfo[]>([]);
 
   const { theme, setTheme, toggleTheme } = useTheme();
   const [inspectorW, setInspectorW] = useState(420);
@@ -101,6 +121,11 @@ function Shell() {
     return false;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Track whether the workbench was already auto-opened for the current run
+  // so an explicit user close is not fought by later tool events.
+  const autoOpenedRef = useRef(false);
+  const inspectorOpenRef = useRef(inspectorOpen);
+  inspectorOpenRef.current = inspectorOpen;
   // Boot is intentionally non-blocking. The top bar communicates connection
   // state while the user can already inspect the workspace and compose work.
   const [booting, setBooting] = useState(false);
@@ -363,7 +388,7 @@ function Shell() {
     return () => window.clearInterval(interval);
   }, [backendReady, busy, refreshPermission]);
 
-  const changePermissionMode = useCallback(async (mode: api.PermissionStatus["mode"]) => {
+  const applyPermissionMode = useCallback(async (mode: api.PermissionStatus["mode"]) => {
     try {
       await api.setPermissionMode(mode);
       await refreshPermission();
@@ -373,9 +398,30 @@ function Shell() {
     }
   }, [refreshPermission, toast]);
 
+  // Fully autonomous mode skips every confirmation — require an explicit ack.
+  const changePermissionMode = useCallback(async (mode: api.PermissionStatus["mode"]) => {
+    if (mode === "full_auto" && permission?.mode !== "full_auto") {
+      setPendingPermission(mode);
+      return;
+    }
+    await applyPermissionMode(mode);
+  }, [applyPermissionMode, permission?.mode]);
+
+  const confirmFullAuto = useCallback(async () => {
+    const mode = pendingPermission;
+    setPendingPermission(null);
+    if (mode) await applyPermissionMode(mode);
+  }, [applyPermissionMode, pendingPermission]);
+
   const refreshStatus = useCallback(async () => {
     try {
       setConfig(await api.getConfig());
+    } catch (err) {
+      logIgnored("app", err);
+    }
+    try {
+      const detail = await api.getLLMConfig();
+      if (typeof detail?.has_api_key === "boolean") setNeedsSetup(!detail.has_api_key);
     } catch (err) {
       logIgnored("app", err);
     }
@@ -401,6 +447,35 @@ function Shell() {
       logIgnored("app", err);
     }
   }, []);
+
+  const refreshSafety = useCallback(async () => {
+    try {
+      setSandbox(await api.getSandboxStatus());
+    } catch (err) {
+      logIgnored("app.sandbox", err);
+    }
+    try {
+      setWorkspaceTrust(await api.getWorkspaceTrust(activeProjectFolder));
+    } catch (err) {
+      logIgnored("app.workspaceTrust", err);
+    }
+  }, [activeProjectFolder]);
+
+  useEffect(() => {
+    if (conn !== "online") return;
+    void refreshSafety();
+  }, [conn, refreshSafety, busy]);
+
+  const toggleWorkspaceTrust = useCallback(async (trusted: boolean) => {
+    const target = activeProjectFolder || workspaceTrust?.workspace || "";
+    try {
+      const res = await api.setWorkspaceTrust(target, trusted);
+      setWorkspaceTrust(res);
+      toast(tr("perm.workspace.updated"), "ok");
+    } catch (err: any) {
+      toast(tf("perm.workspace.updateFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [activeProjectFolder, workspaceTrust?.workspace, toast]);
 
   const checkConn = useCallback(async () => {
     if (!apiBase) return;
@@ -565,6 +640,12 @@ function Shell() {
             ...t,
             steps: [...t.steps, { kind: "action", tool: e.tool || "", args: e.arguments }],
           }));
+          // First real action of a run: surface the workbench so tool output,
+          // browser sessions and artifacts are visible without hunting for it.
+          if (!inspectorOpenRef.current && !autoOpenedRef.current) {
+            autoOpenedRef.current = true;
+            openInspector();
+          }
           break;
         case "observation":
           patchLast((t) => ({
@@ -671,6 +752,10 @@ function Shell() {
               .map((d) => (typeof d === "string" ? d : ((d as { name?: string }).name || "")))
               .filter(Boolean);
             if (names.length) patchLast((t) => ({ ...t, deliverables: names }));
+            if (!inspectorOpenRef.current && !autoOpenedRef.current) {
+              autoOpenedRef.current = true;
+              openInspector();
+            }
           }
           if (e.session_id) {
             setActiveId(e.session_id);
@@ -681,7 +766,7 @@ function Shell() {
           break;
       }
     },
-    [patchLast, refreshSessions, refreshPendingApprovals, refreshResumableGoal]
+    [patchLast, refreshSessions, refreshPendingApprovals, refreshResumableGoal, openInspector]
   );
 
   // Coalesce high-frequency SSE events (one render per ~33ms instead of one
@@ -692,16 +777,17 @@ function Shell() {
     async (runId: string, afterSeq: number) => {
       setBusy(true);
       lastRunSeqRef.current = Math.max(lastRunSeqRef.current, afterSeq);
+      autoOpenedRef.current = false;
       const controller = new AbortController();
       abortRef.current = controller;
       setTurns((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === "assistant") {
-          return prev.map((t, i) => (i === prev.length - 1 ? { ...t, streaming: true } : t));
+          return prev.map((t, i) => (i === prev.length - 1 ? { ...t, streaming: true, phase: t.phase || "understanding" } : t));
         }
         return [
           ...prev,
-          { id: uuid(), role: "assistant", content: "", steps: [], streaming: true, ts: new Date().toISOString() },
+          { id: uuid(), role: "assistant", content: "", steps: [], streaming: true, phase: "understanding", ts: new Date().toISOString() },
         ];
       });
       try {
@@ -1036,8 +1122,13 @@ function Shell() {
   );
 
   const send = useCallback(
-    async (text: string, fileIds?: string[]) => {
+    async (text: string, fileIds?: string[], opts?: { skipUserTurn?: boolean }) => {
       if (busy || !text.trim()) return;
+      if (needsSetup) {
+        toast(tr("chat.noKeyToast"), "info");
+        setShowSettings(true);
+        return;
+      }
       // `/bg <task>` dispatches a background sub-agent and keeps chatting.
       if (text.startsWith("/bg ")) {
         const body = text.slice(4).trim();
@@ -1051,6 +1142,7 @@ function Shell() {
       setRunMetrics(null);
       setActiveRunId(null);
       lastRunSeqRef.current = 0;
+      autoOpenedRef.current = false;
       const now = new Date().toISOString();
       const userTurn: Turn = { id: uuid(), role: "user", content: text, steps: [], ts: now };
       const assistantTurn: Turn = {
@@ -1059,9 +1151,11 @@ function Shell() {
         content: "",
         steps: [],
         streaming: true,
+        phase: "understanding",
+        phaseHistory: [{ phase: "understanding", at: now }],
         ts: now,
       };
-      setTurns((prev) => [...prev, userTurn, assistantTurn]);
+      setTurns((prev) => (opts?.skipUserTurn ? [...prev, assistantTurn] : [...prev, userTurn, assistantTurn]));
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -1084,7 +1178,8 @@ function Shell() {
         flushStreamEvents();
         patchLast((t) => ({
           ...t,
-          steps: [...t.steps, { kind: "error", text: String(err?.message || err) }],
+          phase: "failed",
+          failure: classifyFailure(err),
         }));
       } finally {
         flushStreamEvents();
@@ -1097,8 +1192,21 @@ function Shell() {
         void refreshPendingApprovals();
       }
     },
-    [busy, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runBackgroundTask]
+    [busy, needsSetup, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runBackgroundTask, toast]
   );
+
+  const retryLast = useCallback(() => {
+    if (busy) return;
+    const lastUser = [...turns].reverse().find((turn) => turn.role === "user");
+    if (!lastUser) return;
+    // Drop the failed assistant reply only; the user's task stays in place.
+    setTurns((prev) => {
+      const copy = prev.slice();
+      while (copy.length && copy[copy.length - 1].role === "assistant") copy.pop();
+      return copy;
+    });
+    void send(lastUser.content, undefined, { skipUserTurn: true });
+  }, [busy, turns, send]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -1107,6 +1215,12 @@ function Shell() {
 
   const selectModel = useCallback(
     async (provider: string, m: string) => {
+      const info = models.find((item) => item.provider === provider);
+      if (info && info.has_key === false) {
+        toast(tr("model.menu.configureFirst"), "info");
+        setShowSettings(true);
+        return;
+      }
       try {
         const cfg = await api.setLLM(provider, m);
         setConfig((prev) => (prev ? { ...prev, llm: { ...prev.llm, ...cfg } } : prev));
@@ -1116,7 +1230,7 @@ function Shell() {
         toast(tr("app.toast.modelSwitchFailed"), "err");
       }
     },
-    [refreshStatus, toast]
+    [models, refreshStatus, toast]
   );
 
   const saveConfig = useCallback(async () => {
@@ -1231,6 +1345,7 @@ function Shell() {
         onRefreshConn={reconnect}
         onSelectModel={selectModel}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenSettings={() => setShowSettings(true)}
       />
       {booting && <Splash status={tr("splash.starting")} />}
       {showSettings && (
@@ -1357,6 +1472,12 @@ function Shell() {
               onModeChange={setMode}
               onSend={send}
               onStop={stop}
+              needsSetup={needsSetup}
+              setupDismissed={setupDismissed}
+              onDismissSetup={() => setSetupDismissed(true)}
+              onOpenSettings={() => setShowSettings(true)}
+              onRetryLast={retryLast}
+              apiBase={apiBase}
               canPauseRun={Boolean(activeRunId) && busy && turns[turns.length - 1]?.phase !== "paused"}
               runPaused={Boolean(activeRunId) && !busy && turns[turns.length - 1]?.phase === "paused"}
               onPauseRun={pauseActiveRun}
@@ -1474,12 +1595,22 @@ function Shell() {
           <>
             <div className="drawer-scrim" onClick={toggleInspector} aria-hidden="true" />
             <div className="insp-resizer" onMouseDown={startInspResize} />
-            <StatusPanel config={config} tools={tools} skills={skills} cost={cost} permission={permission} onPermissionModeChange={changePermissionMode} toast={toast} onReconnect={reconnect} onClose={toggleInspector} width={inspectorW} sessionId={activeId} folder={activeProjectFolder} onOpenView={(v) => setView(v)} tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary} onQuoteToChat={quoteToChat} />
+            <StatusPanel config={config} tools={tools} skills={skills} cost={cost} permission={permission} onPermissionModeChange={changePermissionMode} sandbox={sandbox} workspaceTrust={workspaceTrust} onSetWorkspaceTrust={toggleWorkspaceTrust} onOpenTrace={() => setView("trace")} toast={toast} onReconnect={reconnect} onClose={toggleInspector} width={inspectorW} sessionId={activeId} folder={activeProjectFolder} onOpenView={(v) => setView(v)} tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary} onQuoteToChat={quoteToChat} />
           </>
         )}
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+      <ConfirmDialog
+        open={pendingPermission !== null}
+        title={tr("perm.fullAuto.title")}
+        description={tr("perm.fullAuto.warning")}
+        confirmLabel={tr("perm.fullAuto.confirm")}
+        cancelLabel={tr("dialog.cancel")}
+        tone="danger"
+        onConfirm={() => void confirmFullAuto()}
+        onCancel={() => setPendingPermission(null)}
+      />
     </div>
   );
 }

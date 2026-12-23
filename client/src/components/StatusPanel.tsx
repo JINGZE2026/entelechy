@@ -7,7 +7,7 @@ import ArtifactsTab from "./workbench/ArtifactsTab";
 import FilesTab from "./workbench/FilesTab";
 import ChangesTab from "./workbench/ChangesTab";
 import TerminalTab from "./workbench/TerminalTab";
-import { getTraceHistory, type PermissionStatus, type TraceSummary } from "../api";
+import { getTraceHistory, type PermissionStatus, type SandboxStatus, type TraceSummary, type WorkspaceTrustStatus } from "../api";
 import { t, tf, useLocale, localeTag, type StringKey } from "../i18n/strings";
 
 interface Props {
@@ -21,9 +21,13 @@ interface Props {
   width: number;
   permission: PermissionStatus | null;
   onPermissionModeChange: (mode: PermissionStatus["mode"]) => void;
+  sandbox?: SandboxStatus | null;
+  workspaceTrust?: WorkspaceTrustStatus | null;
+  onSetWorkspaceTrust?: (trusted: boolean) => void;
+  onOpenTrace?: () => void;
   sessionId?: string | null;
   folder?: string;
-  onOpenView?: (view: "files" | "code") => void;
+  onOpenView?: (view: "files" | "code" | "trace") => void;
   tab?: WorkbenchTab;
   onTabChange?: (tab: WorkbenchTab) => void;
   browserRequest?: { url: string; nonce: number } | null;
@@ -62,6 +66,10 @@ export default function StatusPanel({
   cost,
   permission,
   onPermissionModeChange,
+  sandbox,
+  workspaceTrust,
+  onSetWorkspaceTrust,
+  onOpenTrace,
   toast,
   onReconnect,
   onClose,
@@ -218,6 +226,51 @@ export default function StatusPanel({
                       <option value="plan">{t("status.perm.mode.plan")}</option>
                     </select>
                   </label>
+                  {permission.mode === "full_auto" && (
+                    <div className="permission-risk" role="note">
+                      <Icon name="shieldAlert" size={13} />
+                      <span>{t("status.perm.risk.fullAuto")}</span>
+                    </div>
+                  )}
+                  {(sandbox || workspaceTrust) && (
+                    <div className="permission-safety">
+                      {sandbox && typeof sandbox.available === "boolean" && (
+                        <div className="kv">
+                          <span className="kv__k">{t("perm.sandbox.label")}</span>
+                          <span className={`kv__v${sandbox.available && !sandbox.degraded ? " ok" : " danger"}`}>
+                            {sandbox.available && !sandbox.degraded
+                              ? tf("perm.sandbox.available", { backend: sandbox.backend || "seatbelt" })
+                              : sandbox.degraded
+                                ? tf("perm.sandbox.degraded", { reason: sandbox.reason || "—" })
+                                : tf("perm.sandbox.unavailable", { reason: sandbox.reason || "—" })}
+                          </span>
+                        </div>
+                      )}
+                      {sandbox && typeof sandbox.available === "boolean" && (
+                        <div className="kv">
+                          <span className="kv__k">{t("perm.sandbox.network")}</span>
+                          <span className="kv__v">
+                            {sandbox.network_default === false || sandbox.network_default === "deny"
+                              ? t("perm.sandbox.networkOff")
+                              : t("perm.sandbox.networkOn")}
+                          </span>
+                        </div>
+                      )}
+                      {workspaceTrust && (
+                        <div className="kv permission-workspace">
+                          <span className="kv__k">{t("perm.workspace.label")}</span>
+                          <span className={`kv__v${workspaceTrust.trusted ? " ok" : " danger"}`}>
+                            {workspaceTrust.trusted ? t("perm.workspace.trusted") : t("perm.workspace.untrusted")}
+                          </span>
+                          {onSetWorkspaceTrust && (
+                            <button type="button" className="chip permission-workspace__btn" onClick={() => onSetWorkspaceTrust(!workspaceTrust.trusted)}>
+                              {workspaceTrust.trusted ? t("perm.workspace.untrust") : t("perm.workspace.trust")}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="kv"><span className="kv__k">{t("status.perm.denied")}</span><span className="kv__v">{permission.denied_count}</span></div>
                   <div className="kv"><span className="kv__k">{t("status.perm.approved")}</span><span className="kv__v">{permission.approved_count}</span></div>
                   <div className="kv"><span className="kv__k">{t("status.perm.rules")}</span><span className="kv__v">{permission.rules_count}</span></div>
@@ -240,7 +293,14 @@ export default function StatusPanel({
             </div>
 
             <div className="insp-section insp-trace">
-              <div className="insp-h"><Icon name="zap" size={13} /> {t("status.section.observe")} <span className="trace-count">{tf("status.observe.history", { count: traceTotal })}</span></div>
+              <div className="insp-h">
+                <Icon name="zap" size={13} /> {t("status.section.observe")} <span className="trace-count">{tf("status.observe.history", { count: traceTotal })}</span>
+                {onOpenTrace && (
+                  <button type="button" className="chip trace-open" onClick={onOpenTrace}>
+                    <Icon name="trace" size={12} /> {t("status.perm.openTrace")}
+                  </button>
+                )}
+              </div>
               {trace ? (
                 <>
                   <div className="kv"><span className="kv__k">{t("status.observe.recentTask")}</span><span className="kv__v">{trace.session_id.slice(0, 14)}</span></div>

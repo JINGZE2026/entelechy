@@ -26,10 +26,13 @@ describe("zh-CN strings", () => {
 
   it("serves stable copy for migrated shells", () => {
     expect(t("settings.title")).toBe("设置");
-    expect(t("rail.chat.label")).toBe("新工作任务");
+    expect(t("rail.chat.label")).toBe("新建任务");
     expect(t("settings.tab.service")).toBe("服务与高级");
     expect(t("topbar.conn.offline")).toBe("后端未连接");
-    expect(t("sidebar.newTask")).toBe("新工作任务");
+    expect(t("sidebar.newTask")).toBe("新建任务");
+    expect(t("sidebar.nav2.automations")).toBe("定时任务");
+    expect(t("sidebar.nav2.capabilities")).toBe("能力中心");
+    expect(t("sidebar.nav2.library")).toBe("记忆中心");
     expect(t("splash.starting")).toBe("正在启动本地智能体服务…");
     expect(Object.keys(zhCN).length).toBeGreaterThanOrEqual(250);
   });

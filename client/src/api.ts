@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import { SseParser } from "./lib/sse";
 import { logIgnored } from "./lib/log";
+import { tf } from "./i18n/strings";
 
 export const DEFAULT_API = "http://localhost:8000";
 
@@ -48,27 +49,49 @@ function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Res
   return globalThis.fetch(input, { ...init, headers });
 }
 
+/**
+ * Resolve the backend base URL.
+ *
+ * Order: explicit localStorage override → same-origin when the frontend is
+ * served over http(s) by the backend (e.g. 127.0.0.1:18755) → dev default.
+ * Vite dev (5173/1420) and the Tauri webview keep localhost:8000; the desktop
+ * shell injects its bundled sidecar URL through `setApiBase` after boot.
+ */
 export function getApiBase(): string {
-  return localStorage.getItem("entelechy_api") || DEFAULT_API;
+  try {
+    const saved = localStorage.getItem("entelechy_api");
+    if (saved) return saved.replace(/\/+$/, "");
+  } catch (err) {
+    logIgnored("api.getApiBase", err);
+  }
+  if (typeof window !== "undefined" && /^https?:$/.test(window.location.protocol)) {
+    const { hostname, port, origin } = window.location;
+    const isDevServer =
+      (hostname === "localhost" || hostname === "127.0.0.1") && (port === "5173" || port === "1420");
+    if (!isDevServer && !isTauri()) return origin;
+  }
+  return DEFAULT_API;
 }
 
 export function setApiBase(url: string): void {
   localStorage.setItem("entelechy_api", url.trim().replace(/\/+$/, ""));
 }
 
-export type ApiErrorKind = "timeout" | "network" | "http" | "parse";
+export type ApiErrorKind = "timeout" | "network" | "http" | "parse" | "auth";
 
 export class ApiError extends Error {
   kind: ApiErrorKind;
   status?: number;
   path: string;
+  base: string;
 
-  constructor(message: string, kind: ApiErrorKind, opts?: { status?: number; path?: string }) {
+  constructor(message: string, kind: ApiErrorKind, opts?: { status?: number; path?: string; base?: string }) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = opts?.status;
     this.path = opts?.path || "";
+    this.base = opts?.base || "";
   }
 }
 
@@ -105,14 +128,24 @@ function linkAbort(external: AbortSignal | undefined, timeoutMs: number) {
 
 function normalizeFetchError(err: unknown, path: string, timedOut: boolean, timeoutMs: number): ApiError {
   if (err instanceof ApiError) return err;
+  const base = getApiBase();
   if (timedOut) {
-    return new ApiError(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：${path}`, "timeout", { path });
+    return new ApiError(tf("api.timeout", { seconds: Math.round(timeoutMs / 1000), path }), "timeout", { path, base });
   }
   if (err instanceof SyntaxError) {
-    return new ApiError(`响应格式异常：${path}`, "parse", { path });
+    return new ApiError(tf("api.parse", { path }), "parse", { path, base });
   }
-  const detail = err instanceof Error && err.message ? err.message : "网络错误";
-  return new ApiError(`无法连接本地服务（${detail}）：${path}`, "network", { path });
+  const detail = err instanceof Error && err.message ? err.message : "network error";
+  return new ApiError(tf("api.network", { base, detail, path }), "network", { path, base });
+}
+
+/** Build a classified HTTP error: 401/403 become actionable auth errors. */
+function httpError(status: number, path: string): ApiError {
+  const base = getApiBase();
+  if (status === 401 || status === 403) {
+    return new ApiError(tf("api.auth", { status }), "auth", { status, path, base });
+  }
+  return new ApiError(tf("api.http", { status, path }), "http", { status, path, base });
 }
 
 function isTransientStatus(status: number): boolean {
@@ -161,12 +194,9 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
         signal: linked.signal,
       });
       if (!res.ok) {
-        const httpError = new ApiError(`请求失败（HTTP ${res.status}）：${path}`, "http", {
-          status: res.status,
-          path,
-        });
-        if (!isTransientStatus(res.status) || attempt === GET_RETRIES) throw httpError;
-        lastError = httpError;
+        const err = httpError(res.status, path);
+        if (!isTransientStatus(res.status) || attempt === GET_RETRIES) throw err;
+        lastError = err;
         linked.cleanup();
         await delay(RETRY_BASE_DELAY_MS * 2 ** attempt, signal);
         continue;
@@ -197,7 +227,7 @@ async function postJSON<T>(path: string, body: unknown): Promise<T> {
       signal: linked.signal,
     });
     if (!res.ok) {
-      throw new ApiError(`请求失败（HTTP ${res.status}）：${path}`, "http", { status: res.status, path });
+      throw httpError(res.status, path);
     }
     return await parseJson<T>(res, path);
   } catch (err) {
@@ -209,10 +239,19 @@ async function postJSON<T>(path: string, body: unknown): Promise<T> {
 
 export const getHealth = () => getJSON<any>("/health");
 export const getConfig = () => getJSON<ConfigResp>("/config");
+export interface ModelProviderInfo {
+  provider: string;
+  label: string;
+  emoji?: string;
+  models: string[];
+  default_model?: string | null;
+  base_url?: string | null;
+  env_key?: string | null;
+  has_key?: boolean;
+}
+
 export const getModels = () =>
-  getJSON<{ providers: { provider: string; label: string; models: string[] }[] }>(
-    "/config/models"
-  );
+  getJSON<{ providers: ModelProviderInfo[] }>("/config/models");
 
 export async function setLLM(provider: string, model: string): Promise<ConfigResp["llm"]> {
   const res = await apiFetch(`${getApiBase()}/config/llm`, {
@@ -568,6 +607,27 @@ export interface PermissionStatus {
   recent_audit: PermissionAuditEntry[];
 }
 export const getPermissions = () => getJSON<PermissionStatus>("/permissions");
+
+export interface SandboxStatus {
+  available: boolean;
+  degraded: boolean;
+  backend: string;
+  reason?: string | null;
+  network_default?: boolean | string | null;
+}
+export const getSandboxStatus = () => getJSON<SandboxStatus>("/sandbox/status");
+
+export interface WorkspaceTrustStatus {
+  workspace: string;
+  status: string;
+  trusted: boolean;
+  project_instructions_allowed?: boolean;
+  auto_execution_allowed?: boolean;
+}
+export const getWorkspaceTrust = (folder = "") =>
+  getJSON<WorkspaceTrustStatus>(`/workspace/trust${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`);
+export const setWorkspaceTrust = (folder: string, trusted: boolean) =>
+  postJSON<WorkspaceTrustStatus>("/workspace/trust", { folder, trusted });
 export const getPermissionAudit = (limit = 50) =>
   getJSON<{ items: PermissionAuditEntry[]; total: number }>(`/permissions/audit?limit=${Math.max(1, Math.min(200, Math.round(limit)))}`);
 export interface TraceSummary {
@@ -900,7 +960,7 @@ export async function streamRun(opts: StreamOpts): Promise<{ sessionId?: string 
   }
   if (!res.ok || !res.body) {
     linked.cleanup();
-    throw new ApiError(`请求失败（HTTP ${res.status}）：${path}`, "http", { status: res.status, path });
+    throw httpError(res.status, path);
   }
 
   const reader = res.body.getReader();
@@ -1946,10 +2006,11 @@ export interface MemoryEpisode {
   score: number;
   project?: string;
   tags?: string[];
+  archived?: boolean;
 }
-export const searchMemory = (query = "", limit = 30, options?: { project?: string; tag?: string; semantic?: boolean }) =>
+export const searchMemory = (query = "", limit = 30, options?: { project?: string; tag?: string; semantic?: boolean; includeArchived?: boolean }) =>
   getJSON<{ ok: boolean; query: string; items: MemoryEpisode[]; error?: string }>(
-    `/memory/search?query=${encodeURIComponent(query)}&limit=${Math.max(1, Math.min(100, Math.round(limit)))}${options?.project ? `&project=${encodeURIComponent(options.project)}` : ""}${options?.tag ? `&tag=${encodeURIComponent(options.tag)}` : ""}${options?.semantic === false ? "&semantic=false" : ""}`,
+    `/memory/search?query=${encodeURIComponent(query)}&limit=${Math.max(1, Math.min(100, Math.round(limit)))}${options?.project ? `&project=${encodeURIComponent(options.project)}` : ""}${options?.tag ? `&tag=${encodeURIComponent(options.tag)}` : ""}${options?.semantic === false ? "&semantic=false" : ""}${options?.includeArchived ? "&include_archived=true" : ""}`,
   );
 export const updateMemoryEpisode = async (id: number, payload: { query?: string; response?: string; archived?: boolean }) => {
   const res = await apiFetch(`${getApiBase()}/memory/episodes/${id}`, {
@@ -1960,6 +2021,28 @@ export const updateMemoryEpisode = async (id: number, payload: { query?: string;
 };
 export const deleteMemoryEpisode = async (id: number): Promise<void> => {
   const res = await apiFetch(`${getApiBase()}/memory/episodes/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+};
+export const updateEvolutionReflection = async (id: number, payload: { failure_point?: string; root_cause?: string; strategy?: string }) => {
+  const res = await apiFetch(`${getApiBase()}/evolution/reflections/${id}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; id: number };
+};
+export const deleteEvolutionReflection = async (id: number): Promise<void> => {
+  const res = await apiFetch(`${getApiBase()}/evolution/reflections/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+};
+export const updateEvolutionSkill = async (name: string, summary: string) => {
+  const res = await apiFetch(`${getApiBase()}/evolution/skills/${encodeURIComponent(name)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; name: string };
+};
+export const deleteEvolutionSkill = async (name: string): Promise<void> => {
+  const res = await apiFetch(`${getApiBase()}/evolution/skills/${encodeURIComponent(name)}`, { method: "DELETE" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 };
 

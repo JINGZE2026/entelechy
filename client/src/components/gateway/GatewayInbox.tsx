@@ -1,4 +1,5 @@
 import { Icon } from "../../lib/icons";
+import { t, useLocale } from "../../i18n/strings";
 import type { InboxItem } from "../../api";
 import { fmtAgo, fmtClock } from "./gatewayShared";
 
@@ -28,6 +29,7 @@ export default function GatewayInbox({
   onToggleReply,
   onDraftChange,
 }: Props) {
+  useLocale();
   return (
     <div className="gw-inbox">
       <div className="gw-inbox-head">
@@ -35,7 +37,7 @@ export default function GatewayInbox({
         <span className="gw-inbox-count">{items.length}</span>
         {items.length > 0 && (
           <button type="button" className="chip gw-inbox-clear" onClick={onClear}>
-            <Icon name="trash" size={11} /> 清空
+            <Icon name="trash" size={11} /> {t("gw.inbox.clear")}
           </button>
         )}
       </div>
@@ -43,8 +45,8 @@ export default function GatewayInbox({
         <div className="gw-inbox-empty">
           <Icon name="message" size={20} />
           <div>
-            <strong>暂无消息</strong>
-            <p>绑定后，用户在该 App 给 Bot 发消息，会实时出现在这里。</p>
+            <strong>{t("gw.inbox.emptyTitle")}</strong>
+            <p>{t("gw.inbox.emptyDesc")}</p>
           </div>
         </div>
       ) : (
@@ -54,17 +56,17 @@ export default function GatewayInbox({
               {/* user message — left bubble + channel avatar */}
               <div className="gw-chat-row in">
                 <span className={`gw-chat-avatar av-${it.channel || chId}`}>
-                  {it.channel === "wecom" ? "企" : it.channel === "feishu" ? "飞" : "微"}
+                  {it.channel === "wecom" ? t("gw.inbox.avatarWecom") : it.channel === "feishu" ? t("gw.inbox.avatarFeishu") : t("gw.inbox.avatarWechat")}
                 </span>
                 <div className="gw-chat-bubble in">{it.text}</div>
               </div>
               <div className="gw-chat-meta">
-                <span className="gw-chat-from">{it.from || "用户"}</span>
+                <span className="gw-chat-from">{it.from || t("gw.inbox.user")}</span>
                 {it.channel && it.channel !== chId && (
                   <span className="gw-chat-ch">{it.channel_label || it.channel}</span>
                 )}
                 <span className="gw-chat-time">{fmtClock(it.created_at)} · {fmtAgo(it.created_at)}</span>
-                {it.replied && <span className="gw-chat-replied">✓ 已回复</span>}
+                {it.replied && <span className="gw-chat-replied">{t("gw.inbox.replied")}</span>}
               </div>
               {/* bot reply — right bubble */}
               {it.replied && it.reply_text && (
@@ -81,7 +83,7 @@ export default function GatewayInbox({
                     disabled={busyId === it.id}
                     onClick={() => onToggleReply(it.id)}
                   >
-                    <Icon name="send" size={12} /> 回复
+                    <Icon name="send" size={12} /> {t("gw.inbox.reply")}
                   </button>
                 </div>
               )}
@@ -89,13 +91,13 @@ export default function GatewayInbox({
                 <div className="gw-reply-box">
                   <input
                     className="gw-input"
-                    placeholder="回复内容…（将发送到对方 App）"
+                    placeholder={t("gw.inbox.replyPlaceholder")}
                     value={replyDraft[it.id] || ""}
                     onChange={(e) => onDraftChange(it.id, e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && onReply(it)}
                   />
                   <button type="button" className="btn primary" disabled={busyId === it.id || !(replyDraft[it.id] || "").trim()} onClick={() => onReply(it)}>
-                    {busyId === it.id ? "发送中…" : "发送"}
+                    {busyId === it.id ? t("gw.inbox.sending") : t("gw.inbox.send")}
                   </button>
                 </div>
               )}
