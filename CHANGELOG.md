@@ -2,6 +2,26 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.5.0] - 2026-12-23
+### 架构地基（P0）：内核 seam 化 + 会话事件溯源 + 沙箱 fail-closed + legacy 主链路切流
+- **P0-1 内核 seam 化与依赖倒置（`entelechy/core/kernel.py`、[session_runtime.py](entelechy/core/session_runtime.py)）**：
+  - 新增六个可替换契约（`ModelGatewayPort` / `ToolExecutorPort` / `SessionStorePort` / `SandboxPort` / `ApprovalPort` / `AgentLoopPort`）与唯一组装点 `KernelServices`（`validate()`、`isolation_report()`）、`build_kernel_services()`、`create_runner()`、`NativeAgentLoop`；`NativeAgentRunner.kernel` 记录所属服务束，新增实现只需满足协议即可替换（不照搬微内核/插件树）。
+  - 新增 `NativeSessionRuntime`（config/llm/executor/registry/model_router/permissions/sandbox）、`build_native_runtime()`、`build_model_router()`、`native_chat_reply()`、`NativeAgentAdapter`（自动化一次性 `run()` 适配）。
+  - `api_server._build_runner_for_run` 改为「原生运行时 + kernel 组装」，不再默认创建 legacy `ReActAgent`（若存在已缓存的 legacy agent 或测试桩仍兼容回退）；`/chat` 与 `/task` 默认路径切到原生（`/chat` 走 `native_chat_reply`，`/task` 走 kernel runner），自动化引擎改用 `NativeAgentAdapter`。
+- **P0-1 legacy 收敛（原 W16「切流→观察→删除」走到切流+观察）**：主桌面链路（`/task/stream`）、`/chat`、`/task`、定时自动化已切流原生内核，默认路径不再实例化 `core/agent.py`；观察期保留的 legacy 依赖仅：后台任务（依赖 `run_stream` 与 legacy checkpoint 内部结构，使用独立 `_background_agent_factory`）、子代理/Swarm/深度研究/容器代理/agent pool/web_ui。删除 `core/agent.py`（3,456 行）放到观察期结束后下一批执行。
+- **P0-2 会话事件溯源（`entelechy/core/session_events.py`、`run_store.py`、`runner.py`、`api_server.py`）**：
+  - 每条 `run_messages` 写入在同一事务内追加 `message.appended` 事件（含 role/content/tool_call_id/tool_calls/created_at，统一脱敏）；新增 `derive_messages_from_events()` 纯事件折叠（支持 `run.rewound` 回退边界与 `upto_seq`）；`RunStore.derive_messages()` 以事件为唯一真源（旧 run 自动回退 `run_messages` 投影）；Runner `_messages()` 改为从事件派生（失败自动回退）。
+  - 新增 `checkpoint_run()` / `list_checkpoints()`（`run.checkpoint` 事件，seq 即回滚地址）、`rewind_run()`（只追加 `run.rewound` 事件 + 从事件重建 `run_messages` 投影，拒绝活跃 run，事件永不删除）、`fork_run()`（回放 `at_seq` 前事件生成 paused 新 run，跳过终态事件并写 `run.forked`）、`rebuild_messages_projection()`。
+  - API：`GET /runs/{id}/checkpoints`、`POST /runs/{id}/checkpoint`、`POST /runs/{id}/rewind`、`POST /runs/{id}/fork`。
+- **P0-3 沙箱 fail-closed 与隔离完整性报告（`entelechy/core/sandbox_backend.py`、`seatbelt.py`、`sandbox.py`、`tools/shell.py`、`tools/code_execute.py`）**：
+  - 新增统一后端解析 `resolve_sandbox_backend()` / `wrap_command()`：macOS Seatbelt → Linux bubblewrap → 受限子进程；完整性 `full`（seatbelt/bwrap/docker）/`partial`（restricted_subprocess）/`none`（显式关闭）。
+  - Seatbelt 读收紧：拒绝读取 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.config`、`~/.entelechy`（仅放行 `science-venv` 与 `mplconfig` 读取）、`~/Library/Keychains`、`~/Library/Application Support`、`~/.netrc`、`~/.git-credentials`、shell history、`~/.npmrc` 等敏感路径；写仍限定 workspace + system tmp；网络默认拒绝。
+  - `Sandbox`：`SandboxResult.isolation` 与 `isolation_report()`；subprocess 模式自动套用 Seatbelt/bwrap（网络默认禁，matplotlib 缓存落到 tmp）；Docker 的 `WHITELIST` 网络策略改为 fail-closed（`--network=none`，不再放行全部）。
+  - `shell_execute`：返回 `isolation`/`isolation_integrity`，高危命令在无 OS 后端时 fail-closed；`code_execute`：返回 `isolation`/`isolation_integrity`，Docker 不可用时在 Seatbelt/bwrap 保护下运行；网络默认拒绝。
+- **测试**：新增 `tests/test_w69_event_sourcing.py` 8 项（消息事件唯一真源、checkpoint/rewind 只追加与投影重建、活跃 run 拒绝、fork 分支、旧 run 回退、Runner 派生+回退、事件折叠边界、API 端点）、`tests/test_w70_security_redteam.py` 15 项（后端解析/完整性、Seatbelt 读收紧、写越界拦截、网络拒绝、高危 fail-closed、blocked 命令、降级低危放行、code_execute 逃逸拦截与隔离报告、SSRF、脱敏文本/值/存储、路径守卫）、`tests/test_w71_kernel_cutover.py` 8 项（协议校验/坏组件拒绝、kernel 组装与运行、NativeAgentLoop、native_chat、/chat 与 /task 不再建 ReActAgent、`_build_runner_for_run` kernel 化、自动化 NativeAgentAdapter）；`tests/test_w02_run_store.py` 并发事件数断言更新（message.appended 事件）；后端全量 **2019 passed / 2 skipped**（2021 collected）。
+- **验证说明**：本批为架构与安全重构，未重跑五基准（能力策略未变，基准工具链离线契约测试全部通过；上一版基准见 `benchmarks/scorecards/v1.3.0.json`，overall 0.927）。前端无改动，沿用 1.4.0 门禁（Vitest 16 文件 58 用例、typecheck、ESLint 0/0、build、A11Y_AXE_PASS、VISUAL_BASELINE_PASS）。
+- **发布**：`scripts/release.sh --version 1.5.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.5.0；`/health` 返回 degraded/needs_setup（本机 provider=kimi 无密钥，属配置态；database healthy）。
+
 ## [1.4.0] - 2026-12-23
 ### 第4批领域纵深（C8–C12）：数据 kernel、论文流水线、应用开发闭环、PPT 渲染 QA、研究提速
 - **C8 数据 kernel**：新增 `entelechy/tools/data_sql.py` 的 `duckdb_query` 工具（DuckDB 优先、缺失自动回退 SQLite 引擎；只允许单条只读 SELECT/WITH；CSV/TSV/JSON/Excel 自动注册为表（按文件名）或 `sources` 映射；返回 columns/rows/row_count/truncated/tables/engine）与 `entelechy/tools/data_viz.py` 的 `make_chart` 声明式图表（bar/barh/line/pie/scatter/hist/area，x/y/agg/group_by/top_n/标题/文件名，CJK 字体自动配置，改参数再调即得编辑后的新图，PNG 落盘工作区）；`run_python_analysis` 内核状态改为 `try/finally` 持久化（即使代码中途报错也保留变量/DataFrame），新增 `kernel_reset` 工具清空会话内核；表格预览沿用 W12 `artifacts/preview.py` + `ArtifactPreview` 的 table 预览。

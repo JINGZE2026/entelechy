@@ -282,6 +282,8 @@ class NativeAgentRunner:
     ) -> None:
         self.store = store
         self.approvals = approval_service or ApprovalService(store)
+        # P0-1: kernel seam attachment (set by kernel.create_runner or embedders).
+        self.kernel: Any = None
         if hasattr(gateway, "complete"):
             self.gateway = gateway
         elif hasattr(gateway, "chat"):
@@ -448,6 +450,16 @@ class NativeAgentRunner:
             )
         return "\n".join(lines)
 
+    def _derive_messages(self, run_id: str) -> list[dict[str, Any]]:
+        """P0-2: 模型上下文从事件日志派生（旧 run 自动回退到 run_messages 投影）。"""
+        derive = getattr(self.store, "derive_messages", None)
+        if callable(derive):
+            try:
+                return derive(run_id)
+            except Exception:  # noqa: BLE001
+                logger.debug("derive_messages failed for %s; using transcript", run_id, exc_info=True)
+        return self.store.get_transcript(run_id)
+
     def _messages(self, run_id: str) -> list[Message]:
         messages = [Message(role="system", content=self.system_prompt)]
         # C1: 计划 + 当前里程碑状态 + 域契约，每轮模型调用可见。
@@ -486,7 +498,7 @@ class NativeAgentRunner:
                 if role in {"user", "assistant"} and content:
                     messages.append(Message(role=role, content=content))
         first_user = True
-        for row in self.store.get_transcript(run_id):
+        for row in self._derive_messages(run_id):
             role = row.get("role") or "user"
             content = row.get("content") or ""
             calls = row.get("tool_calls") or []

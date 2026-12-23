@@ -352,8 +352,8 @@ class RunStore:
             data["tool_calls"] = cls._json(data["tool_calls"], [])
         return data
 
-    @staticmethod
     def _insert_message(
+        self,
         conn: sqlite3.Connection,
         *,
         run_id: str,
@@ -366,6 +366,7 @@ class RunStore:
         tool_calls: list[dict[str, Any]] | None = None,
         created_at: str | None = None,
     ) -> int:
+        from entelechy.core.session_events import message_event_payload
         from entelechy.security.redaction import redact_text, redact_value
 
         ts = created_at or datetime.now().astimezone().isoformat()
@@ -394,6 +395,22 @@ class RunStore:
                 message_id,
                 json.dumps(safe_tool_calls, ensure_ascii=False, default=str) if safe_tool_calls else None,
                 ts,
+            ),
+        )
+        # P0-2: message events are the single source of truth; run_messages is a
+        # projection rebuilt from these events (rewind / fork replay them).
+        self._append_event(
+            conn,
+            run_id,
+            "message.appended",
+            message_event_payload(
+                message_id=message_id,
+                role=role,
+                content=content,
+                tool_call_id=tool_call_id,
+                invocation_id=invocation_id,
+                tool_calls=safe_tool_calls,
+                created_at=ts,
             ),
         )
         return int(cur.lastrowid)
@@ -1253,6 +1270,227 @@ class RunStore:
                 (session_id,),
             ).fetchall()
         return [self._decode_message(row) for row in rows if row is not None]  # type: ignore[misc]
+
+    # ------------------------------------------------------------------
+    # P0-2 event-sourced messages: derive / rebuild / checkpoint / rewind / fork
+    # ------------------------------------------------------------------
+    def derive_messages(
+        self, run_id: str, *, upto_seq: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Rebuild the canonical message list from the event log.
+
+        Falls back to the ``run_messages`` projection for legacy runs created
+        before ``message.appended`` events existed.
+        """
+        from entelechy.core.session_events import derive_messages_from_events, has_message_events
+
+        events = self.get_events(run_id, limit=1_000_000)
+        if has_message_events(events):
+            return derive_messages_from_events(events, upto_seq=upto_seq)
+        rows = self.get_transcript(run_id)
+        out: list[dict[str, Any]] = []
+        for idx, row in enumerate(rows, start=1):
+            out.append({
+                "seq": idx,
+                "message_id": row.get("message_id"),
+                "role": row.get("role") or "user",
+                "content": row.get("content") or "",
+                "tool_call_id": row.get("tool_call_id"),
+                "invocation_id": row.get("invocation_id"),
+                "tool_calls": row.get("tool_calls") or [],
+                "created_at": row.get("created_at") or "",
+            })
+        return out
+
+    def _rebuild_messages_projection_conn(
+        self, conn: sqlite3.Connection, run_id: str, session_id: str
+    ) -> None:
+        from entelechy.core.session_events import derive_messages_from_events, has_message_events
+
+        event_rows = conn.execute(
+            "SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC", (run_id,)
+        ).fetchall()
+        events = [self._decode_event(r) for r in event_rows]
+        events = [e for e in events if e is not None]
+        if not has_message_events(events):
+            return  # legacy run without message events: keep projection as-is
+        messages = derive_messages_from_events(events)
+        conn.execute("DELETE FROM run_messages WHERE run_id = ?", (run_id,))
+        for idx, msg in enumerate(messages, start=1):
+            tool_calls = msg.get("tool_calls") or None
+            conn.execute(
+                """
+                INSERT INTO run_messages (
+                    run_id, session_id, seq, role, content,
+                    tool_call_id, invocation_id, message_id, tool_calls, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    session_id,
+                    idx,
+                    msg.get("role") or "user",
+                    msg.get("content") or "",
+                    msg.get("tool_call_id"),
+                    msg.get("invocation_id"),
+                    msg.get("message_id"),
+                    json.dumps(tool_calls, ensure_ascii=False, default=str) if tool_calls else None,
+                    msg.get("created_at") or datetime.now().astimezone().isoformat(),
+                ),
+            )
+
+    def rebuild_messages_projection(self, run_id: str) -> list[dict[str, Any]]:
+        """Materialize ``run_messages`` from the event log (projection rebuild)."""
+        with self._tx() as conn:
+            run = conn.execute(
+                "SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise RunNotFoundError(run_id)
+            self._rebuild_messages_projection_conn(conn, run_id, run["session_id"])
+            rows = conn.execute(
+                "SELECT * FROM run_messages WHERE run_id = ? ORDER BY seq ASC", (run_id,)
+            ).fetchall()
+        return [self._decode_message(r) for r in rows if r is not None]  # type: ignore[misc]
+
+    def checkpoint_run(self, run_id: str, label: str = "") -> dict[str, Any]:
+        """Append a checkpoint marker event and return its address (event seq)."""
+        now = time.time()
+        with self._tx() as conn:
+            run = conn.execute(
+                "SELECT run_id FROM agent_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise RunNotFoundError(run_id)
+            count = conn.execute(
+                "SELECT COUNT(*) FROM run_messages WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
+            seq = self._append_event(
+                conn, run_id, "run.checkpoint",
+                {"label": str(label or ""), "message_count": int(count), "created_at": now},
+            )
+        return {
+            "checkpoint_id": f"cp_{run_id}_{seq}",
+            "run_id": run_id,
+            "seq": seq,
+            "label": str(label or ""),
+            "message_count": int(count),
+            "created_at": now,
+        }
+
+    def list_checkpoints(self, run_id: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for event in self.get_events(run_id, limit=1_000_000):
+            if event.get("type") != "run.checkpoint":
+                continue
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            out.append({
+                "checkpoint_id": f"cp_{run_id}_{event['seq']}",
+                "run_id": run_id,
+                "seq": event["seq"],
+                "label": payload.get("label") or "",
+                "message_count": payload.get("message_count") or 0,
+                "created_at": payload.get("created_at"),
+            })
+        return out
+
+    def rewind_run(self, run_id: str, to_seq: int, *, reason: str = "") -> dict[str, Any]:
+        """Event-sourced rewind: append ``run.rewound`` and rebuild projection.
+
+        Events are never deleted; messages after ``to_seq`` disappear from the
+        derived view (and from ``run_messages``), and new messages continue
+        from the rewound boundary.
+        """
+        try:
+            target = int(to_seq)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("to_seq must be an integer event seq") from exc
+        if target < 0:
+            raise ValueError("to_seq must be >= 0")
+        with self._tx() as conn:
+            run = conn.execute(
+                "SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise RunNotFoundError(run_id)
+            if run["status"] in {"running", "queued", "cancelling"}:
+                raise RunConflictError(
+                    f"cannot rewind active run {run_id} in status {run['status']}"
+                )
+            latest = int(
+                conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM run_events WHERE run_id = ?", (run_id,)
+                ).fetchone()[0]
+            )
+            target = min(target, latest)
+            rewind_seq = self._append_event(
+                conn, run_id, "run.rewound", {"to_seq": target, "reason": str(reason or "")}
+            )
+            self._rebuild_messages_projection_conn(conn, run_id, run["session_id"])
+            rows = conn.execute(
+                "SELECT * FROM run_messages WHERE run_id = ? ORDER BY seq ASC", (run_id,)
+            ).fetchall()
+        messages = [self._decode_message(r) for r in rows if r is not None]
+        return {
+            "run": self.get_run(run_id),
+            "to_seq": target,
+            "rewind_seq": rewind_seq,
+            "messages": messages,
+        }
+
+    def fork_run(
+        self,
+        run_id: str,
+        *,
+        at_seq: int | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new paused run that replays events up to ``at_seq``."""
+        parent = self.get_run(run_id)
+        if parent is None:
+            raise RunNotFoundError(run_id)
+        events = self.get_events(run_id, limit=1_000_000)
+        if at_seq is not None:
+            events = [e for e in events if int(e.get("seq") or 0) <= int(at_seq)]
+        spec = dict(parent.get("spec") or {})
+        spec.update({"forked_from": run_id, "forked_at_seq": at_seq})
+        new_run = self.create_run(
+            session_id=session_id or parent["session_id"],
+            kind=parent.get("kind") or "native_agent",
+            spec=spec,
+            policy=parent.get("policy") or {},
+            budget=parent.get("budget") or {},
+            status="paused",
+        )
+        terminal_types = {
+            "run.succeeded", "run.failed", "run.cancelled", "run.budget_exceeded",
+            "run.finished", "run.paused", "run.rewound",
+        }
+        with self._tx() as conn:
+            for event in events:
+                etype = str(event.get("type") or "")
+                if etype in {"run.created", *terminal_types}:
+                    continue
+                self._append_event(
+                    conn, new_run["run_id"], etype, event.get("payload") or {}
+                )
+            self._append_event(
+                conn,
+                new_run["run_id"],
+                "run.forked",
+                {"parent_run_id": run_id, "forked_from_seq": at_seq},
+            )
+            self._rebuild_messages_projection_conn(conn, new_run["run_id"], new_run["session_id"])
+            self._sync_session(
+                conn, new_run["session_id"], "",
+                datetime.now().astimezone().isoformat(),
+            )
+        return {
+            "run": self.get_run(new_run["run_id"]),
+            "messages": self.get_transcript(new_run["run_id"]),
+            "parent_run_id": run_id,
+            "forked_from_seq": at_seq,
+        }
 
     def commit_assistant_batch(
         self,

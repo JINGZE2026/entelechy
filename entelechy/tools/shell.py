@@ -217,19 +217,16 @@ async def shell_execute(
     ctx_workspace = ctx.get("workspace") or os.environ.get("ENTELECHY_WORKSPACE")
     workspace_root = Path(ctx_workspace).expanduser().resolve() if ctx_workspace else _workspace_root()
 
-    from entelechy.core.seatbelt import (
-        get_seatbelt_status,
-        is_high_risk_command,
-        wrap_with_seatbelt,
-    )
+    from entelechy.core.sandbox_backend import wrap_command
+    from entelechy.core.seatbelt import is_high_risk_command
 
-    sandbox_status = get_seatbelt_status(force_unavailable=ctx.get("force_sandbox_unavailable"))
+    force_unavailable = bool(ctx.get("force_sandbox_unavailable"))
     allow_network = bool(ctx.get("allow_network", False))
-    wrap_argv = wrap_with_seatbelt(
-        command, workspace_root, allow_network=allow_network, status=sandbox_status
+    wrap_argv, isolation_info = wrap_command(
+        command, workspace_root, allow_network=allow_network,
+        force_unavailable=force_unavailable,
     )
-    sandbox_info = sandbox_status.to_dict()
-    sandbox_info["network"] = "allow" if allow_network else "deny"
+    sandbox_info = {"network": "allow" if allow_network else "deny", **isolation_info}
     if wrap_argv is None:
         if is_high_risk_command(command):
             return {
@@ -237,7 +234,7 @@ async def shell_execute(
                 "exit_code": -1,
                 "stdout": "",
                 "stderr": (
-                    f"Sandbox unavailable ({sandbox_status.reason}); high-risk command "
+                    f"Sandbox unavailable ({sandbox_info.get('reason') or 'no backend'}); high-risk command "
                     "blocked (fail-closed)"
                 ),
                 "timed_out": False,
@@ -245,8 +242,12 @@ async def shell_execute(
                 "risk": risk,
                 "error_code": "sandbox_unavailable",
                 "sandbox": sandbox_info,
+                "isolation": sandbox_info,
+                "isolation_integrity": sandbox_info.get("integrity", "none"),
             }
-        sandbox_info.update({"backend": "restricted_subprocess", "degraded": True})
+        sandbox_info.update({
+            "backend": "restricted_subprocess", "degraded": True, "integrity": "partial",
+        })
 
     try:
         exec_env = _restricted_environment(env, workspace_root=workspace_root)
@@ -308,6 +309,8 @@ async def shell_execute(
             "execution_time": round(elapsed, 3),
             "risk": risk,
             "sandbox": sandbox_info,
+            "isolation": sandbox_info,
+            "isolation_integrity": sandbox_info.get("integrity", "unknown"),
         }
 
     except Exception as exc:

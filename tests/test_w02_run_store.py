@@ -262,8 +262,10 @@ class TestConcurrency:
 
         events = store.get_events(run_id, limit=1000)
         seqs = [e["seq"] for e in events]
-        # run.created + 8 workers * 10 events = 81 events, contiguous seq.
-        assert seqs == list(range(1, 82))
+        # run.created + 80 test.tick + 80 message.appended (event-sourced
+        # messages) = 161 events, contiguous seq.
+        assert seqs == list(range(1, 162))
+        assert sum(1 for e in events if e["type"] == "message.appended") == 80
         transcript = store.get_transcript(run_id)
         assert [m["seq"] for m in transcript] == list(range(1, 81))
 

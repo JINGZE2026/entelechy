@@ -687,7 +687,9 @@ async def lifespan(app):
 
     bg_manager = BackgroundTaskManager.get_engine()
     bg_manager.configure_persistence(get_config_dir() / "background_tasks.json")
-    bg_manager.set_agent_factory(lambda: _automation_agent_factory(""))
+    # Background tasks still rely on legacy run_stream/checkpoint surfaces
+    # during the W16 observation window (see _background_agent_factory).
+    bg_manager.set_agent_factory(_background_agent_factory)
     bg_manager.set_session_manager(_api_state["session_mgr"])
     await bg_manager.resume_pending()
     _api_state["background_tasks"] = bg_manager
@@ -773,13 +775,25 @@ async def lifespan(app):
 
 
 async def _automation_agent_factory(prompt: str):
-    """Build a fresh agent to execute a scheduled automation.
+    """Build a fresh native agent adapter to execute a scheduled automation.
 
-    A dedicated agent (rather than a pooled session) keeps scheduled jobs
-    isolated from the interactive conversation state.
+    P0-1 legacy cutover: automations run through the native kernel (no legacy
+    ReActAgent); each job still gets an isolated session.
     """
+    from entelechy.core.session_runtime import NativeAgentAdapter
+
     config = _api_state["config"]
-    return ReActAgent(config)
+    return NativeAgentAdapter(config, scope="automation")
+
+
+async def _background_agent_factory():
+    """Legacy factory for background tasks (observation period, see W16).
+
+    Background tasks stream events via ``agent.run_stream`` and persist
+    checkpoints against legacy agent internals; migrating them to the native
+    runner's event stream is scheduled after the desktop/chat/task cutover.
+    """
+    return ReActAgent(_api_state["config"], memory=MemoryManager())
 
 
 async def _automation_on_run(auto: "Automation", record):
@@ -902,6 +916,26 @@ def _get_agent_for_session(session_id: str, folder: str = "") -> ReActAgent:
         agents[session_id] = agent
         logger.info("Created new Agent instance for session %s", session_id)
     return agents[session_id]
+
+
+def _get_native_runtime(session_id: str, folder: str = ""):
+    """P0-1: native session runtime (no legacy ReActAgent) for default paths."""
+    from entelechy.core.session_runtime import build_native_runtime
+
+    runtimes = _api_state.setdefault("native_runtimes", {})
+    key = f"{session_id}::{folder or ''}"
+    runtime = runtimes.get(key)
+    if runtime is None:
+        config: AgentConfig = _api_state["config"]
+        runtime = build_native_runtime(
+            config,
+            session_id=session_id,
+            folder=folder,
+            permission_mode=_api_state.get("permission_mode", "suggest"),
+        )
+        runtimes[key] = runtime
+        logger.info("Created native runtime for session %s (folder=%s)", session_id, folder or "-")
+    return runtime
 
 
 def _enable_auto_confirm(agent: ReActAgent) -> None:
@@ -1127,12 +1161,18 @@ def _select_runner_gateway(agent: Any, task: str) -> tuple[Any, str]:
 
 
 def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
-    """Build the canonical runner for a desktop run from the session agent."""
-    from entelechy.core.runner import AgentRuntimePolicy, NativeAgentRunner
+    """Build the canonical runner for a desktop run from the native kernel."""
+    from entelechy.core.kernel import build_kernel_services, create_runner
+    from entelechy.core.runner import AgentRuntimePolicy
     from entelechy.core.workspace_trust import WorkspaceTrustStore
 
     cfg = _api_state.get("config")
-    agent = _get_agent_for_session(session_id, folder=folder)
+    # P0-1 legacy cutover: the main desktop path no longer constructs a legacy
+    # ReActAgent; it builds a lightweight native session runtime instead (a
+    # cached legacy agent from /chat or tests is still honored if present).
+    agent = _api_state.get("agents", {}).get(session_id)
+    if agent is None:
+        agent = _get_native_runtime(session_id, folder=folder)
     agent_cfg = getattr(agent, "config", None) or cfg
     policy = AgentRuntimePolicy.from_config(agent_cfg)
     # Honor the per-run profile/budget chosen when the Run was created (e.g.
@@ -1268,18 +1308,41 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
     from entelechy.core.runner_prompt import build_runner_system_prompt
 
     resolved_profile = policy.tool_profile or getattr(tools_cfg, "default_profile", "core") or "core"
-    return NativeAgentRunner(
-        store=store,
-        gateway=gateway,
-        executor=agent.executor,
-        policy=policy,
-        worker_id=f"api-worker-{run_id[-6:]}-{os.getpid()}",
-        system_prompt=build_runner_system_prompt(
+    runner_kwargs: dict[str, Any] = {
+        "store": store,
+        "gateway": gateway,
+        "executor": agent.executor,
+        "policy": policy,
+        "worker_id": f"api-worker-{run_id[-6:]}-{os.getpid()}",
+        "system_prompt": build_runner_system_prompt(
             workspace=str(workspace), tool_profile=str(resolved_profile)
         ),
-        tool_profile=resolved_profile,
-        context=context,
-    )
+        "tool_profile": resolved_profile,
+        "context": context,
+    }
+    try:
+        services = build_kernel_services(
+            store=store,
+            gateway=gateway,
+            executor=agent.executor,
+            approval=getattr(agent, "approvals", None),
+            sandbox=getattr(agent, "sandbox", None) or getattr(getattr(agent, "executor", None), "sandbox", None),
+        )
+        return create_runner(
+            services,
+            policy=policy,
+            worker_id=runner_kwargs["worker_id"],
+            system_prompt=runner_kwargs["system_prompt"],
+            tool_profile=resolved_profile,
+            context=context,
+        )
+    except TypeError as exc:
+        # Legacy/test doubles may expose partial stubs (e.g. SimpleNamespace
+        # executor); fall back to direct runner construction for compatibility.
+        logger.debug("kernel services validation failed (%s); using direct runner", exc)
+        from entelechy.core.runner import NativeAgentRunner
+
+        return NativeAgentRunner(**runner_kwargs)
 
 
 async def _ensure_run_task(
@@ -2123,10 +2186,41 @@ def create_app():
         # Per-session agent — no cross-session data races. Rebuild history from
         # the persisted transcript BEFORE recording the current user message so
         # the restored history never duplicates the prompt being sent now.
+        # P0-1 legacy cutover: cached/injected legacy agents still serve this
+        # endpoint, otherwise the native runtime answers without ReActAgent.
+        native_runtime = None
+        native_history: list[dict[str, Any]] = []
         async with _api_state["agents_lock"]:
-            agent = _get_agent_for_session(session_id)
-            _sync_agent_history(agent, session_id, mode="chat")
+            agent = _api_state.get("agents", {}).get(session_id)
+            if agent is not None:
+                _sync_agent_history(agent, session_id, mode="chat")
+            else:
+                native_runtime = _get_native_runtime(session_id, folder=req.folder or "")
+                native_history = [
+                    {"role": m.role, "content": m.content}
+                    for m in _session_history_messages(session_id, limit=20)
+                ]
         session_mgr.add_message(session_id, "user", req.message)
+
+        if native_runtime is not None:
+            from entelechy.core.session_runtime import native_chat_reply
+
+            try:
+                reply = await native_chat_reply(
+                    native_runtime, req.message,
+                    history=native_history,
+                    attachment_context=attachment_context,
+                )
+            except Exception as exc:  # noqa: BLE001
+                reply = friendly_gateway_error(exc)
+            session_mgr.add_message(session_id, "assistant", reply)
+            if req.stream:
+                async def _native_stream():
+                    yield f"data: {json.dumps({'type': 'answer', 'content': reply}, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps({'done': True, 'session_id': session_id}, ensure_ascii=False)}\n\n"
+
+                return StreamingResponse(_native_stream(), media_type="text/event-stream")
+            return ChatResponse(answer=reply, session_id=session_id, mode="chat")
 
         if req.stream:
             async def _stream():
@@ -2189,12 +2283,65 @@ def create_app():
 
         # Per-session agent — sync persisted history before recording the new
         # user turn so the prompt is never double-injected into context.
+        # P0-1 legacy cutover: default path uses the native kernel; cached or
+        # injected legacy agents (e.g. tests / explicit legacy sessions) still work.
+        native_runtime = None
         async with _api_state["agents_lock"]:
-            agent = _get_agent_for_session(session_id, folder=req.folder)
-            _sync_agent_history(agent, session_id, mode="react")
-            if req.auto_confirm:
-                _enable_auto_confirm(agent)
+            agent = _api_state.get("agents", {}).get(session_id)
+            if agent is not None:
+                _sync_agent_history(agent, session_id, mode="react")
+                if req.auto_confirm:
+                    _enable_auto_confirm(agent)
+            else:
+                native_runtime = _get_native_runtime(session_id, folder=req.folder or "")
         session_mgr.add_message(session_id, "user", req.task)
+
+        if native_runtime is not None:
+            from entelechy.core.kernel import build_kernel_services, create_runner
+            from entelechy.core.runner import AgentRuntimePolicy
+            from entelechy.core.permissions import PermissionMode
+
+            if req.auto_confirm:
+                try:
+                    if native_runtime.permissions is not None:
+                        native_runtime.permissions.set_mode(PermissionMode.FULL_AUTO)
+                except Exception:  # noqa: BLE001
+                    pass
+
+                async def _approve_native(tool_name: str, arguments: dict) -> bool:
+                    return True
+
+                if hasattr(native_runtime.executor, "set_confirm_callback"):
+                    native_runtime.executor.set_confirm_callback(_approve_native)
+            gateway, _profile = _select_runner_gateway(native_runtime, req.task)
+            services = build_kernel_services(
+                store=_get_or_create_run_store(),
+                gateway=gateway,
+                executor=native_runtime.executor,
+                sandbox=native_runtime.sandbox,
+            )
+            run_context: dict[str, Any] = {
+                "workspace": native_runtime.session_workspace or "",
+                "session_id": session_id,
+            }
+            if attachment_context:
+                run_context["attachment_context_text"] = attachment_context
+            runner = create_runner(
+                services,
+                policy=AgentRuntimePolicy.from_config(native_runtime.config),
+                context=run_context,
+            )
+            run_result = await runner.run(req.task, session_id=session_id)
+            answer = run_result.answer or (
+                f"（任务未完成：{run_result.status}）" if run_result.status != "succeeded" else ""
+            )
+            session_mgr.add_message(session_id, "assistant", answer)
+            return TaskResponse(
+                answer=answer,
+                iterations=run_result.iterations,
+                tool_calls=list(run_result.tool_calls or []),
+                session_id=session_id,
+            )
 
         result = (
             await agent.run_with_tools(
@@ -4185,6 +4332,74 @@ def create_app():
             except Exception:  # noqa: BLE001
                 logger.exception("Failed to schedule resume for run %s", run_id)
         return resumed
+
+    @app.get("/runs/{run_id}/checkpoints")
+    async def list_run_checkpoints_endpoint(run_id: str):
+        """P0-2: list event-sourced checkpoints for a run."""
+        from entelechy.core.run_store import RunNotFoundError
+
+        store = _require_run_store()
+        if store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+        return {"run_id": run_id, "checkpoints": store.list_checkpoints(run_id)}
+
+    @app.post("/runs/{run_id}/checkpoint")
+    async def create_run_checkpoint_endpoint(run_id: str, request: Request):
+        """P0-2: append a checkpoint marker (event seq is the rewind address)."""
+        from entelechy.core.run_store import RunNotFoundError
+
+        store = _require_run_store()
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        label = str((body or {}).get("label") or "") if isinstance(body, dict) else ""
+        try:
+            return store.checkpoint_run(run_id, label=label)
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+
+    @app.post("/runs/{run_id}/rewind")
+    async def rewind_run_endpoint(run_id: str, request: Request):
+        """P0-2: event-sourced rewind to a checkpoint/event seq (append-only)."""
+        from entelechy.core.run_store import RunConflictError, RunNotFoundError
+
+        store = _require_run_store()
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict) or "to_seq" not in body:
+            raise HTTPException(status_code=422, detail="to_seq is required")
+        try:
+            return store.rewind_run(
+                run_id, int(body.get("to_seq")), reason=str(body.get("reason") or "")
+            )
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+        except (RunConflictError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/runs/{run_id}/fork")
+    async def fork_run_endpoint(run_id: str, request: Request):
+        """P0-2: fork a run at an event seq into a new paused run."""
+        from entelechy.core.run_store import RunNotFoundError
+
+        store = _require_run_store()
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        at_seq = body.get("at_seq")
+        try:
+            return store.fork_run(
+                run_id,
+                at_seq=int(at_seq) if at_seq is not None else None,
+                session_id=str(body.get("session_id") or "") or None,
+            )
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
 
     @app.get("/goals")
     async def list_goals_endpoint(

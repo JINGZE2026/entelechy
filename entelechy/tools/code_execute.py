@@ -584,6 +584,7 @@ async def code_execute(
             timeout=int(timeout),
             python_cmd=python_cmd,
         )
+        isolation = dict(result.isolation or sandbox.isolation_report())
         return {
             "success": result.success,
             "stdout": result.stdout,
@@ -593,6 +594,8 @@ async def code_execute(
             "timed_out": result.timed_out,
             "execution_time": result.execution_time,
             "sandbox_level": result.sandbox_level.value,
+            "isolation": isolation,
+            "isolation_integrity": isolation.get("integrity", "unknown"),
         }
     except Exception as exc:
         logger.exception("code_execute failed")

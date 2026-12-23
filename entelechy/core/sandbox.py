@@ -73,6 +73,8 @@ class SandboxResult:
     files_modified: list[str] = field(default_factory=list)
     execution_time: float = 0.0
     sandbox_level: SandboxLevel = SandboxLevel.NONE
+    # P0-3: isolation integrity report (backend/integrity/network/writable roots)
+    isolation: dict[str, Any] = field(default_factory=dict)
 
     @property
     def success(self) -> bool:
@@ -136,6 +138,46 @@ class Sandbox:
     @property
     def effective_level(self) -> SandboxLevel:
         return self._effective_level
+
+    def isolation_report(self, workspace: str | None = None) -> dict[str, Any]:
+        """P0-3: report OS isolation integrity (full / partial / none)."""
+        ws = workspace or (self.config.writable_paths[0] if self.config.writable_paths else os.getcwd())
+        network_mode = "allow" if self.config.network == NetworkPolicy.ALLOW_ALL else "deny"
+        if self.config.network == NetworkPolicy.WHITELIST:
+            network_mode = "deny_whitelist_fail_closed"
+        if self._effective_level == SandboxLevel.DOCKER:
+            return {
+                "backend": "docker",
+                "integrity": "full",
+                "level": "docker",
+                "network": network_mode,
+                "workspace": str(Path(ws).expanduser().resolve()),
+                "writable_roots": [str(Path(ws).expanduser().resolve()), "/tmp"],
+                "degraded": False,
+                "reason": "",
+            }
+        if self._effective_level == SandboxLevel.NONE:
+            return {
+                "backend": "none",
+                "integrity": "none",
+                "level": "none",
+                "network": "allow",
+                "workspace": str(Path(ws).expanduser().resolve()),
+                "writable_roots": [],
+                "degraded": True,
+                "reason": "sandbox explicitly disabled (ENTELECHY_SANDBOX_LEVEL=none)",
+            }
+        from entelechy.core.sandbox_backend import resolve_sandbox_backend
+
+        info = resolve_sandbox_backend(
+            workspace=ws,
+            allow_network=self.config.network == NetworkPolicy.ALLOW_ALL,
+        )
+        info = dict(info)
+        info["level"] = "subprocess"
+        if self.config.network == NetworkPolicy.WHITELIST:
+            info["network"] = "deny_whitelist_fail_closed"
+        return info
 
     async def execute(
         self,
@@ -239,13 +281,9 @@ class Sandbox:
         if self.config.network == NetworkPolicy.DENY_ALL:
             docker_args.append("--network=none")
         elif self.config.network == NetworkPolicy.WHITELIST:
-            # Docker doesn't natively support domain whitelisting,
-            # so we use a simple approach: allow DNS + HTTPS to all,
-            # and document that full domain filtering requires custom network setup
-            logger.warning(
-                "Docker sandbox: domain whitelist not fully supported in Docker mode. "
-                "Using unrestricted network. For strict isolation, use DENY_ALL."
-            )
+            # P0-3 fail-closed: Docker has no native domain allowlist, so
+            # whitelist mode denies network entirely instead of allowing all.
+            docker_args.append("--network=none")
 
         # Environment variables
         if env:
@@ -284,6 +322,7 @@ class Sandbox:
                 timed_out=timed_out,
                 execution_time=time.time() - start_time,
                 sandbox_level=SandboxLevel.DOCKER,
+                isolation=self.isolation_report(workspace=str(workspace)),
             )
         except Exception as exc:
             logger.error("Docker execution failed: %s", exc)
@@ -324,20 +363,43 @@ class Sandbox:
             restricted_env.update(env)
 
         # Note: subprocess isolation is a soft boundary (OS user-level only).
-        # Real filesystem/network containment requires Docker mode, which is
-        # preferred automatically whenever Docker is available. Callers that
-        # execute untrusted code should pair this with AST-level import/sink
-        # blocking (see tools/code_execute.py).
+        # P0-3: prefer an OS-level backend (Seatbelt on macOS / bwrap on Linux)
+        # when available; the isolation report tells callers whether it is full
+        # or only a partial restricted subprocess.
+        from entelechy.core.sandbox_backend import wrap_command
+
+        allow_network = self.config.network == NetworkPolicy.ALLOW_ALL
+        wrap_argv, isolation = wrap_command(
+            command, cwd, allow_network=allow_network,
+        )
+        isolation = dict(isolation or {})
+        isolation["level"] = "subprocess"
+        if self.config.network == NetworkPolicy.WHITELIST:
+            isolation["network"] = "deny_whitelist_fail_closed"
+        if wrap_argv is not None:
+            restricted_env["MPLCONFIGDIR"] = os.path.join(
+                tempfile.gettempdir(), "entelechy-mplconfig"
+            )
 
         try:
-            proc = await asyncio.create_subprocess_shell(
-                command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=cwd,
-                env=restricted_env,
-                start_new_session=True,
-            )
+            if wrap_argv is not None:
+                proc = await asyncio.create_subprocess_exec(
+                    *wrap_argv,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=cwd,
+                    env=restricted_env,
+                    start_new_session=True,
+                )
+            else:
+                proc = await asyncio.create_subprocess_shell(
+                    command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=cwd,
+                    env=restricted_env,
+                    start_new_session=True,
+                )
             try:
                 stdout, stderr = await asyncio.wait_for(
                     proc.communicate(), timeout=timeout
@@ -359,6 +421,7 @@ class Sandbox:
                 timed_out=timed_out,
                 execution_time=time.time() - start_time,
                 sandbox_level=SandboxLevel.SUBPROCESS,
+                isolation=isolation,
             )
         except Exception as exc:
             return SandboxResult(
@@ -367,6 +430,7 @@ class Sandbox:
                 stderr=str(exc),
                 execution_time=time.time() - start_time,
                 sandbox_level=SandboxLevel.SUBPROCESS,
+                isolation=isolation,
             )
 
     async def _execute_raw(
@@ -410,6 +474,7 @@ class Sandbox:
                 timed_out=timed_out,
                 execution_time=time.time() - start_time,
                 sandbox_level=SandboxLevel.NONE,
+                isolation=self.isolation_report(workspace=cwd),
             )
         except Exception as exc:
             return SandboxResult(
@@ -418,6 +483,7 @@ class Sandbox:
                 stderr=str(exc),
                 execution_time=time.time() - start_time,
                 sandbox_level=SandboxLevel.NONE,
+                isolation=self.isolation_report(workspace=cwd),
             )
 
     def _sanitize_output(self, output: str) -> str:
@@ -449,4 +515,5 @@ class Sandbox:
             "memory_limit": self.config.memory_limit,
             "cpu_limit": self.config.cpu_limit,
             "timeout": self.config.timeout,
+            "isolation": self.isolation_report(),
         }

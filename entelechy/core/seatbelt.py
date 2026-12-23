@@ -57,15 +57,40 @@ def build_seatbelt_profile(
     allow_network: bool = False,
     temp_dir: str | Path | None = None,
 ) -> str:
-    """Build an SBPL profile: workspace-only writes, deny network by default."""
+    """Build an SBPL profile: workspace-only writes, deny network by default.
+
+    P0-3 read tightening: credential-bearing locations (``~/.ssh``, ``~/.aws``,
+    keychains, shell histories, ``~/.entelechy`` credentials, ...) are denied
+    for reading even though normal system/library reads stay allowed so the
+    Python interpreter and its packages can load.
+    """
     ws = Path(workspace).expanduser().resolve()
     tmp = Path(temp_dir or tempfile.gettempdir()).expanduser().resolve()
     writable = sorted({ws, tmp, Path("/private/tmp"), Path("/tmp")})
     write_parts = " ".join(f"(subpath {_quote_path(p)})" for p in writable)
     write_parts += ' (literal "/dev/null") (literal "/dev/tty")'
+    home = Path.home()
+    sensitive_dirs = [
+        home / ".ssh", home / ".aws", home / ".gnupg", home / ".kube", home / ".docker",
+        home / ".config", home / ".entelechy", home / ".hermes", home / ".codex",
+        home / "Library" / "Keychains", home / "Library" / "Application Support",
+    ]
+    sensitive_files = [
+        home / ".netrc", home / ".git-credentials", home / ".zsh_history",
+        home / ".bash_history", home / ".npmrc", home / ".pypirc",
+    ]
+    read_deny_parts = " ".join(
+        [f"(subpath {_quote_path(p)})" for p in sensitive_dirs]
+        + [f"(literal {_quote_path(p)})" for p in sensitive_files]
+    )
     rules = [
         "(version 1)",
         "(allow default)",
+        f"(deny file-read* {read_deny_parts})",
+        # The analysis interpreter + font cache live under ~/.entelechy; allow
+        # reading them (credentials/config elsewhere stay denied).
+        f"(allow file-read* (subpath {_quote_path(home / '.entelechy' / 'science-venv')}) "
+        f"(subpath {_quote_path(home / '.entelechy' / 'mplconfig')}))",
         "(deny file-write*)",
         f"(allow file-write* {write_parts})",
     ]
