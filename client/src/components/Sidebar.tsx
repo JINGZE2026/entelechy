@@ -31,6 +31,8 @@ interface Props {
   onSettings: () => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
+  /** 会话 id 列表：这些会话有等待用户确认的操作，侧栏高亮提示。 */
+  pendingSessionIds?: string[];
 }
 
 export default function Sidebar({
@@ -50,6 +52,7 @@ export default function Sidebar({
   onSettings,
   theme,
   onToggleTheme,
+  pendingSessionIds = [],
 }: Props) {
   useLocale();
   const [q, setQ] = useState("");
@@ -380,7 +383,7 @@ export default function Sidebar({
                   {items.map((s) => (
                     <div
                       key={s.id}
-                      className={`session ${s.id === activeId ? "active" : ""}${pinned.includes(s.id) ? " is-pinned" : ""}`}
+                      className={`session ${s.id === activeId ? "active" : ""}${pinned.includes(s.id) ? " is-pinned" : ""}${pendingSessionIds.includes(s.id) ? " is-pending" : ""}`}
                     >
                       <button type="button" className="session__open" onClick={() => onSelect(s.id)}>
                         <span className="session__dot" />
@@ -391,6 +394,9 @@ export default function Sidebar({
                           </span>
                           <span className="session__meta">
                             {tf("sidebar.session.meta", { count: s.message_count, time: fmtTime(s.updated_at) })}
+                            {pendingSessionIds.includes(s.id) && (
+                              <span className="session__pending">{tr("sidebar.session.pending")}</span>
+                            )}
                           </span>
                         </span>
                       </button>

@@ -403,7 +403,11 @@ def attach_office_verification(
         })
         if not verification.get("verified_success"):
             categories = ", ".join(verification.get("failure_categories") or []) or "verification_failed"
-            enriched["warning"] = f"独立验证未通过（{categories}）；请修正后重试或调用 artifact_verify 核查。"
+            if verification.get("verdict") == "warning":
+                # 非阻塞校验提示：产物已可用，不应诱导模型反复重试并重复触发授权。
+                enriched["warning"] = f"校验提示（非阻塞，可直接交付，无需重复生成）：{categories}。"
+            else:
+                enriched["warning"] = f"独立验证未通过（{categories}）；请修正后重试或调用 artifact_verify 核查。"
         return enriched
     except Exception as exc:  # noqa: BLE001
         logger.warning("office runtime verification failed for %s: %s", filename, exc)

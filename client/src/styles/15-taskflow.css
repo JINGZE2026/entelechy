@@ -1,0 +1,94 @@
+/* =========================================================================
+   15 — P0 任务流与审批闭环（对标 Trae）
+   全局等待确认横幅 · 审批卡强调/收纳 · 侧栏待确认徽标
+   ========================================================================= */
+
+/* ---------- A. 全局等待确认横幅 ---------- */
+html[data-theme][data-theme] .approval-banner {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
+  margin: 10px 16px 0; padding: 9px 10px 9px 12px;
+  border: 1px solid var(--accent-border); border-radius: var(--radius-lg);
+  background: var(--accent-soft); color: var(--text);
+  box-shadow: var(--shadow-sm);
+  animation: popIn 160ms var(--ease) both;
+}
+html[data-theme][data-theme] .approval-banner__ic {
+  flex: none; width: 28px; height: 28px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--accent);
+}
+html[data-theme][data-theme] .approval-banner__text {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+}
+html[data-theme][data-theme] .approval-banner__text strong {
+  font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: -.005em;
+}
+html[data-theme][data-theme] .approval-banner__detail {
+  font-size: 12px; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-theme][data-theme] .approval-banner__actions { flex: none; display: flex; align-items: center; gap: 6px; }
+html[data-theme][data-theme] .approval-banner .btn {
+  height: 30px; padding: 0 12px; border-radius: var(--radius-md);
+  font-size: 12.5px; font-weight: 550; box-shadow: none;
+}
+html[data-theme][data-theme] .approval-banner .btn.primary {
+  background: var(--primary-btn); color: var(--primary-btn-text); border: 1px solid transparent;
+}
+html[data-theme][data-theme] .approval-banner .btn.primary:hover { background: var(--primary-btn-hover); color: var(--primary-btn-text); }
+html[data-theme][data-theme] .approval-banner .btn:not(.primary) {
+  background: var(--bg); color: var(--text-2); border: 1px solid var(--border);
+}
+html[data-theme][data-theme] .approval-banner .btn:not(.primary):hover { color: var(--text); border-color: var(--border-strong); background: var(--bg); }
+
+/* ---------- B. 审批卡：待确认醒目、已处理安静 ---------- */
+html[data-theme][data-theme] .approval-inline {
+  scroll-margin: 88px;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .approval-inline--pending {
+  border-color: var(--accent-border);
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-sm);
+}
+html[data-theme][data-theme] .approval-inline--pending .approval-inline__status { color: var(--accent); }
+html[data-theme][data-theme] .approval-inline--pending .approval-inline__ic { color: var(--accent); }
+html[data-theme][data-theme] .approval-inline__actions { flex-wrap: wrap; align-items: center; }
+html[data-theme][data-theme] .approval-inline__actions .chip.chip--primary {
+  background: var(--primary-btn); color: var(--primary-btn-text); border-color: transparent; font-weight: 550;
+}
+html[data-theme][data-theme] .approval-inline__actions .chip.chip--primary:hover:not(:disabled) {
+  background: var(--primary-btn-hover); color: var(--primary-btn-text);
+}
+html[data-theme][data-theme] .approval-inline__hint {
+  margin-top: 2px; color: var(--text-3); font-size: 12px; line-height: 1.5;
+}
+/* 历史已处理卡片收敛成安静摘要，避免与当前待确认卡片抢注意力 */
+html[data-theme][data-theme] .approval-inline--approved {
+  padding: 9px 12px; border-color: var(--border); border-left: 3px solid var(--success);
+  background: var(--surface-2); box-shadow: none;
+}
+html[data-theme][data-theme] .approval-inline--approved .approval-inline__impact { display: none; }
+html[data-theme][data-theme] .approval-inline--approved .approval-inline__action { font-size: 12.5px; font-weight: 550; color: var(--text-2); }
+html[data-theme][data-theme] .approval-inline--denied,
+html[data-theme][data-theme] .approval-inline--expired,
+html[data-theme][data-theme] .approval-inline--needs_review {
+  padding: 9px 12px; box-shadow: none; background: var(--surface-2);
+}
+
+/* ---------- C. 侧栏待确认徽标 ---------- */
+html[data-theme][data-theme] .session__pending {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; margin-left: 6px;
+  border-radius: var(--radius-full); background: var(--accent-soft); color: var(--accent);
+  font-size: 12px; font-weight: 550; vertical-align: middle; white-space: nowrap;
+}
+html[data-theme][data-theme] .session.is-pending .session__dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+html[data-theme][data-theme] .session.is-pending .session__title { color: var(--text); }
+
+/* ---------- D. 窄屏 ---------- */
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .approval-banner { margin: 8px 10px 0; flex-wrap: wrap; }
+  html[data-theme][data-theme] .approval-banner__detail { white-space: normal; }
+  html[data-theme][data-theme] .approval-banner__actions { width: 100%; justify-content: flex-end; }
+}

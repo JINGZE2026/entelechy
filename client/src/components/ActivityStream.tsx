@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
 import { t, tf, useLocale } from "../i18n/strings";
 import { approvalActionLabel, approvalImpact, buildActivity, type ActivityGroup, type ActivityRow } from "../lib/activity";
@@ -32,6 +32,7 @@ export function ApprovalCard({
 }) {
   useLocale();
   const [showArgs, setShowArgs] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const meta = APPROVAL_STATUS[authorization.status] || APPROVAL_STATUS.pending;
   const pending = authorization.status === "pending";
   const label = actionLabel || approvalActionLabel(authorization.tool, authorization.arguments);
@@ -39,8 +40,24 @@ export function ApprovalCard({
   const argsJson = authorization.arguments && Object.keys(authorization.arguments).length > 0
     ? JSON.stringify(authorization.arguments, null, 2)
     : "";
+  // 审批卡出现/恢复为待确认时自动滚入视野，避免埋在长执行流底部被错过。
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => {
+      const reduce = typeof window.matchMedia === "function"
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cardRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [pending, authorization.request_id]);
   return (
-    <div className={`approval-inline approval-inline--${authorization.status}${compact ? " approval-inline--compact" : ""}`} role="group" aria-label={tf("act.approval.needConfirm", { action: label })}>
+    <div
+      ref={cardRef}
+      className={`approval-inline approval-inline--${authorization.status}${compact ? " approval-inline--compact" : ""}`}
+      role="group"
+      aria-label={tf("act.approval.needConfirm", { action: label })}
+      data-approval-id={authorization.request_id || undefined}
+    >
       <div className="approval-inline__head">
         <span className="approval-inline__ic" aria-hidden="true"><Icon name={meta.icon} size={14} /></span>
         <span className="approval-inline__status">{t(meta.key)}</span>
@@ -55,11 +72,14 @@ export function ApprovalCard({
       <div className="approval-inline__impact">{impact}</div>
       {showArgs && argsJson && <pre className="approval-inline__args">{argsJson}</pre>}
       {pending && onApprove && (
-        <div className="approval-inline__actions">
-          <button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>{t("act.approval.allowOnce")}</button>
-          <button type="button" className="chip" onClick={() => onApprove(authorization, "allowed_project")}>{t("act.approval.allowProject")}</button>
-          <button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>{t("act.approval.deny")}</button>
-        </div>
+        <>
+          <div className="approval-inline__actions">
+            <button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>{t("act.approval.allowOnce")}</button>
+            <button type="button" className="chip" title={t("act.approval.projectHint")} onClick={() => onApprove(authorization, "allowed_project")}>{t("act.approval.allowProject")}</button>
+            <button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>{t("act.approval.deny")}</button>
+          </div>
+          <div className="approval-inline__hint">{t("act.approval.projectHint")}</div>
+        </>
       )}
     </div>
   );

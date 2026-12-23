@@ -334,6 +334,17 @@ function Shell() {
   useEffect(() => {
     if (!backendReady) return;
     void refreshPendingApprovals();
+    // 只在切换会话时刷新待审批，会让"等待确认"长时间不可见；这里全局轮询（3s）+
+    // 窗口重新可见时立即刷新，保证任何视图都能及时看到等待确认提示。
+    const timer = window.setInterval(() => { void refreshPendingApprovals(); }, 3000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshPendingApprovals();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [backendReady, activeId, refreshPendingApprovals]);
 
   const refreshCheckpoints = useCallback(async () => {
@@ -877,6 +888,109 @@ function Shell() {
       }
     },
     [loadSession, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
+  );
+
+  const scrollToApproval = useCallback((requestId?: string) => {
+    if (!requestId) return;
+    const findAndScroll = (attempt: number) => {
+      const el = document.querySelector(`[data-approval-id="${requestId}"]`) as HTMLElement | null;
+      if (el) {
+        const reduce = typeof window.matchMedia === "function"
+          && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+        return;
+      }
+      if (attempt < 12) window.setTimeout(() => findAndScroll(attempt + 1), 150);
+    };
+    window.setTimeout(() => findAndScroll(0), 90);
+  }, []);
+
+  const goToApproval = useCallback(
+    async (approval: PendingApproval) => {
+      setView("chat");
+      if (approval.session_id && approval.session_id !== activeId) {
+        await loadSession(approval.session_id);
+      }
+      void refreshPendingApprovals();
+      scrollToApproval(approval.request_id);
+    },
+    [activeId, loadSession, refreshPendingApprovals, scrollToApproval]
+  );
+
+  const handleApprovePermission = useCallback(
+    async (
+      auth: NonNullable<Turn["authorization"]>,
+      decision: "allowed_once" | "allowed_project" | "denied"
+    ) => {
+      const allowed = decision !== "denied";
+      const scope: "once" | "project" = decision === "allowed_project" ? "project" : "once";
+      const patchAuth = (status: NonNullable<Turn["authorization"]>["status"], scopeValue?: "once" | "project") => {
+        const apply = (a: NonNullable<Turn["authorization"]> | null | undefined) => {
+          if (!a) return a;
+          const match = auth.request_id ? a.request_id === auth.request_id : a.tool === auth.tool;
+          return match ? { ...a, status, scope: scopeValue || a.scope } : a;
+        };
+        setTurns((prev) => prev.map((t) => ({
+          ...t,
+          authorization: apply(t.authorization),
+          authorizations: t.authorizations?.map((a) => apply(a) || a),
+        })));
+      };
+      if (!auth.request_id) {
+        try {
+          await api.approvePermission(auth.tool, scope, activeId);
+          patchAuth(allowed ? "approved" : "denied", scope);
+          await refreshPermission();
+          toast(tr("app.toast.toolApproved"), "ok");
+        } catch (err: any) {
+          toast(tf("app.toast.toolApproveFailed", { error: String(err?.message || err) }), "err");
+        }
+        return;
+      }
+      try {
+        // "Always allow for this project" persists a tool rule first, then
+        // lets this specific pending request proceed once.
+        if (decision === "allowed_project" && auth.tool) {
+          await api.approvePermission(auth.tool, "project", activeId);
+        }
+        // Status comes from the backend decision, never optimistic approval.
+        const res = await api.decideApproval(auth.request_id, allowed ? "allowed_once" : "denied", "local-ui");
+        const statusMap: Record<string, NonNullable<Turn["authorization"]>["status"]> = {
+          allowed_once: "approved",
+          denied: "denied",
+          expired: "expired",
+          unavailable: "needs_review",
+        };
+        const nextStatus = statusMap[res.decision] || "needs_review";
+        patchAuth(nextStatus, scope);
+        setPendingApprovals((prev) => prev.filter((p) => p.request_id !== auth.request_id));
+        await refreshPermission();
+        toast(allowed ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
+        if (auth.run_id && nextStatus !== "needs_review") {
+          await followRunEvents(auth.run_id, auth.seq || 0);
+        } else {
+          void refreshPendingApprovals();
+        }
+      } catch (err: any) {
+        toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
+        void refreshPendingApprovals();
+      }
+    },
+    [activeId, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
+  );
+
+  const quickApprovePending = useCallback(
+    async (approval: PendingApproval) => {
+      const inline = turns
+        .flatMap((t) => (t.authorizations?.length ? t.authorizations : t.authorization ? [t.authorization] : []))
+        .find((a) => a.request_id === approval.request_id);
+      if (inline && approval.session_id && approval.session_id === activeId) {
+        await handleApprovePermission(inline, "allowed_once");
+        return;
+      }
+      await resolvePendingApproval(approval, "allowed_once");
+    },
+    [activeId, handleApprovePermission, resolvePendingApproval, turns]
   );
 
   // C7: resume the last unfinished goal (paused / budget_exceeded / failed).
@@ -1490,31 +1604,39 @@ function Shell() {
             onView={setView}
             onToggleSidebar={toggleSidebar}
             onSettings={() => setShowSettings(true)}
+            pendingSessionIds={pendingApprovals
+              .map((a) => a.session_id)
+              .filter((id): id is string => Boolean(id))}
             theme={theme}
             onToggleTheme={toggleTheme}
           />
         )}
 
         <main className="main">
+          {pendingApprovals.length > 0 && (
+            <div className="approval-banner" role="alert" aria-live="assertive">
+              <span className="approval-banner__ic" aria-hidden="true"><Icon name="shield" size={15} /></span>
+              <div className="approval-banner__text">
+                <strong>{tf("app.approval.bannerTitle", { count: pendingApprovals.length })}</strong>
+                <span className="approval-banner__detail">
+                  {[pendingApprovals[0].tool_name, pendingApprovals[0].task].filter(Boolean).join(" · ")}
+                  {pendingApprovals[0].task ? " · " : ""}
+                  {tr("app.approval.bannerHint")}
+                </span>
+              </div>
+              <div className="approval-banner__actions">
+                <button type="button" className="btn primary approval-banner__allow" onClick={() => void quickApprovePending(pendingApprovals[0])}>
+                  {tr("app.approval.allowOnce")}
+                </button>
+                <button type="button" className="btn approval-banner__review" onClick={() => void goToApproval(pendingApprovals[0])}>
+                  {tr("app.approval.goReview")}
+                </button>
+              </div>
+            </div>
+          )}
           {isChat ? (
             <>
-              {orphanApprovals.length > 0 && (
-                <div className="authorization-card authorization-card--pending orphan-approval" role="status">
-                  <div className="authorization-card__head">
-                    <strong>{tf("app.approval.pending", { count: orphanApprovals.length })}</strong>
-                    <span className="authorization-card__reason">{tr("app.approval.otherSession")}</span>
-                  </div>
-                  {orphanApprovals.map((approval) => (
-                    <div key={approval.request_id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
-                      <code>{approval.tool_name}</code>
-                      <span className="authorization-card__reason">{approval.task || approval.session_id || approval.run_id}</span>
-                      <button type="button" className="chip" onClick={() => void resolvePendingApproval(approval, "allowed_once")}>{tr("app.approval.allowOnce")}</button>
-                      <button type="button" className="chip chip--primary" onClick={() => void resolvePendingApproval(approval, "denied")}>{tr("app.approval.deny")}</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {resumableGoal && !busy && (
+              {resumableGoal && !busy && pendingApprovals.length === 0 && (
                 <div className="resume-goal" role="status">
                   <span className="resume-goal__text">
                     <b>{tr("app.resumeGoal.title")}：</b>
@@ -1598,61 +1720,7 @@ function Shell() {
               onPauseBgTask={pauseBgTask}
               onResumeBgTask={resumeBgTask}
               onRetryBgTask={retryBgTask}
-              onApprovePermission={async (auth, decision) => {
-                const allowed = decision !== "denied";
-                const scope: "once" | "project" = decision === "allowed_project" ? "project" : "once";
-                const patchAuth = (status: NonNullable<Turn["authorization"]>["status"], scopeValue?: "once" | "project") => {
-                  const apply = (a: NonNullable<Turn["authorization"]> | null | undefined) => {
-                    if (!a) return a;
-                    const match = auth.request_id ? a.request_id === auth.request_id : a.tool === auth.tool;
-                    return match ? { ...a, status, scope: scopeValue || a.scope } : a;
-                  };
-                  setTurns((prev) => prev.map((t) => ({
-                    ...t,
-                    authorization: apply(t.authorization),
-                    authorizations: t.authorizations?.map((a) => apply(a) || a),
-                  })));
-                };
-                if (!auth.request_id) {
-                  try {
-                    await api.approvePermission(auth.tool, scope, activeId);
-                    patchAuth(allowed ? "approved" : "denied", scope);
-                    await refreshPermission();
-                    toast(tr("app.toast.toolApproved"), "ok");
-                  } catch (err: any) {
-                    toast(tf("app.toast.toolApproveFailed", { error: String(err?.message || err) }), "err");
-                  }
-                  return;
-                }
-                try {
-                  // "Always allow for this project" persists a tool rule first, then
-                  // lets this specific pending request proceed once.
-                  if (decision === "allowed_project" && auth.tool) {
-                    await api.approvePermission(auth.tool, "project", activeId);
-                  }
-                  // Status comes from the backend decision, never optimistic approval.
-                  const res = await api.decideApproval(auth.request_id, allowed ? "allowed_once" : "denied", "local-ui");
-                  const statusMap: Record<string, NonNullable<Turn["authorization"]>["status"]> = {
-                    allowed_once: "approved",
-                    denied: "denied",
-                    expired: "expired",
-                    unavailable: "needs_review",
-                  };
-                  const nextStatus = statusMap[res.decision] || "needs_review";
-                  patchAuth(nextStatus, scope);
-                  setPendingApprovals((prev) => prev.filter((p) => p.request_id !== auth.request_id));
-                  await refreshPermission();
-                  toast(allowed ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
-                  if (auth.run_id && nextStatus !== "needs_review") {
-                    await followRunEvents(auth.run_id, auth.seq || 0);
-                  } else {
-                    void refreshPendingApprovals();
-                  }
-                } catch (err: any) {
-                  toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
-                  void refreshPendingApprovals();
-                }
-              }}
+              onApprovePermission={handleApprovePermission}
               />
               <RunMetricsBar metrics={runMetrics} busy={chatRunning} />
             </>
