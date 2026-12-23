@@ -368,6 +368,7 @@ export default function SettingsPanel(p: Props) {
             <div className="field">
               <label>Provider</label>
               <select
+                aria-label="Provider"
                 value={curProvider}
                 onChange={(e) => {
                   const prov = e.target.value;
@@ -391,7 +392,7 @@ export default function SettingsPanel(p: Props) {
 
             <div className="field">
               <label>{t("settings.model.label")}</label>
-              <select value={curModel} onChange={(e) => p.onSelectModel(curProvider, e.target.value)}>
+              <select aria-label={t("settings.model.label")} value={curModel} onChange={(e) => p.onSelectModel(curProvider, e.target.value)}>
                 {providerModels.length === 0 && <option value={curModel}>{curModel || t("model.status.unconfigured")}</option>}
                 {providerModels.map((m) => (
                   <option key={m} value={m}>

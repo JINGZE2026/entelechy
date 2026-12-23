@@ -493,14 +493,14 @@ export default function AutomationsPanel({ onClose }: Props) {
               <div className="auto-setting-group">
                 <div className="auto-setting-row">
                   <span><strong>{t("auto.form.repeat")}</strong><small>{t("auto.form.repeatSub")}</small></span>
-                  <select value={sched} onChange={(e) => setSched(e.target.value as Sched)}>
+                  <select aria-label={t("auto.form.repeat")} value={sched} onChange={(e) => setSched(e.target.value as Sched)}>
                     {(["once", "interval", "daily", "weekly"] as Sched[]).map((s) => <option key={s} value={s}>{t(SCHED_LABEL_KEYS[s])}</option>)}
                   </select>
                 </div>
                 {sched === "once" && (
                   <div className="auto-setting-row">
                     <span><strong>{t("auto.form.onceAt")}</strong><small>{t("auto.form.onceAtSub")}</small></span>
-                    <input type="datetime-local" value={atIso} onChange={(e) => setAtIso(e.target.value)} />
+                    <input type="datetime-local" aria-label={t("auto.form.onceAt")} value={atIso} onChange={(e) => setAtIso(e.target.value)} />
                   </div>
                 )}
                 {sched === "interval" && (
@@ -515,7 +515,7 @@ export default function AutomationsPanel({ onClose }: Props) {
                 {(sched === "daily" || sched === "weekly") && (
                   <div className="auto-setting-row">
                     <span><strong>{t("auto.form.time")}</strong><small>{sched === "daily" ? t("auto.form.timeDailySub") : t("auto.form.timeWeeklySub")}</small></span>
-                    <input type="time" value={timeVal} onChange={(e) => setTimeVal(e.target.value)} />
+                    <input type="time" aria-label={t("auto.form.time")} value={timeVal} onChange={(e) => setTimeVal(e.target.value)} />
                   </div>
                 )}
                 {sched === "weekly" && (

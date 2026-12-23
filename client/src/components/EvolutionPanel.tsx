@@ -372,7 +372,7 @@ export default function EvolutionPanel({ onClose }: Props) {
         <div className="settings-head">
           <div className="settings-title">
             <Icon name="brain" size={18} />
-            <span style={{ marginLeft: 8 }}>{t("evo.title")}</span>
+            <span>{t("evo.title")}</span>
             <span className="auto-count" title={t("evo.badge.episodesTip")} aria-label={tf("evo.badge.totalAria", { count: stats?.episodes ?? 0 })}>{stats?.episodes ?? 0}</span>
           </div>
           <div className="auto-head-ops">
