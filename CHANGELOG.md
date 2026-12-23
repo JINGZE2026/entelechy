@@ -2,6 +2,15 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [Unreleased]
+### Phase 1 · Pure White Precision 设计底座
+- **权威 token 层（`styles/11-precision.css`，最后加载）**：浅色改为纯白画布 `#FFFFFF` + 冷灰阶（`#111827 / #4B5563 / #6B7280`）+ 1px `#E9EBEF` 细描边 + 单一钴蓝强调 `#2563EB`；深色由暖棕纸面改为中性石墨（`#0F1115 / #171A20 / #7AA2FF`）；统一 5 档圆角（8/10/12/16/20）、三级轻阴影与 120/180/240ms 动效节奏。金色仅保留在品牌 Logo 资源中，不再用于界面装饰。
+- **字体随包内置**：`@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono` 的 Latin 可变字体子集落盘至 `client/public/fonts/`，`index.html` 预加载；中文走 `PingFang SC / Microsoft YaHei UI / Noto Sans SC` 回退栈。
+- **基础组件统一（primitives）**：以既有类名映射新规范——`.btn` / `.btn.primary` / `.btn.danger`、`.iconbtn`、`.chip`、`.seg`、`.kbd`、`.menu`、`.composer__inner`、`.approval-inline`（白底 + 3px 钴蓝/成功/错误状态竖条）；hover/active/focus/disabled 统一五态，composer 使用白底细线 + `shadow-sm` + 钴蓝 focus 环。
+- **旧暖纸装饰退场**：Hero 标题改为无衬线（`--font-serif` 回落无衬线）、强调改为辅助灰；会话激活点/置顶标记/设置提示条/认证错误/定时任务提示/审批卡由金色改为钴蓝或语义色；用户气泡统一为 `surface-2` 浅灰胶囊。
+- **原版 Logo 垂直居中**：重制横版字标 `logo-lockup-mark.png` / `logo-lockup-mark-dark.png`，将 "Entelechy" 字标下移 12px 与金色旋涡图标视觉中心对齐，并随包发布。
+- **测试与基线**：新增 `tests/test_w81_phase1_precision.py`（5 项：token/字体/组件映射/暖纸清理/Logo 尺寸）；更新 w79/w56 的旧色值断言；Vitest **25 文件 89 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`（chat-light/chat-dark/terminal-light 均 0 违规）、`VISUAL_BASELINE_PASS`（视觉基线已按有意主题变更更新）。
+
 ## [1.9.0] - 2026-12-23
 ### 执行流重做：叙述 + 可折叠活动组 + 人话工具摘要 + 内联审批 + 调试折叠
 - **开场叙述（`lib/activity.ts`、`App.tsx`、`ChatPanel.tsx`）**：
