@@ -2,14 +2,11 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { t, tf } from "../i18n/strings";
 import { modelCapabilityKeys } from "../lib/models";
 import { windowTurns } from "../lib/turnWindow";
-import type { BackgroundTask, BackgroundTaskEvent, SessionItem, Step, Turn } from "../types";
+import type { BackgroundTask, BackgroundTaskEvent, SessionItem, Turn } from "../types";
 import { Icon } from "../lib/icons";
 import { Markdown } from "../lib/markdown";
-import ToolCallCard from "./ToolCallCard";
-import CodeToolCard from "./CodeToolCard";
-import BrowserToolCard from "./BrowserToolCard";
-import MediaToolCard from "./MediaToolCard";
-import DocumentToolCard from "./DocumentToolCard";
+import ActivityStream, { ApprovalCard } from "./ActivityStream";
+import { approvalActionLabel, buildActivity, turnNarrative } from "../lib/activity";
 import BackgroundTaskCard from "./BackgroundTaskCard";
 import ResearchCard from "./ResearchCard";
 import PlanCard from "./PlanCard";
@@ -75,7 +72,7 @@ interface Props {
   onPauseBgTask?: (taskId: string) => void;
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
-  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
+  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: () => void;
   draftRequest?: { text: string; nonce: number } | null;
@@ -242,100 +239,6 @@ function audioBufferToWav(buffer: AudioBuffer): Blob {
   return new Blob([ab], { type: "audio/wav" });
 }
 
-// --- group steps into renderable blocks ---
-type Block =
-  | { type: "thought"; texts: string[] }
-  | { type: "tool"; name: string; args?: Record<string, unknown> | null; result: string | null; status: "run" | "ok" | "err"; cached: boolean }
-  | { type: "obs"; text: string }
-  | { type: "error"; text: string };
-
-function buildBlocks(steps: Step[], streaming: boolean): Block[] {
-  const blocks: Block[] = [];
-  let cur: Extract<Block, { type: "tool" }> | null = null;
-  for (const s of steps) {
-    if (s.kind === "thought") {
-      const last = blocks[blocks.length - 1];
-      if (last && last.type === "thought") last.texts.push(s.text || "");
-      else blocks.push({ type: "thought", texts: [s.text || ""] });
-    } else if (s.kind === "action") {
-      cur = { type: "tool", name: s.tool || "tool", args: s.args, result: null, status: "run", cached: false };
-      blocks.push(cur);
-    } else if (s.kind === "observation") {
-      if (cur && cur.status === "run") {
-        cur.result = s.text || "";
-        cur.status = "ok";
-        cur.cached = !!s.cached;
-      } else blocks.push({ type: "obs", text: s.text || "" });
-    } else if (s.kind === "error") {
-      if (cur && cur.status === "run") {
-        cur.status = "err";
-        cur.result = s.text || "";
-      } else blocks.push({ type: "error", text: s.text || "" });
-    }
-  }
-  if (streaming && cur && cur.status === "run") {
-    // keep spinner
-  } else if (cur && cur.status === "run") {
-    cur.status = "ok";
-  }
-  return blocks;
-}
-
-function ThoughtBlock({ texts, streaming }: { texts: string[]; streaming: boolean }) {
-  const [open, setOpen] = useState(streaming);
-  useEffect(() => setOpen(streaming), [streaming]);
-  const total = texts.join("\n").length;
-  return (
-    <div className="thought">
-      <button type="button" className="thought__h" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <Icon name="brain" size={13} />
-        推理过程
-        <span style={{ color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>
-          {total > 0 ? `${total} 字` : streaming ? "思考中…" : ""}
-        </span>
-        <span style={{ marginLeft: "auto", color: "var(--text-3)" }}>
-          <Icon name={open ? "chevronDown" : "chevronRight"} size={13} />
-        </span>
-      </button>
-      {open && texts.map((t, i) => <div key={i} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{t}</div>)}
-    </div>
-  );
-}
-
-function AuthorizationCard({
-  authorization,
-  onApprove,
-}: {
-  authorization: NonNullable<Turn["authorization"]>;
-  onApprove?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
-}) {
-  const pending = authorization.status === "pending";
-  const labels: Record<NonNullable<Turn["authorization"]>["status"], string> = {
-    pending: "待审批",
-    approved: "已批准",
-    denied: "已拒绝",
-    expired: "已过期",
-    needs_review: "需核查",
-  };
-  return (
-    <div className={`authorization-card authorization-card--${authorization.status}`} role="status">
-      <div className="authorization-card__head">
-        <span className="authorization-card__ic" aria-hidden="true">
-          <Icon name={authorization.status === "approved" ? "shieldCheck" : authorization.status === "denied" ? "shieldAlert" : authorization.status === "expired" ? "clock" : "shield"} size={15} />
-        </span>
-        <strong>{labels[authorization.status] || "待审批"}</strong>
-        <code>{authorization.tool}</code>
-      </div>
-      <div className="authorization-card__reason">{authorization.reason || "该工具将执行可能影响项目或外部环境的操作。"}</div>
-      {authorization.arguments && <pre className="authorization-card__args">{JSON.stringify(authorization.arguments, null, 2)}</pre>}
-      {pending && onApprove && <div className="authorization-card__actions">
-        <button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>允许一次</button>
-        <button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>拒绝</button>
-      </div>}
-    </div>
-  );
-}
-
 function useTurnElapsed(turn: Turn): string {
   const active = Boolean(turn.streaming);
   const [now, setNow] = useState(() => Date.now());
@@ -372,22 +275,29 @@ function AssistantView({
   onPauseBgTask?: (taskId: string) => void;
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
-  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
+  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: () => void;
   onRetry?: () => void;
   onOpenSettings?: () => void;
   apiBase?: string;
 }) {
-  const blocks = buildBlocks(turn.steps, !!turn.streaming);
+  const narrative = turnNarrative(turn);
+  const activity = buildActivity(turn, !!turn.streaming);
+  const currentRow = activity.current;
   const elapsed = useTurnElapsed(turn);
-  const live = liveActivityCopy(turn);
+  const live = turn.streaming
+    ? (currentRow && currentRow.kind === "tool" ? tf("chat.liveDoing", { action: currentRow.label }) : liveActivityCopy(turn))
+    : "";
+  const approvals = turn.authorizations?.length ? turn.authorizations : turn.authorization ? [turn.authorization] : [];
+  const hasApprovalSteps = turn.steps.some((s) => s.kind === "approval");
   // WorkBuddy pattern: elapsed + live status live inside the assistant message,
   // never as a separate task shell above the thread. Plain Q&A shows neither.
   const showElapsed = hasTaskActivity(turn) || (Boolean(turn.streaming) && (Boolean(turn.phase) || turn.steps.length > 0));
   return (
     <>
       {showElapsed && elapsed && <div className="msg__elapsed">{tf("chat.elapsed", { elapsed })}</div>}
+      {narrative && <p className="activity__narrative">{narrative}</p>}
       {turn.plan && <PlanCard plan={turn.plan} streaming={!!turn.streaming} />}
       {turn.quality && (
         <QualityCard
@@ -396,59 +306,21 @@ function AssistantView({
           streaming={!!turn.streaming}
         />
       )}
-      {blocks.length > 0 && <div className="turn-steps">
-      {blocks.map((b, i) => {
-        if (b.type === "thought") return <ThoughtBlock key={i} texts={b.texts} streaming={!!turn.streaming} />;
-        if (b.type === "tool") {
-          // Code-agent tools get a dedicated card (branch / tests / PR states).
-          if (b.name.startsWith("code_session_"))
-            return (
-              <CodeToolCard key={i} name={b.name} args={b.args} result={b.result} status={b.status} />
-            );
-          // Browser tools get a Codex-style card (chrome + screenshot inline).
-          if (b.name.startsWith("browser_"))
-            return (
-              <BrowserToolCard key={i} name={b.name} args={b.args} result={b.result} status={b.status} onOpenInWorkbench={onOpenBrowser} />
-            );
-          // Media generation tools render the actual video / 3D download card.
-          if (b.name === "video_generate" || b.name === "model3d_generate")
-            return (
-              <MediaToolCard key={i} name={b.name} args={b.args} result={b.result} status={b.status} />
-            );
-          // Document generation tools render a file delivery card.
-          if (["make_pptx", "make_docx", "make_xlsx", "make_html", "run_python_analysis", "run_stata_analysis"].includes(b.name))
-            return (
-              <DocumentToolCard key={i} name={b.name} args={b.args} result={b.result} status={b.status} />
-            );
-          return (
-            <ToolCallCard key={i} name={b.name} args={b.args} result={b.result} status={b.status} cached={b.cached} />
-          );
-        }
-        if (b.type === "obs")
-          return (
-            <div key={i} className="kv-block kv-block--compact">
-              <div className="kv-block__t">观察</div>
-              <pre>{b.text}</pre>
-            </div>
-          );
-        return (
-          <div key={i} className="errline">
-            <Icon name="alert" size={15} />
-            {b.text}
-          </div>
-        );
-      })}
-      </div>}
+      <ActivityStream
+        turn={turn}
+        streaming={!!turn.streaming}
+        onApprove={onApprovePermission}
+        onOpenBrowser={onOpenBrowser}
+      />
+      {!hasApprovalSteps && approvals.map((authorization, index) => (
+        <ApprovalCard
+          key={authorization.request_id || `authorization-${index}`}
+          authorization={authorization}
+          actionLabel={approvalActionLabel(authorization.tool, authorization.arguments)}
+          onApprove={onApprovePermission}
+        />
+      ))}
       {turn.research && <ResearchCard research={turn.research} />}
-      {(turn.authorizations?.length ? turn.authorizations : turn.authorization ? [turn.authorization] : []).map(
-        (authorization, index) => (
-          <AuthorizationCard
-            key={authorization.request_id || `authorization-${index}`}
-            authorization={authorization}
-            onApprove={onApprovePermission}
-          />
-        )
-      )}
       {turn.bgTaskId && bgTasks[turn.bgTaskId] && (
         <BackgroundTaskCard
           task={bgTasks[turn.bgTaskId].task}
@@ -562,7 +434,7 @@ const Message = memo(function Message({
   onPauseBgTask?: (taskId: string) => void;
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
-  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "denied") => void;
+  onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: () => void;
   onRetry?: () => void;
@@ -976,15 +848,23 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
             <span className="chat__workspace-divider">/</span>
             <span className="chat__title">{sessionTitleText}</span>
           </div>
-          <div className="chat__sub">{mode === "task" ? "从意图到可交付结果" : "一起梳理想法，不调用工具"}</div>
+          <div className="chat__sub">
+            {mode === "chat"
+              ? t("chat.subtitle.chat")
+              : (() => {
+                  const lastUser = [...turns].reverse().find((turn) => turn.role === "user");
+                  const goal = (lastUser?.content || "").replace(/\s+/g, " ").trim();
+                  return goal ? tf("chat.goalPrefix", { goal: goal.length > 56 ? `${goal.slice(0, 55)}…` : goal }) : t("chat.subtitle.task");
+                })()}
+          </div>
         </div>
         <div className="topbar__spacer" />
         <div className="seg">
           <button type="button" className={mode === "task" ? "active" : ""} onClick={() => onModeChange("task")}>
-            任务
+            {t("chat.mode.task")}
           </button>
           <button type="button" className={mode === "chat" ? "active" : ""} onClick={() => onModeChange("chat")}>
-            聊天
+            {t("chat.mode.chat")}
           </button>
         </div>
         <button

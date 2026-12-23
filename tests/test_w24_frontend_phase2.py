@@ -43,15 +43,21 @@ class TestComposerAssistants:
 class TestStructuredMessageFlow:
     def test_steps_wrapped_and_approval_hierarchy(self):
         chat = _read(SRC / "components" / "ChatPanel.tsx")
-        assert 'className="turn-steps"' in chat
+        activity = _read(SRC / "components" / "ActivityStream.tsx")
+        assert "<ActivityStream" in chat and 'className="activity"' in activity
         # v0.9.41: no task shell; WorkBuddy-style inline elapsed/live meta inside the message.
         # v1.8.0: copy is resolved through the shared i18n table.
+        # v1.9.0: steps render as quiet activity rows; approvals are inline with allow-project.
         strings = _read(SRC / "i18n" / "strings.ts")
         assert "msg__elapsed" in chat and 'tf("chat.elapsed"' in chat
         assert '"chat.elapsed": "已处理 {elapsed}"' in strings
         assert "ExecutionSummary" not in chat and "execution-summary" not in chat
-        assert '<button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>允许一次</button>' in chat
-        assert '<button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>拒绝</button>' in chat
+        assert 'onClick={() => onApprove(authorization, "allowed_once")}' in activity
+        assert 'onClick={() => onApprove(authorization, "allowed_project")}' in activity
+        assert 'onClick={() => onApprove(authorization, "denied")}' in activity
+        assert '"act.approval.allowOnce": "允许一次"' in strings
+        assert '"act.approval.allowProject": "本项目总是允许"' in strings
+        assert '"act.approval.deny": "拒绝"' in strings
 
     def test_css_phase2_components(self):
         css = _read(SRC / "styles" / "09-workbench.css")
@@ -65,7 +71,9 @@ class TestBrowserAndMonitorSync:
         assert "onOpenInWorkbench?: (url: string) => void;" in card
         assert "在工作台打开" in card
         chat = _read(SRC / "components" / "ChatPanel.tsx")
-        assert "onOpenInWorkbench={onOpenBrowser}" in chat
+        assert "onOpenBrowser={onOpenBrowser}" in chat
+        activity = _read(SRC / "components" / "ActivityStream.tsx")
+        assert "onOpenInWorkbench={onOpenBrowser}" in activity
         app = _read(SRC / "App.tsx")
         hook = _read(SRC / "hooks" / "useWorkbench.ts")
         assert "const openBrowserInWorkbench = useCallback" in hook

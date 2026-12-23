@@ -17,6 +17,7 @@ import { Icon } from "./lib/icons";
 import { uuid } from "./lib/id";
 import { turnsFromRuns } from "./lib/replay";
 import { logIgnored } from "./lib/log";
+import { initialNarrative, narrativeFromPlan } from "./lib/activity";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkbench } from "./hooks/useWorkbench";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
@@ -633,12 +634,12 @@ function Shell() {
       }
       switch (e.type) {
         case "thought":
-          patchLast((t) => ({ ...t, steps: [...t.steps, { kind: "thought", text: e.content || "" }] }));
+          patchLast((t) => ({ ...t, steps: [...t.steps, { kind: "thought", text: e.content || "", phase: t.phase, at: new Date().toISOString() }] }));
           break;
         case "action":
           patchLast((t) => ({
             ...t,
-            steps: [...t.steps, { kind: "action", tool: e.tool || "", args: e.arguments }],
+            steps: [...t.steps, { kind: "action", tool: e.tool || "", args: e.arguments, phase: t.phase, at: new Date().toISOString() }],
           }));
           // First real action of a run: surface the workbench so tool output,
           // browser sessions and artifacts are visible without hunting for it.
@@ -650,7 +651,7 @@ function Shell() {
         case "observation":
           patchLast((t) => ({
             ...t,
-            steps: [...t.steps, { kind: "observation", text: e.content || "", cached: !!e.cached }],
+            steps: [...t.steps, { kind: "observation", text: e.content || "", cached: !!e.cached, phase: t.phase, at: new Date().toISOString() }],
           }));
           break;
         case "answer":
@@ -659,23 +660,15 @@ function Shell() {
         case "error":
           patchLast((t) => ({
             ...t,
-            steps: [...t.steps, { kind: "error", text: e.content || "" }],
+            steps: [...t.steps, { kind: "error", text: e.content || "", phase: "failed", at: new Date().toISOString() }],
             phase: "failed",
           }));
           break;
         case "phase":
           if (e.phase) {
-            patchLast((t) => ({
-              ...t,
-              phase: e.phase,
-              phaseHistory: [
-                ...(t.phaseHistory || []),
-                { phase: e.phase!, detail: e.detail || undefined, at: new Date().toISOString() },
-              ],
-              verification: e.phase === "verifying" && e.success != null
-                ? [...(t.verification || []), { tool: e.tool || undefined, success: !!e.success, detail: e.detail || undefined }]
-                : t.verification,
-              authorization: e.requires_confirmation && e.tool
+            const at = new Date().toISOString();
+            patchLast((t) => {
+              const nextAuth: NonNullable<Turn["authorization"]> | null = e.requires_confirmation && e.tool
                 ? {
                     tool: e.tool,
                     arguments: e.arguments || null,
@@ -685,15 +678,39 @@ function Shell() {
                     run_id: e.run_id,
                     seq: e.seq,
                   }
-                : t.authorization,
-            }));
+                : null;
+              let authorizations = t.authorizations ? [...t.authorizations] : [];
+              let steps = t.steps;
+              if (nextAuth) {
+                const idx = authorizations.findIndex((a) => a.request_id && a.request_id === nextAuth.request_id);
+                authorizations = idx >= 0 ? authorizations.map((a, i) => (i === idx ? { ...a, ...nextAuth } : a)) : [...authorizations, nextAuth];
+                if (!steps.some((s) => s.kind === "approval" && s.request_id && s.request_id === nextAuth.request_id)) {
+                  steps = [...steps, { kind: "approval", tool: e.tool || "", args: e.arguments || null, text: e.detail || "", request_id: e.request_id, phase: "authorization", at }];
+                }
+              }
+              return {
+                ...t,
+                phase: e.phase,
+                phaseHistory: [
+                  ...(t.phaseHistory || []),
+                  { phase: e.phase!, detail: e.detail || undefined, at },
+                ],
+                verification: e.phase === "verifying" && e.success != null
+                  ? [...(t.verification || []), { tool: e.tool || undefined, success: !!e.success, detail: e.detail || undefined }]
+                  : t.verification,
+                authorization: nextAuth || t.authorization,
+                ...(nextAuth ? { authorizations } : {}),
+                steps,
+              };
+            });
             if (e.phase === "authorization") void refreshPendingApprovals();
           }
           break;
         case "plan":
           if (e.event === "plan_created" && e.plan) {
             const plan = e.plan;
-            patchLast((t) => ({ ...t, plan }));
+            const planSentence = narrativeFromPlan(plan);
+            patchLast((t) => ({ ...t, plan, narrative: planSentence || t.narrative }));
           } else if (e.event === "plan_progress" && e.milestone_id) {
             const mid = e.milestone_id;
             const status = e.status as "done" | "blocked" | "skipped" | undefined;
@@ -1153,6 +1170,7 @@ function Shell() {
         streaming: true,
         phase: "understanding",
         phaseHistory: [{ phase: "understanding", at: now }],
+        narrative: mode === "task" ? initialNarrative(text) : undefined,
         ts: now,
       };
       setTurns((prev) => (opts?.skipUserTurn ? [...prev, assistantTurn] : [...prev, userTurn, assistantTurn]));
@@ -1208,10 +1226,29 @@ function Shell() {
     void send(lastUser.content, undefined, { skipUserTurn: true });
   }, [busy, turns, send]);
 
-  const stop = useCallback(() => {
+  const stop = useCallback(async () => {
+    const runId = activeRunId;
     abortRef.current?.abort();
+    const last = turns[turns.length - 1];
+    const runActive = Boolean(
+      busy || (last && last.role === "assistant" && (
+        last.streaming || last.phase === "authorization" || last.phase === "waiting" || last.phase === "budget_exceeded" ||
+        last.phase === "executing" || last.phase === "planning" || last.phase === "verifying" || last.phase === "delivering"
+      )),
+    );
+    if (runId && runActive) {
+      try {
+        await api.cancelRun(runId);
+        toast(tr("app.toast.runCancelled"), "info");
+        setBusy(false);
+        patchLast((t) => ({ ...t, streaming: false, phase: "cancelled" }));
+        return;
+      } catch {
+        // Fall through: aborting the SSE stream is still useful on failure.
+      }
+    }
     toast(tr("app.toast.disconnected"), "info");
-  }, [toast]);
+  }, [activeRunId, busy, turns, patchLast, toast]);
 
   const selectModel = useCallback(
     async (provider: string, m: string) => {
@@ -1309,13 +1346,41 @@ function Shell() {
 
   const latestAssistant = [...turns].reverse().find((t) => t.role === "assistant");
   const totalTools = turns.reduce((n, t) => n + t.steps.filter((s) => s.kind === "action").length, 0);
+  // A run stays "active" while it is streaming OR parked at a control point
+  // (waiting for approval / paused / an unresolved last action) — so the
+  // composer keeps showing Stop instead of flipping back to Send.
+  const lastStep = latestAssistant?.steps[latestAssistant.steps.length - 1];
+  const hasPendingApproval = Boolean(
+    latestAssistant && (latestAssistant.authorization?.status === "pending" || latestAssistant.authorizations?.some((a) => a.status === "pending")),
+  );
+  const unresolvedAction = Boolean(lastStep && lastStep.kind === "action");
+  const runParked = Boolean(
+    latestAssistant && !latestAssistant.failure && (
+      latestAssistant.phase === "authorization" || latestAssistant.phase === "waiting" ||
+      latestAssistant.phase === "paused" || latestAssistant.phase === "budget_exceeded" ||
+      hasPendingApproval || unresolvedAction
+    ),
+  );
+  const chatRunning = busy || runParked;
+  const inlineApprovalIds = new Set(
+    turns
+      .flatMap((t) => (t.authorizations?.length ? t.authorizations : t.authorization ? [t.authorization] : []))
+      .map((a) => a.request_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const orphanApprovals = pendingApprovals.filter((a) => !inlineApprovalIds.has(a.request_id));
+  const currentTask = (() => {
+    const lastUser = [...turns].reverse().find((t) => t.role === "user");
+    return (lastUser?.content || "").replace(/\s+/g, " ").trim();
+  })();
   const runSummary = {
-    busy,
+    busy: chatRunning || orphanApprovals.length > 0,
     activeRunId,
     phase: latestAssistant?.phase,
     turns: turns.length,
     tools: totalTools,
     pending: pendingApprovals.length,
+    task: currentTask,
   };
 
   return (
@@ -1433,10 +1498,13 @@ function Shell() {
         <main className="main">
           {isChat ? (
             <>
-              {pendingApprovals.length > 0 && (
-                <div className="authorization-card authorization-card--pending" style={{ margin: "12px 24px 0" }} role="status">
-                  <div className="authorization-card__head"><strong>{tf("app.approval.pending", { count: pendingApprovals.length })}</strong></div>
-                  {pendingApprovals.map((approval) => (
+              {orphanApprovals.length > 0 && (
+                <div className="authorization-card authorization-card--pending orphan-approval" role="status">
+                  <div className="authorization-card__head">
+                    <strong>{tf("app.approval.pending", { count: orphanApprovals.length })}</strong>
+                    <span className="authorization-card__reason">{tr("app.approval.otherSession")}</span>
+                  </div>
+                  {orphanApprovals.map((approval) => (
                     <div key={approval.request_id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
                       <code>{approval.tool_name}</code>
                       <span className="authorization-card__reason">{approval.task || approval.session_id || approval.run_id}</span>
@@ -1467,7 +1535,7 @@ function Shell() {
               )}
               <ChatPanel
               turns={turns}
-              busy={busy}
+              busy={chatRunning}
               mode={mode}
               onModeChange={setMode}
               onSend={send}
@@ -1531,11 +1599,24 @@ function Shell() {
               onResumeBgTask={resumeBgTask}
               onRetryBgTask={retryBgTask}
               onApprovePermission={async (auth, decision) => {
+                const allowed = decision !== "denied";
+                const scope: "once" | "project" = decision === "allowed_project" ? "project" : "once";
+                const patchAuth = (status: NonNullable<Turn["authorization"]>["status"], scopeValue?: "once" | "project") => {
+                  const apply = (a: NonNullable<Turn["authorization"]> | null | undefined) => {
+                    if (!a) return a;
+                    const match = auth.request_id ? a.request_id === auth.request_id : a.tool === auth.tool;
+                    return match ? { ...a, status, scope: scopeValue || a.scope } : a;
+                  };
+                  setTurns((prev) => prev.map((t) => ({
+                    ...t,
+                    authorization: apply(t.authorization),
+                    authorizations: t.authorizations?.map((a) => apply(a) || a),
+                  })));
+                };
                 if (!auth.request_id) {
                   try {
-                    await api.approvePermission(auth.tool, "once", activeId);
-                    setTurns((prev) => prev.map((t) => t.authorization?.tool === auth.tool
-                      ? { ...t, authorization: { ...t.authorization!, status: "approved", scope: "once" } } : t));
+                    await api.approvePermission(auth.tool, scope, activeId);
+                    patchAuth(allowed ? "approved" : "denied", scope);
                     await refreshPermission();
                     toast(tr("app.toast.toolApproved"), "ok");
                   } catch (err: any) {
@@ -1544,8 +1625,13 @@ function Shell() {
                   return;
                 }
                 try {
+                  // "Always allow for this project" persists a tool rule first, then
+                  // lets this specific pending request proceed once.
+                  if (decision === "allowed_project" && auth.tool) {
+                    await api.approvePermission(auth.tool, "project", activeId);
+                  }
                   // Status comes from the backend decision, never optimistic approval.
-                  const res = await api.decideApproval(auth.request_id, decision, "local-ui");
+                  const res = await api.decideApproval(auth.request_id, allowed ? "allowed_once" : "denied", "local-ui");
                   const statusMap: Record<string, NonNullable<Turn["authorization"]>["status"]> = {
                     allowed_once: "approved",
                     denied: "denied",
@@ -1553,11 +1639,10 @@ function Shell() {
                     unavailable: "needs_review",
                   };
                   const nextStatus = statusMap[res.decision] || "needs_review";
-                  setTurns((prev) => prev.map((t) => t.authorization?.request_id === auth.request_id
-                    ? { ...t, authorization: { ...t.authorization!, status: nextStatus } } : t));
+                  patchAuth(nextStatus, scope);
                   setPendingApprovals((prev) => prev.filter((p) => p.request_id !== auth.request_id));
                   await refreshPermission();
-                  toast(decision === "allowed_once" ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
+                  toast(allowed ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
                   if (auth.run_id && nextStatus !== "needs_review") {
                     await followRunEvents(auth.run_id, auth.seq || 0);
                   } else {
@@ -1569,7 +1654,7 @@ function Shell() {
                 }
               }}
               />
-              <RunMetricsBar metrics={runMetrics} busy={busy} />
+              <RunMetricsBar metrics={runMetrics} busy={chatRunning} />
             </>
           ) : (
             // `view-host` neutralises each panel's modal chrome (see styles.css)

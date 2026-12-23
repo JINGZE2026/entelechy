@@ -2,6 +2,28 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.9.0] - 2026-12-23
+### 执行流重做：叙述 + 可折叠活动组 + 人话工具摘要 + 内联审批 + 调试折叠
+- **开场叙述（`lib/activity.ts`、`App.tsx`、`ChatPanel.tsx`）**：
+  - 任务发送即按意图生成一句计划叙述（PPT/文档、研究、代码、数据、通用），不再长时间静默；`plan_created` 到达后用里程碑改写为具体计划句（「我会先…，再…，最后…」）。
+  - 消息头部副标题改为显示当前目标「目标：帮我制作一个…」，替代固定副标题；PlanCard 默认收起为一行进度头（`执行计划 · 里程碑 1/2`），点击展开。
+- **安静活动列表（`components/ActivityStream.tsx`、`lib/activity.ts`、`10-paper.css`）**：
+  - 工具步骤从「一卡一步」改为「单行一动作」：图标 + 人话动词短语 + 结果量（`搜索「…」 · 参考 6 篇资料`、`读取网页 host/path · 失败：目标站点 404（可换来源）`、`生成演示文稿 招生计划.pptx · 12 页` 等），默认去边框、去底色、单行省略。
+  - 按阶段/工具类别分组（理解任务 / 检索与阅读资料 / 生成文档 / 等待确认 / 规划步骤 …），组头显示 `done/total`、spinner/失败标记与折叠开关；组内行可点击展开参数与结果（pretty JSON）；代码/浏览器/媒体/文档等富卡片收进展开层。
+  - `观察` 原始 JSON 默认不再裸露：正常 observation 并入对应步骤；孤立 observation 变为「查看返回结果」单行，展开才显示原文；思考过程折叠为「思考过程」一行。
+  - 重复调用（同工具同参数）标注 `重试 2`，不再看起来像死循环；实时状态行显示当前动作（`正在搜索「…」…`）。
+- **内联审批（`ActivityStream.tsx`、`App.tsx`、`types.ts`）**：
+  - 审批按时间顺序进入活动流（`Step.kind="approval"` + `authorizations` 多审批累积），替代此前顶部横幅 + 内联卡双份；顶部队列仅保留「来自其他会话的待审批」。
+  - 审批卡默认一行：状态 + 动作（`读取网页 www.xjufe.edu.cn`）+ 具体影响（`将访问外部网站 …`/`将修改本地文件 …`/`将执行本机命令 …`），可展开查看参数；按钮：`允许一次` / `本项目总是允许`（调用 `/permissions/approve` scope=project）/ `拒绝`；批准结果与后端决策同步，工作台计数不再出现「已批准 0」矛盾。
+- **运行中控制与状态一致性（`App.tsx`、`ChatPanel.tsx`）**：
+  - `chatRunning = busy || 运行停驻`（等待审批/暂停/预算耗尽/末尾 action 未收尾），执行与等待审批期间输入框右侧保持「停止」；停止按钮调用 `/runs/{id}/cancel` 真正取消后端 Run（失败时回退为断开 SSE）。
+- **工作台与调试信息收敛（`StatusPanel.tsx`、`RunMetricsBar.tsx`）**：
+  - 任务监控首屏：当前任务目标 + 状态 + 统计；「运行配置」（Provider/Model/Base URL/Max Tokens/温度）、Run ID 与「最近决策」审计统一收进默认折叠的「详情与调试」。
+  - 底部运行指标条默认折叠为「调试信息」小按钮，展开后才显示轮次/上下文/耗时；费用为 0 或缺失时显示「费用 未配置」而非 `$0.0000`。
+  - 修复消息时间戳对比度（去掉 0.7 透明度），执行流在 light/dark 下 axe 均 0 违规。
+- **测试**：新增 `tests/test_w80_activity_stream.py`（8 项：叙述/活动模型、可折叠列表、内联审批、App 接线、调试折叠、CSS、i18n 中英对齐）；新增 Vitest `lib/activity.test.ts`（5）与 `components/ActivityStream.test.tsx`（4）；调整 `PlanCard.test.tsx` 为默认收起 + 点击展开；更新 w16/w24 静态断言（ActivityStream 原生按钮、内联审批文案）。后端全量 **2078 passed / 2 skipped**；前端 Vitest **25 文件 89 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、执行流页面 axe 0 违规（light/dark，含审批卡与展开态）、`VISUAL_BASELINE_PASS`（基线已按有意视觉变更更新）。
+- **已知边界（如实说明）**：活动分组按阶段与工具类别聚合，尚未关联 `plan.milestones` 做语义分组；审批暂不支持「编辑参数 / 拒绝并附原因」（后端决策接口仅 allowed_once/denied）；`client/e2e/w09_ui_smoke.py` 仍引用 1.6 时代已移除的 `.execution-summary__state` 与旧 `.authorization-card--pending` 选择器（不在发布门禁链路）；ChatPanel 仍有少量未迁移文案。
+
 ## [1.8.0] - 2026-12-23
 ### 前端体验审查 15 项修复（P0 引导与反馈 / P1 信息架构与产品化 / P2 一致性、主题与 i18n）
 - **P0-1 未配置 API Key 引导（`App.tsx`、`ChatPanel.tsx`、`api.ts`、`strings.ts`）**：

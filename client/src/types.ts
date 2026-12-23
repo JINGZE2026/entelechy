@@ -20,6 +20,7 @@ export type TaskPhase =
   | "planning"
   | "authorization"
   | "executing"
+  | "delegating"
   | "verifying"
   | "delivering"
   | "completed"
@@ -246,7 +247,7 @@ export interface CostResp {
 
 // ---- UI-side conversation model ----
 
-export type StepKind = "thought" | "action" | "observation" | "error";
+export type StepKind = "thought" | "action" | "observation" | "error" | "approval";
 
 export interface Step {
   kind: StepKind;
@@ -254,6 +255,12 @@ export interface Step {
   tool?: string;
   args?: Record<string, unknown> | null;
   cached?: boolean;
+  /** Phase active when the step happened (drives activity grouping). */
+  phase?: TaskPhase;
+  /** ISO timestamp when the step arrived. */
+  at?: string;
+  /** Approval request id for inline approval steps. */
+  request_id?: string;
 }
 
 export interface TurnFailure {
@@ -270,6 +277,8 @@ export interface Turn {
   steps: Step[];
   streaming?: boolean;
   ts?: string;
+  /** Natural-language plan sentence shown before the activity list. */
+  narrative?: string;
   /** Structured run failure rendered as an actionable card (retry / settings). */
   failure?: TurnFailure;
   /** Inline deep-research card (rendered inside the chat flow). */

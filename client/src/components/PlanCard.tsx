@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TurnPlan } from "../types";
 import { Icon } from "../lib/icons";
 import { t, tf, useLocale, type StringKey } from "../i18n/strings";
@@ -23,8 +23,7 @@ const STATUS_META: Record<string, { icon: string; cls: string; key: StringKey }>
 /** C1: 内嵌执行计划卡片 — 里程碑进度、验收标准与收尾缺口。 */
 export default function PlanCard({ plan, streaming }: { plan: TurnPlan; streaming: boolean }) {
   useLocale();
-  const [open, setOpen] = useState(streaming);
-  useEffect(() => setOpen(streaming), [streaming]);
+  const [open, setOpen] = useState(false);
 
   const total = plan.milestones.length;
   const done = plan.milestones.filter((m) => m.status === "done" || m.status === "skipped").length;

@@ -38,6 +38,7 @@ interface Props {
     turns: number;
     tools: number;
     pending: number;
+    task?: string;
   };
   onQuoteToChat?: (text: string) => void;
 }
@@ -191,27 +192,60 @@ export default function StatusPanel({
                       : t("status.summary.idle")}
                   </span>
                 </div>
+                {runSummary.task && (
+                  <div className="monitor-summary__task">
+                    <span>{t("status.currentTask")}</span>
+                    <p title={runSummary.task}>{runSummary.task}</p>
+                  </div>
+                )}
                 <div className="monitor-summary__stats">
                   <div><b>{runSummary.turns}</b><span>{t("status.stat.turns")}</span></div>
                   <div><b>{runSummary.tools}</b><span>{t("status.stat.toolCalls")}</span></div>
                   <div><b>{runSummary.pending}</b><span>{t("status.stat.pending")}</span></div>
                   <div><b>{phaseLabel(runSummary.phase) || "—"}</b><span>{t("status.stat.phase")}</span></div>
                 </div>
-                {runSummary.activeRunId && <div className="monitor-summary__run">Run · {runSummary.activeRunId.slice(0, 14)}</div>}
               </div>
             )}
-            <div className="insp-section">
-              <div className="insp-h"><Icon name="zap" size={13} /> {t("status.section.runtime")}</div>
-              {config ? (
-                <>
-                  <div className="kv"><span className="kv__k">Provider</span><span className="kv__v accent">{config.llm.provider}</span></div>
-                  <div className="kv"><span className="kv__k">Model</span><span className="kv__v accent">{config.llm.model}</span></div>
-                  <div className="kv"><span className="kv__k">Base URL</span><span className="kv__v">{config.llm.base_url}</span></div>
-                  <div className="kv"><span className="kv__k">Max Tokens</span><span className="kv__v">{config.llm.max_tokens}</span></div>
-                  <div className="kv"><span className="kv__k">{t("status.runtime.temperature")}</span><span className="kv__v">{config.llm.temperature}</span></div>
-                </>
-              ) : <div className="empty-insp">{t("status.notConnected")}</div>}
-            </div>
+            <details className="insp-fold">
+              <summary className="insp-fold__summary">
+                <Icon name="sliders" size={13} />
+                <span className="insp-fold__title">{t("status.debug.title")}</span>
+                <small>{t("status.debug.sub")}</small>
+                <Icon name="chevronDown" size={12} className="insp-fold__chev" />
+              </summary>
+              <div className="insp-fold__body">
+                {config ? (
+                  <>
+                    <div className="kv"><span className="kv__k">Provider</span><span className="kv__v accent">{config.llm.provider}</span></div>
+                    <div className="kv"><span className="kv__k">Model</span><span className="kv__v accent">{config.llm.model}</span></div>
+                    <div className="kv"><span className="kv__k">Base URL</span><span className="kv__v" title={config.llm.base_url}>{config.llm.base_url}</span></div>
+                    <div className="kv"><span className="kv__k">Max Tokens</span><span className="kv__v">{config.llm.max_tokens}</span></div>
+                    <div className="kv"><span className="kv__k">{t("status.runtime.temperature")}</span><span className="kv__v">{config.llm.temperature}</span></div>
+                  </>
+                ) : <div className="empty-insp">{t("status.notConnected")}</div>}
+                {runSummary?.activeRunId && (
+                  <div className="kv"><span className="kv__k">Run</span><span className="kv__v"><code>{runSummary.activeRunId.slice(0, 18)}</code></span></div>
+                )}
+                {permission && (
+                  <>
+                    <div className="permission-audit__head">
+                      <span>{t("status.perm.recent")}</span><span>{tf("status.perm.records", { count: permission.audit_count })}</span>
+                    </div>
+                    {permission.recent_audit?.length ? (
+                      <div className="permission-audit" aria-label={t("status.perm.auditAria")}>
+                        {permission.recent_audit.slice(0, 6).map((entry, index) => (
+                          <div className="permission-audit__item" key={`${entry.timestamp}-${index}`}>
+                            <span className={`permission-audit__dot${entry.allowed ? " is-allowed" : " is-denied"}`} aria-hidden />
+                            <span className="permission-audit__action">{permissionActionLabel(entry.action)}</span>
+                            <span className="permission-audit__target" title={entry.target}>{entry.target || "—"}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <div className="permission-audit__empty">{t("status.perm.empty")}</div>}
+                  </>
+                )}
+              </div>
+            </details>
 
             <div className="insp-section insp-permissions">
               <div className="insp-h"><Icon name="shield" size={13} /> {t("status.section.permissions")}</div>
@@ -274,20 +308,6 @@ export default function StatusPanel({
                   <div className="kv"><span className="kv__k">{t("status.perm.denied")}</span><span className="kv__v">{permission.denied_count}</span></div>
                   <div className="kv"><span className="kv__k">{t("status.perm.approved")}</span><span className="kv__v">{permission.approved_count}</span></div>
                   <div className="kv"><span className="kv__k">{t("status.perm.rules")}</span><span className="kv__v">{permission.rules_count}</span></div>
-                  <div className="permission-audit__head">
-                    <span>{t("status.perm.recent")}</span><span>{tf("status.perm.records", { count: permission.audit_count })}</span>
-                  </div>
-                  {permission.recent_audit?.length ? (
-                    <div className="permission-audit" aria-label={t("status.perm.auditAria")}>
-                      {permission.recent_audit.slice(0, 4).map((entry, index) => (
-                        <div className="permission-audit__item" key={`${entry.timestamp}-${index}`}>
-                          <span className={`permission-audit__dot${entry.allowed ? " is-allowed" : " is-denied"}`} aria-hidden />
-                          <span className="permission-audit__action">{permissionActionLabel(entry.action)}</span>
-                          <span className="permission-audit__target" title={entry.target}>{entry.target || "—"}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : <div className="permission-audit__empty">{t("status.perm.empty")}</div>}
                 </>
               ) : <div className="empty-insp">{t("status.notConnected")}</div>}
             </div>

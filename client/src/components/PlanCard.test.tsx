@@ -17,13 +17,15 @@ const PLAN: TurnPlan = {
 afterEach(() => setLocale("zh-CN"));
 
 describe("PlanCard", () => {
-  it("renders goal, milestones, acceptance and progress while streaming", () => {
+  it("keeps the header quiet by default and expands goal, milestones and progress on click", () => {
     render(<PlanCard plan={PLAN} streaming />);
     expect(screen.getByText("执行计划")).toBeTruthy();
+    expect(screen.getByText(/里程碑 1\/2/)).toBeTruthy();
+    expect(screen.queryByText("真实检索")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /执行计划/ }));
     expect(screen.getByText("调研并产出带引用的报告")).toBeTruthy();
     expect(screen.getByText("真实检索")).toBeTruthy();
     expect(screen.getByText("撰写报告")).toBeTruthy();
-    expect(screen.getByText(/里程碑 1\/2/)).toBeTruthy();
     expect(screen.getByText(/来源≥5/)).toBeTruthy();
     expect(screen.getByText(/8 个来源/)).toBeTruthy();
     expect(screen.getByText("研究报告")).toBeTruthy();
@@ -33,8 +35,11 @@ describe("PlanCard", () => {
 
   it("collapses when the run finishes and can be reopened", () => {
     const { rerender } = render(<PlanCard plan={PLAN} streaming />);
+    fireEvent.click(screen.getByRole("button", { name: /执行计划/ }));
     expect(screen.getByText("真实检索")).toBeTruthy();
     act(() => rerender(<PlanCard plan={PLAN} streaming={false} />));
+    expect(screen.queryByText("真实检索")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /执行计划/ }));
     expect(screen.queryByText("真实检索")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /执行计划/ }));
     expect(screen.getByText("真实检索")).toBeTruthy();
@@ -63,6 +68,7 @@ describe("PlanCard", () => {
     expect(screen.getByText("Execution plan")).toBeTruthy();
     expect(screen.getByText(/Milestones 1\/2/)).toBeTruthy();
     expect(screen.getByText(/Deep research/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Execution plan/ }));
     expect(screen.getByText("Done")).toBeTruthy();
     expect(screen.getByText("Pending")).toBeTruthy();
   });

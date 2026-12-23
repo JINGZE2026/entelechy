@@ -153,7 +153,10 @@ class TestKeyboardAndDialogs:
             src = _read(SRC / "components" / f"{name}.tsx")
             assert 'className="tool__head" aria-expanded={open}' in src, name
         chat = _read(SRC / "components" / "ChatPanel.tsx")
-        assert 'className="thought__h" aria-expanded={open}' in chat
+        activity = _read(SRC / "components" / "ActivityStream.tsx")
+        assert "<ActivityStream" in chat
+        assert 'className="act-group__head"' in activity and "aria-expanded={open}" in activity
+        assert 'className="act-row__main"' in activity and "aria-expanded={open}" in activity
         bg = _read(SRC / "components" / "BackgroundTaskCard.tsx")
         assert 'className="bg-task__toggle"' in bg and "aria-expanded={expanded}" in bg
         status = _read(SRC / "components" / "StatusPanel.tsx")
