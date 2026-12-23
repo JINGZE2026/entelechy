@@ -31,6 +31,15 @@ FAILURE_CATEGORIES = (
 
 _CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 _NUMBER_RE = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?%?")
+# PPTX 页脚/页码文本（如 "2 / 11"、"第 2 页"、"Page 2 of 11"）：属于版式元素，
+# 不是正文事实，不参与数字一致性校验。
+_PPTX_PAGE_NUMBER_RE = re.compile(
+    r"^\s*(?:\d+\s*/\s*\d+|第\s*\d+\s*页|page\s*\d+(?:\s*(?:/|of)\s*\d+)?|\d+\s+of\s+\d+)\s*$",
+    re.IGNORECASE,
+)
+# 目录页中的独立序号（"1"、"2" …）属于导航编号，不是正文事实。
+_PPTX_TOC_NUMBER_RE = re.compile(r"^\s*\d{1,2}\s*$")
+_PPTX_TOC_TITLES = ("目录", "agenda", "contents", "outline")
 _URL_RE = re.compile(r"https?://[^\s)\]>\"']+", re.IGNORECASE)
 _DOI_RE = re.compile(r"(?:doi\s*[:：]?\s*)?10\.\d{4,9}/[^\s,;，；]+", re.IGNORECASE)
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -115,31 +124,76 @@ def _extract_docx(path: Path) -> dict[str, Any]:
     }
 
 
+def _is_pptx_page_number_shape(shape: Any, value: str) -> bool:
+    """页码/页脚：SlideNumber 占位符或 ``2 / 11``、``第 2 页``、``Page 2 of 11`` 文本。"""
+    try:
+        if getattr(shape, "is_placeholder", False):
+            from pptx.enum.shapes import PP_PLACEHOLDER
+
+            if getattr(shape.placeholder_format, "type", None) == PP_PLACEHOLDER.SLIDE_NUMBER:
+                return True
+    except Exception:
+        pass
+    return bool(_PPTX_PAGE_NUMBER_RE.match(value or ""))
+
+
 def _extract_pptx(path: Path) -> dict[str, Any]:
     from pptx import Presentation
 
     prs = Presentation(str(path))
     slides: list[dict[str, Any]] = []
     all_texts: list[str] = []
+    page_texts: list[str] = []
+    toc_number_texts: list[str] = []
     for idx, slide in enumerate(prs.slides, start=1):
         texts: list[str] = []
+        # narrative_texts：正文文本（排除页码/目录序号）——用于来源数字一致性比对；
+        # numeric_texts：正文 + 表格/图表数据（排除页码/目录序号）——用于 expected_numbers 命中检查。
+        # PPTX 的表格与原生图表是"数据可视化"元素，其数值不一定出现在检索来源里，
+        # 因此不参与 number_mismatch 判定；图表的原生数据本就不会进入文本提取。
+        narrative_texts: list[str] = []
+        table_texts: list[str] = []
+        text_entries: list[tuple[Any, str]] = []
         for shape in slide.shapes:
             if getattr(shape, "has_text_frame", False):
                 value = (shape.text_frame.text or "").strip()
                 if value:
                     texts.append(value)
+                    text_entries.append((shape, value))
             elif getattr(shape, "has_table", False):
                 for row in shape.table.rows:
                     for cell in row.cells:
                         value = (cell.text or "").strip()
                         if value:
                             texts.append(value)
+                            table_texts.append(value)
+        toc_hit = any(
+            str((slide.shapes.title.text if slide.shapes.title is not None else "") or "").strip().lower()
+            in _PPTX_TOC_TITLES
+            or value.strip().lower() in _PPTX_TOC_TITLES
+            for _shape, value in text_entries[:3]
+        )
+        for shape, value in text_entries:
+            if _is_pptx_page_number_shape(shape, value):
+                page_texts.append(value)
+            elif toc_hit and _PPTX_TOC_NUMBER_RE.match(value):
+                toc_number_texts.append(value)
+            else:
+                narrative_texts.append(value)
         notes = ""
         try:
             notes = (slide.notes_slide.notes_text_frame.text or "").strip()
         except Exception:
             pass
-        slides.append({"index": idx, "texts": texts, "notes": notes})
+        if notes:
+            narrative_texts.append(notes)
+        slides.append({
+            "index": idx,
+            "texts": texts,
+            "notes": notes,
+            "narrative_texts": narrative_texts,
+            "table_texts": table_texts,
+        })
         all_texts.extend(texts)
         if notes:
             all_texts.append(notes)
@@ -148,6 +202,8 @@ def _extract_pptx(path: Path) -> dict[str, Any]:
         "slides": slides,
         "slide_count": len(slides),
         "text": "\n".join(all_texts),
+        "page_number_texts": page_texts,
+        "toc_number_texts": toc_number_texts,
         "opened": True,
     }
 
@@ -268,11 +324,21 @@ def _split_docx_refs(doc: dict[str, Any]) -> tuple[list[str], list[str], list[st
 
 
 def _numbers_source_text(doc: dict[str, Any]) -> str:
-    """Text used for numeric consistency: body + tables, without references."""
+    """Text used for numeric checks: body + tables, excluding references.
+
+    For PPTX, page-number/footer texts (``2 / 11`` etc.) are excluded so they
+    never show up as document facts or trigger ``number_mismatch``.
+    """
     kind = doc.get("kind")
     if kind == "docx":
         body, _refs, _headings = _split_docx_refs(doc)
         return "\n".join(body + list(doc.get("table_texts") or []))
+    if kind == "pptx":
+        parts: list[str] = []
+        for slide in doc.get("slides", []):
+            parts.extend(slide.get("narrative_texts") or [])
+            parts.extend(slide.get("table_texts") or [])
+        return "\n".join(parts)
     text = str(doc.get("text") or "")
     if kind in {"html", "htm", "md", "txt"}:
         lines = [
@@ -281,6 +347,21 @@ def _numbers_source_text(doc: dict[str, Any]) -> str:
         ]
         return "\n".join(lines)
     return text
+
+
+def _narrative_source_text(doc: dict[str, Any]) -> str:
+    """Text compared against ``source_text`` for number consistency.
+
+    PPTX tables/charts are data visualisations (numbers often not present
+    verbatim in the retrieval source), so only narrative text is compared.
+    Page numbers are already stripped from both views.
+    """
+    if doc.get("kind") == "pptx":
+        parts: list[str] = []
+        for slide in doc.get("slides", []):
+            parts.extend(slide.get("narrative_texts") or [])
+        return "\n".join(parts)
+    return _numbers_source_text(doc)
 
 
 def _extract_references(doc: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -583,7 +664,15 @@ def verify_artifact_file(
         }
         if source_text:
             source_numbers = _extract_numbers(source_text)
-            unmatched = sorted(n for n in doc_numbers if n not in source_numbers)
+            compared_numbers = (
+                _extract_numbers(_narrative_source_text(doc))
+                if doc.get("kind") == "pptx"
+                else doc_numbers
+            )
+            ignored_visual = sorted(compared_numbers.symmetric_difference(doc_numbers))
+            if ignored_visual:
+                number_detail["ignored_visual_numbers"] = ignored_visual
+            unmatched = sorted(n for n in compared_numbers if n not in source_numbers)
             number_detail["unmatched"] = unmatched
             if unmatched:
                 detail = f"与来源不一致的数字: {', '.join(unmatched[:20])}"

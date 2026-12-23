@@ -2,6 +2,17 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.10.1] - 2026-12-24
+### 修复 PPTX 数字校验误报（页码 / 目录序号 / 图表表格数据）
+- **问题**：`make_pptx` 生成的 PPTX 带 `2 / 11` 页脚、目录页序号与原生表格/图表数据；独立校验把它们当作正文数字去和检索来源比对，导致每轮都报 `number_mismatch`，模型不断重试并反复触发 `make_pptx` 授权，任务看似"没有反应"。
+- **修复（`entelechy/artifacts/verifier.py`）**：
+  - PPTX 提取区分 `narrative_texts`（正文 + 备注，排除页码/目录序号）与 `table_texts`（表格/可视化数据）；
+  - 页码/页脚（`2 / 11`、`第 2 页`、`Page 3 of 11`、SlideNumber 占位符）与目录页（标题为目录/Agenda/Contents/Outline）中的独立序号从数字校验中剔除；
+  - 来源一致性比对只用正文文本，PPTX 表格/图表数值不再触发 `number_mismatch`，但仍保留在 `doc_numbers` 中用于 `expected_numbers` 命中检查，并在 `ignored_visual_numbers` 中透明记录；
+  - 正文数字不一致（真正的事实错误）仍按 `strict_numbers` 报 `number_mismatch`；DOCX/PDF/文本校验逻辑不变。
+- **实测**：对已生成的《新疆财经大学招生PPT.pptx》（12 页）重跑新逻辑，`unmatched` 由 `10, 11, 5, 6, 7, 8` 等降为 `[]`，表格数字 `388/396/404/418/428` 记入忽略项。
+- **测试**：新增 `tests/test_w85_verifier_pptx_numbers.py`（4 项：页码/表格不误报、表格命中 expected_numbers、目录序号忽略、正文数字不一致仍失败）；关联 verifier 测试（w12/w40/w43/w85）全部通过。
+
 ## [1.10.0] - 2026-12-24
 ### Phase 1 · Pure White Precision 设计底座
 - **权威 token 层（`styles/11-precision.css`，最后加载）**：浅色改为纯白画布 `#FFFFFF` + 冷灰阶（`#111827 / #4B5563 / #6B7280`）+ 1px `#E9EBEF` 细描边 + 单一钴蓝强调 `#2563EB`；深色由暖棕纸面改为中性石墨（`#0F1115 / #171A20 / #7AA2FF`）；统一 5 档圆角（8/10/12/16/20）、三级轻阴影与 120/180/240ms 动效节奏。金色仅保留在品牌 Logo 资源中，不再用于界面装饰。
