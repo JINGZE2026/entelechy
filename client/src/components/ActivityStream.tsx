@@ -172,7 +172,7 @@ function ActivityRowView({
           type="button"
           className="act-row__main"
           aria-expanded={open}
-          aria-label={tf("act.row.expandAria", { label: `${row.label}${row.meta ? ` ${row.meta}` : ""}` })}
+          aria-label={tf("act.row.expandAria", { label: `${row.label}${row.meta || ""}` })}
           onClick={() => setOpen((v) => !v)}
         >
           {inner}

@@ -180,6 +180,15 @@ export default function Sidebar({
             >
               <Icon name="settings" size={15} />
             </button>
+            <button
+              type="button"
+              className="sidebar__collapse"
+              onClick={onToggleSidebar}
+              title={tr("app.sidebar.collapse")}
+              aria-label={tr("app.sidebar.collapse")}
+            >
+              <Icon name="panelLeft" size={15} />
+            </button>
           </div>
         </div>
         <div className="sidebar__nav" aria-label={tr("sidebar.nav.aria")}>
@@ -474,27 +483,11 @@ export default function Sidebar({
           <Icon name="library" size={15} />
           <span>{tr("sidebar.nav2.library")}</span>
         </button>
-        <div className="sidebar__foot-status">
-          <span className="sidebar__status-mark" aria-hidden="true"><Icon name="check" size={11} /></span>
-          <span className="sidebar__foot-status-text">
-            {sessions.length > 0 ? tf("sidebar.foot.stats", { projects: ordered.length, sessions: sessions.length }) : tr("sidebar.foot.localOnly")}
-          </span>
-          <span className="sidebar__version">v{version}</span>
-          <button
-            type="button"
-            className="sidebar__collapse"
-            onClick={onToggleSidebar}
-            title={tr("app.sidebar.collapse")}
-            aria-label={tr("app.sidebar.collapse")}
-          >
-            <Icon name="panelLeft" size={15} />
-          </button>
-        </div>
         <button
           type="button"
           className="sidebar__user"
           onClick={onSettings}
-          title={tr("sidebar.user.title")}
+          title={`${tr("sidebar.user.title")} · v${version}`}
         >
           <span className="sidebar__user-avatar" aria-hidden="true">{tr("sidebar.user.avatar")}</span>
           <span className="sidebar__user-text">

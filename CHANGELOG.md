@@ -11,6 +11,16 @@
 - **原版 Logo 垂直居中**：重制横版字标 `logo-lockup-mark.png` / `logo-lockup-mark-dark.png`，将 "Entelechy" 字标下移 12px 与金色旋涡图标视觉中心对齐，并随包发布。
 - **测试与基线**：新增 `tests/test_w81_phase1_precision.py`（5 项：token/字体/组件映射/暖纸清理/Logo 尺寸）；更新 w79/w56 的旧色值断言；Vitest **25 文件 89 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`（chat-light/chat-dark/terminal-light 均 0 违规）、`VISUAL_BASELINE_PASS`（视觉基线已按有意主题变更更新）。
 
+### Phase 2 · 高频界面改造（`styles/12-screens.css` 累计层）
+- **侧栏（`Sidebar.tsx`、`12-screens.css`）**：Logo 文字标 108×28，主题/设置/收起收进品牌区右侧 28px 图标按钮；「新建任务」由深色色块改为白底细描边卡片（hover 浅灰）；导航项 34px 高、激活态 `surface-3` 实底；搜索框改为无边框浅灰胶囊 + 钴蓝聚焦环；空态由虚线占位改为浅灰圆角卡片；底栏移除状态/版本冗余块，只保留「知识库」入口与紧凑用户卡（版本信息移入 title）。
+- **顶栏与首页（`12-screens.css`）**：对话顶栏 52px，工作区图标 28px 方片；首页 Logo 52px、标题 `clamp(26–32px)`/600、副标题 14px；场景胶囊更轻；推荐提示词恢复为 **2×2 卡片网格**（max 640px，34px 图标片 + 标题 + 描述，hover 轻阴影上浮 1px，右上角箭头 hover 显现；窄屏回落单列）。
+- **消息区**：内容列宽统一 `--measure`（760px）；助手头像 24px；耗时行改为 12px 文字 + 细分割线；用户气泡修正为浅灰底 + 深色文字 + 16px 圆角（覆盖旧层双属性蓝色规则）；助手正文 15px / 1.75 行高。
+- **执行流与审批**：活动组标题 13px/600，步骤行 13.5px、圆角 8px、hover 浅灰；元信息 12.5px 辅助灰；展开详情改浅灰底 + 细描边；审批卡内边距与按钮收敛为 28px 高 `.chip`，末位「拒绝」为幽灵按钮。
+- **Composer（输入区）**：外框与消息同宽，16px 圆角；输入 15px；附件/麦克风 32px 图标按钮；发送/继续/停止统一为 32px 圆形 ink 按钮；工具栏顶部细分割线；底部 chip 去边框幽灵化，模型 chip 无边框 + 绿色状态点；元信息/快捷键提示 12px。
+- **成果工作台（`StatusPanel` 样式）**：头部 52px、隐藏 WORKBENCH eyebrow、标题 13.5px/600；页签改为**横向下划线文字页签**（隐藏图标，激活 2px 钴蓝下划线）；任务监控摘要改浅灰无边框圆角卡 + 白底统计瓦片；折叠区/分区改白底细描边圆角卡；KV 与统计瓦片对齐 12.5px 辅助灰。
+- **无障碍修复**：执行流步骤行按钮移除与可见文本不一致的 `aria-label`，改由可见标签直接作为可访问名称，消除 axe `label-content-name-mismatch`；对话页（light/dark × 审批折叠/展开）axe **0 违规**。
+- **测试与基线**：新增 `tests/test_w82_phase2_surfaces.py`（6 项静态守卫）；Vitest **25 文件 89 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`（基线已更新）；后端全量 **2083 passed / 2 skipped**。
+
 ## [1.9.0] - 2026-12-23
 ### 执行流重做：叙述 + 可折叠活动组 + 人话工具摘要 + 内联审批 + 调试折叠
 - **开场叙述（`lib/activity.ts`、`App.tsx`、`ChatPanel.tsx`）**：
