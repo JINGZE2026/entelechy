@@ -1,4 +1,7 @@
-/* Styles are split by concern; imports keep the original cascade order. */
+/* Styles are split by concern; imports keep the original cascade order.
+   01–10 为历史层（legacy fallback）：为尚未被新层覆盖的组件提供兜底样式，
+   新视觉一律通过后面的累计层覆盖，不再往旧层追加规则。
+   11–14 为 Pure White Precision 累计层：底座 → 高频界面 → 次级面板 → 收口。 */
 @import "./styles/01-tokens.css";
 @import "./styles/02-base.css";
 @import "./styles/03-chat.css";
@@ -12,3 +15,4 @@
 @import "./styles/11-precision.css";
 @import "./styles/12-screens.css";
 @import "./styles/13-panels.css";
+@import "./styles/14-polish.css";

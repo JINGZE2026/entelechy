@@ -1,0 +1,205 @@
+/* =========================================================================
+   14 — Phase 4: global polish, overlays & motion (final cascade layer)
+   命令面板 · 确认弹窗 · 启动页 · Toast · 滚动条 · 选择态 · 细节收口
+   ========================================================================= */
+
+/* ---------- A. 全局细节 ---------- */
+html[data-theme] {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+html[data-theme][data-theme] ::selection { background: var(--accent-soft-2); color: var(--text); }
+html[data-theme][data-theme] .msg__live-dot { background: var(--accent); box-shadow: none; animation: ledPulse 1.8s ease-in-out infinite; }
+
+/* 滚动条：统一冷灰细条（Firefox + WebKit） */
+html[data-theme][data-theme] * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+html[data-theme][data-theme] ::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-theme][data-theme] ::-webkit-scrollbar-track { background: transparent; }
+html[data-theme][data-theme] ::-webkit-scrollbar-thumb {
+  background: var(--border-strong); border: 3px solid transparent; background-clip: padding-box; border-radius: var(--radius-full);
+}
+html[data-theme][data-theme] ::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3); border: 3px solid transparent; background-clip: padding-box;
+}
+html[data-theme][data-theme] ::-webkit-scrollbar-corner { background: transparent; }
+
+/* 键盘焦点统一钴蓝描边（鼠标点击不显形） */
+html[data-theme][data-theme] :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-theme][data-theme] input:focus-visible,
+html[data-theme][data-theme] textarea:focus-visible,
+html[data-theme][data-theme] select:focus-visible { outline: 2px solid transparent; outline-offset: 0; }
+
+/* 字形细节：等宽数字用于计数/耗时，按键提示统一 */
+html[data-theme] .kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
+  color: var(--text-2); font-family: var(--font-mono); font-size: 12px; font-weight: 500; line-height: 1;
+}
+html[data-theme] .act-group__progress,
+html[data-theme] .msg__elapsed,
+html[data-theme] .task-row__progress,
+html[data-theme] .auto-stat strong,
+html[data-theme] .evo-stat__value,
+html[data-theme] .trace-panel__stats b { font-variant-numeric: tabular-nums; }
+
+/* ---------- B. 命令面板 ---------- */
+html[data-theme][data-theme] .overlay {
+  background: color-mix(in srgb, #0b0d12 34%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  padding-top: 11vh;
+  animation: overlayFade 140ms var(--ease) both;
+}
+html[data-theme][data-theme] .palette {
+  width: min(600px, calc(100vw - 32px)); max-height: calc(100vh - 11vh - 32px);
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--radius-xl);
+  background: var(--bg); box-shadow: var(--shadow-pop); overflow: hidden;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  animation: popIn 160ms var(--ease) both;
+}
+html[data-theme][data-theme] .palette__search {
+  height: 54px; padding: 0 18px; gap: 10px; flex: 0 0 auto;
+  border-bottom: 1px solid var(--border); background: var(--bg);
+}
+html[data-theme][data-theme] .palette__search:focus-within { box-shadow: none; }
+html[data-theme][data-theme] .palette__search svg { width: 17px; height: 17px; color: var(--text-3); }
+html[data-theme][data-theme] .palette__search input { font-size: 14.5px; color: var(--text); }
+html[data-theme][data-theme] .palette__search input::placeholder { color: var(--text-3); }
+html[data-theme][data-theme] .palette__list { flex: 1 1 auto; max-height: none; padding: 8px; overflow-y: auto; }
+html[data-theme][data-theme] .palette__item {
+  padding: 9px 10px; gap: 11px; border: 1px solid transparent; border-radius: var(--radius-md);
+  background: transparent; color: var(--text); transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .palette__item:hover { background: var(--surface-2); }
+html[data-theme][data-theme] .palette__item.sel { background: var(--surface-2); border-color: var(--border); }
+html[data-theme][data-theme] .palette__item .pi-ic,
+html[data-theme][data-theme] .palette__item.sel .pi-ic {
+  width: 30px; height: 30px; border-radius: var(--radius-md); background: var(--bg);
+  border: 1px solid var(--border); color: var(--text-2);
+}
+html[data-theme][data-theme] .palette__item.sel .pi-ic { color: var(--accent); }
+html[data-theme][data-theme] .palette__item .pi-name,
+html[data-theme][data-theme] .palette__item.sel .pi-name { color: var(--text); font-size: 13px; font-weight: 550; }
+html[data-theme][data-theme] .palette__item .pi-desc,
+html[data-theme][data-theme] .palette__item.sel .pi-desc { color: var(--text-2); font-size: 12px; }
+html[data-theme][data-theme] .palette__item .pi-key,
+html[data-theme][data-theme] .palette__item.sel .pi-key {
+  height: 20px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--text-3); font-family: var(--font-mono); font-size: 12px;
+}
+html[data-theme][data-theme] .palette__empty { padding: 26px 16px; color: var(--text-3); font-size: 12.5px; }
+html[data-theme][data-theme] .palette__foot {
+  flex: 0 0 auto; gap: 14px; padding: 10px 16px; border-top: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-3); font-size: 12px;
+}
+html[data-theme][data-theme] .palette__foot .kbd { background: var(--bg); border-color: var(--border); color: var(--text-2); }
+
+/* ---------- C. 确认弹窗 ---------- */
+html[data-theme][data-theme] .confirm-backdrop {
+  background: color-mix(in srgb, #0b0d12 34%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  animation: overlayFade 140ms var(--ease) both;
+}
+html[data-theme][data-theme] .confirm-dialog {
+  width: min(400px, calc(100vw - 40px)); padding: 20px;
+  border: 1px solid var(--border); border-radius: var(--radius-xl);
+  background: var(--bg); box-shadow: var(--shadow-pop);
+  animation: popIn 160ms var(--ease) both;
+}
+html[data-theme][data-theme] .confirm-dialog__head { gap: 10px; color: var(--text); }
+html[data-theme][data-theme] .confirm-dialog__head strong { font-size: 14.5px; font-weight: 600; letter-spacing: -.005em; }
+html[data-theme][data-theme] .confirm-dialog__icon {
+  width: 28px; height: 28px; border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text-2);
+}
+html[data-theme][data-theme] .confirm-dialog__icon.is-danger {
+  background: color-mix(in srgb, var(--error) 8%, transparent); color: var(--error);
+}
+html[data-theme][data-theme] .confirm-dialog__desc { margin: 10px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.65; }
+html[data-theme][data-theme] .confirm-dialog__foot { margin-top: 18px; gap: 8px; }
+html[data-theme][data-theme] .confirm-dialog__foot .btn {
+  height: 32px; padding: 0 14px; border-radius: var(--radius-md); font-size: 12.5px; font-weight: 550; box-shadow: none;
+}
+html[data-theme][data-theme] .confirm-dialog__foot .btn.danger {
+  background: color-mix(in srgb, var(--error) 9%, transparent);
+  border-color: color-mix(in srgb, var(--error) 22%, transparent); color: var(--error);
+}
+html[data-theme][data-theme] .confirm-dialog__foot .btn.danger:hover {
+  background: color-mix(in srgb, var(--error) 15%, transparent); color: var(--error);
+}
+
+/* ---------- D. Toast ---------- */
+html[data-theme][data-theme] .toasts { right: 20px; bottom: 20px; gap: 8px; }
+html[data-theme][data-theme] .toast {
+  min-width: 220px; max-width: 360px; padding: 10px 12px; gap: 9px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg); color: var(--text); font-size: 12.5px;
+  box-shadow: var(--shadow-md); backdrop-filter: none; -webkit-backdrop-filter: none;
+  animation: popIn 160ms var(--ease) both;
+}
+html[data-theme][data-theme] .toast__ic { width: 22px; height: 22px; border-radius: var(--radius-sm); }
+html[data-theme][data-theme] .toast.ok .toast__ic { background: color-mix(in srgb, var(--success) 10%, transparent); color: var(--success); }
+html[data-theme][data-theme] .toast.err .toast__ic { background: color-mix(in srgb, var(--error) 10%, transparent); color: var(--error); }
+html[data-theme][data-theme] .toast.info .toast__ic { background: var(--accent-soft); color: var(--accent); }
+
+/* ---------- E. 启动页 ---------- */
+html[data-theme][data-theme] .splash {
+  gap: 12px; background: var(--bg); animation: overlayFade 180ms var(--ease) both;
+}
+html[data-theme][data-theme] .splash-logo { width: 72px; height: 72px; filter: none; }
+html[data-theme][data-theme] .splash-title { font-size: 22px; font-weight: 600; letter-spacing: -.015em; color: var(--text); }
+html[data-theme][data-theme] .splash-subtitle { color: var(--text-3); font-size: 12.5px; letter-spacing: 0; }
+html[data-theme][data-theme] .splash-spinner { width: 160px; height: 2px; margin-top: 8px; background: var(--surface-3); }
+html[data-theme][data-theme] .splash-spinner::after { background: var(--accent); }
+html[data-theme][data-theme] .splash-status { color: var(--text-2); font-size: 12.5px; }
+html[data-theme][data-theme] .splash-hint { color: var(--text-3); font-size: 12px; }
+
+/* ---------- F. 其他浮层收口 ---------- */
+html[data-theme][data-theme] .menu {
+  padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg); box-shadow: var(--shadow-pop);
+  animation: popIn 140ms var(--ease) both;
+}
+html[data-theme][data-theme] .menu__item { height: 30px; padding: 0 9px; border-radius: var(--radius-sm); gap: 8px; font-size: 12.5px; }
+html[data-theme][data-theme] .menu__item:hover,
+html[data-theme][data-theme] .menu__item.active { background: var(--surface-2); color: var(--text); }
+html[data-theme][data-theme] .menu__sep { height: 1px; margin: 4px 4px; background: var(--border); }
+html[data-theme][data-theme] .tooltip,
+html[data-theme][data-theme] [role="tooltip"] {
+  padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--text-2); font-size: 12px; box-shadow: var(--shadow-md);
+}
+
+/* ---------- G. 动效 ---------- */
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes overlayFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+html[data-theme][data-theme] .capability-detail,
+html[data-theme][data-theme] .partner-create,
+html[data-theme][data-theme] .auto-modal,
+html[data-theme][data-theme] .evo-edit,
+html[data-theme][data-theme] .settings-panel:not(.evo-panel) { animation: popIn 160ms var(--ease) both; }
+html[data-theme][data-theme] .capability-card,
+html[data-theme][data-theme] .auto-card,
+html[data-theme][data-theme] .auto-recommend-card,
+html[data-theme][data-theme] .evo-card,
+html[data-theme][data-theme] .memory-card,
+html[data-theme][data-theme] .task-row,
+html[data-theme][data-theme] .trace-turn,
+html[data-theme][data-theme] .gw-msg-item {
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+
+/* ---------- H. 窄屏兜底 ---------- */
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .overlay { padding-top: 7vh; }
+  html[data-theme][data-theme] .palette { width: calc(100vw - 20px); }
+  html[data-theme][data-theme] .palette__foot { gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
+  html[data-theme][data-theme] .search { max-width: none; }
+}

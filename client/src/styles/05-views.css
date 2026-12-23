@@ -302,20 +302,7 @@
   --gold-hairline: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-2) 42%, transparent), transparent);
 }
 
-body::before {
-  background:
-    radial-gradient(720px 460px at 12% -8%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 68%),
-    radial-gradient(600px 420px at 92% 2%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 66%);
-  animation: none;
-}
-[data-theme="light"] body::before {
-  background:
-    radial-gradient(800px 520px at 14% -10%, rgba(201, 150, 62, 0.13), transparent 68%),
-    radial-gradient(720px 460px at 94% 0%, rgba(244, 211, 138, 0.18), transparent 66%),
-    linear-gradient(180deg, #f4f1ea 0%, #faf7f0 48%, #f0ebe2 100%);
-}
-body::after { opacity: 0.18; }
-[data-theme="light"] body::after { opacity: 0.08; }
+/* 环境光晕已由 Pure White Precision 关闭（见 09-workbench）。 */
 
 .topbar {
   height: var(--topbar-h);

@@ -435,7 +435,6 @@ html[data-theme] .menu__item:hover,
 html[data-theme] .composer__menu-item:hover { background: var(--surface-hover); }
 html[data-theme] .menu__item.active,
 html[data-theme] .composer__menu-item.is-selected { color: var(--text); background: var(--surface-hover); }
-html[data-theme] ::selection { background: rgba(201, 165, 92, 0.24); color: var(--text); }
 
 /* ---- 9. Sidebar IA convergence (v0.9.38): secondary entries ---- */
 html[data-theme] .sidebar__nav-more {
@@ -488,8 +487,8 @@ html[data-theme] .msg__live-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #a67c3d;
-  animation: ledPulse 1.6s ease-in-out infinite;
+  background: var(--accent);
+  animation: ledPulse 1.8s ease-in-out infinite;
 }
 
 /* Inline deliverable cards under the final answer (file chip, opens 产物 tab). */

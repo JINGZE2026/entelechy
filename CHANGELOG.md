@@ -2,7 +2,7 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
-## [Unreleased]
+## [1.10.0] - 2026-12-24
 ### Phase 1 · Pure White Precision 设计底座
 - **权威 token 层（`styles/11-precision.css`，最后加载）**：浅色改为纯白画布 `#FFFFFF` + 冷灰阶（`#111827 / #4B5563 / #6B7280`）+ 1px `#E9EBEF` 细描边 + 单一钴蓝强调 `#2563EB`；深色由暖棕纸面改为中性石墨（`#0F1115 / #171A20 / #7AA2FF`）；统一 5 档圆角（8/10/12/16/20）、三级轻阴影与 120/180/240ms 动效节奏。金色仅保留在品牌 Logo 资源中，不再用于界面装饰。
 - **字体随包内置**：`@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono` 的 Latin 可变字体子集落盘至 `client/public/fonts/`，`index.html` 预加载；中文走 `PingFang SC / Microsoft YaHei UI / Noto Sans SC` 回退栈。
@@ -33,6 +33,20 @@
 - **无障碍**：新增定时任务弹窗 3 处表单 `aria-label` 与设置 2 处下拉 `aria-label`；8 个次级面板主视图 + 能力详情/伙伴页、定时新建/模板、记忆四个页签、设置服务页、任务展开态在 light/dark 下 **axe 0 违规**。
 - **关于旧 CSS 层**：本阶段通过 `styles/13-panels.css` 完成收口，01–10 旧层暂作为未被覆盖组件的兜底保留；彻底删除旧层（预计在 Phase 4 做全量视觉回归后执行）仍然待办，未在本阶段强行移除。
 - **测试与基线**：新增 `tests/test_w83_phase3_panels.py`（7 项静态守卫，含 flex 压缩、对比度与 `!important` 预算回归）；typecheck、ESLint、Vitest、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS` 全部通过；后端全量 **2096 passed / 2 skipped**（含 w46 `!important` 预算守卫）。
+
+### Phase 4 · 全站收口、旧层清理与 1.10.0 发布（`styles/14-polish.css` 最终层）
+- **最终收口层 `styles/14-polish.css`**（import 顺序最后，不新增任何 `!important`）：
+  - **全局细节**：`::selection` 与运行中呼吸点统一钴蓝（去掉旧暖棕 `#a67c3d`）；滚动条改为 10px 冷灰细条（Firefox `scrollbar-width` + WebKit 双实现）；全局 `:focus-visible` 钴蓝描边，输入框聚焦仍走 3px ring；`.kbd` 统一 20px 键帽；统计计数/耗时/进度统一 `tabular-nums`。
+  - **命令面板（⌘K）**：弹层去玻璃拟态改纯白 16px 圆角 + `shadow-pop`；选中项由蓝色底改中性浅灰底 + 细描边（图标白底，选中时钴蓝），修复浅色主题选中项描述文字 axe 对比度违规；页脚键帽统一；弹层动效改 `popIn` 160ms。
+  - **确认弹窗**：400px / 16px 圆角 / 细描边 / `shadow-pop`；危险按钮改为软红底 + 红字（深色主题对比度安全）；遮罩与设置/面板弹层一致（10px 背景模糊）。
+  - **Toast / 菜单 / 启动页**：Toast 改白底细线圆角卡 + 语义色图标片；`.menu` 统一细线 12px 圆角与 `popIn`；启动页去径向渐变与浮动，Logo 72px、标题 22px/600、进度条 2px 钴蓝。
+  - **弹层动效统一**：能力详情、新建伙伴、定时任务弹窗、记忆编辑、设置弹窗统一 160ms `popIn`；卡片 hover 过渡统一走 120ms `--ease`。
+  - **窄屏兜底**：≤720px 命令面板全宽留 10px 边距、页脚换行、页签副标题隐藏。
+- **旧 CSS 层退役进展（如实说明）**：
+  - 清理已确认失效的暖纸规则：删除 `10-paper.css` 金色选区（`rgba(201,165,92,.24)`）与暖棕 `.msg__live-dot`（改 `var(--accent)`）；删除 `05-views.css` 中已被 `09-workbench` 强制 `display:none` 的 `body::before/after` 暖色渐变死规则；`styles.css` 顶部注释明确 01–10 为历史兜底层、11–14 为累计覆盖层，不再向旧层追加规则。
+  - **未整体删除 01–10**：这些文件仍承载基础 reset、Markdown、各类浮层与未迁移组件的布局，且多条既有测试（w20/w48/w55/w56/w79 等）直接断言旧层内容；强行删除会引入大范围回归。当前策略是「冻结 + 新视觉全部由 11–14 覆盖」，整体移除旧层需单独做逐屏视觉回归与测试改写的专项，不在本次发布中冒险执行。
+- **无障碍**：命令面板、确认弹窗、文件浏览、启动页在 light/dark 下 axe 0 违规；连同 Phase 2/3 已审计的首页、对话（含审批展开）、工作台、8 个次级面板及弹层，全部审计面 axe 0 违规。
+- **测试与发布门禁**：新增 `tests/test_w84_phase4_polish.py`（5 项：层顺序与 `!important` 预算、命令面板选中态/动效、确认与 Toast、启动页/滚动条/选区、旧暖色规则退役）；全量 pytest **2101 passed / 2 skipped**、benchmark 门禁、typecheck、Vitest **25 文件 89 用例**、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS` 全部通过；版本同步至 **1.10.0** 并完成冻结侧车 + Tauri 应用打包安装（`scripts/release.sh --version 1.10.0`）。
 
 ## [1.9.0] - 2026-12-23
 ### 执行流重做：叙述 + 可折叠活动组 + 人话工具摘要 + 内联审批 + 调试折叠
