@@ -697,9 +697,51 @@ class NativeAgentRunner:
         tools = self._tool_schemas()
 
         async def _call() -> Any:
-            if hasattr(self.gateway, "complete"):
-                return await self.gateway.complete(messages, tools=tools)
-            return await self.gateway(messages, tools)
+            stream_fn = getattr(self.gateway, "complete_stream", None)
+            if stream_fn is None:
+                if hasattr(self.gateway, "complete"):
+                    return await self.gateway.complete(messages, tools=tools)
+                return await self.gateway(messages, tools)
+            pending: list[str] = []
+            last_flush = [-1.0]
+            emitted = {"any": False}
+
+            async def flush(force: bool = False) -> None:
+                if not pending:
+                    return
+                now = time.monotonic()
+                if not force and now - last_flush[0] < 0.12 and sum(len(p) for p in pending) < 36:
+                    return
+                delta = "".join(pending)
+                pending.clear()
+                last_flush[0] = now
+                if not delta:
+                    return
+                try:
+                    self.store.append_event(run_id, "answer.delta", {"delta": delta})
+                except Exception:  # noqa: BLE001
+                    logger.debug("failed to persist answer.delta", exc_info=True)
+                await self._emit("answer.delta", {"run_id": run_id, "delta": delta})
+
+            async def on_delta(text: str) -> None:
+                if not text:
+                    return
+                emitted["any"] = True
+                pending.append(text)
+                await flush(False)
+
+            try:
+                resp = await stream_fn(messages, tools=tools, on_delta=on_delta)
+                await flush(True)
+                return resp
+            except Exception:
+                await flush(True)
+                if not emitted["any"]:
+                    # 首 token 前失败：回退非流式路径（含备用模型链与既有重试）。
+                    if hasattr(self.gateway, "complete"):
+                        return await self.gateway.complete(messages, tools=tools)
+                    return await self.gateway(messages, tools)
+                raise
 
         self._model_attempts += 1
         timeout = float(self.policy.model_call_timeout or 0)

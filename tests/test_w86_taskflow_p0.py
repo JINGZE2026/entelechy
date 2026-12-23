@@ -14,7 +14,10 @@ def _read(path: Path) -> str:
 def test_pending_approvals_are_polled_globally_and_surfaced_everywhere():
     app = _read(SRC / "App.tsx")
     # 全局轮询，不再只在切换会话时刷新
-    assert "window.setInterval(() => { void refreshPendingApprovals(); }, 3000)" in app
+    assert "const timer = window.setInterval(() => {" in app
+    assert "void refreshPendingApprovals();" in app
+    assert "void refreshActiveRuns();" in app
+    assert "}, 3000);" in app
     assert 'document.addEventListener("visibilitychange", onVisible)' in app
     # 全局横幅（所有视图）+ 一键允许 / 去确认
     assert 'className="approval-banner"' in app

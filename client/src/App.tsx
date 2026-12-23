@@ -95,6 +95,7 @@ function Shell() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
+  const [activeRuns, setActiveRuns] = useState<api.ActiveRun[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const lastRunSeqRef = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -229,7 +230,10 @@ function Shell() {
   // backend can finish starting before the webview listener is registered.
   useEffect(() => {
     if (!api.isTauri()) {
+      // 浏览器/dev 模式没有 Tauri 的 backend-ready 事件：直接视为就绪，
+      // 否则轮询待确认/活动任务、权限与 checkpoint 等 effect 永远不会启动。
       setBooting(false);
+      setBackendReady(true);
       return;
     }
     let unsub: (() => void) | undefined;
@@ -331,21 +335,37 @@ function Shell() {
     }
   }, []);
 
+  const refreshActiveRuns = useCallback(async () => {
+    try {
+      const data = await api.getActiveRuns();
+      setActiveRuns(data.runs || []);
+    } catch (err) {
+      logIgnored("app", err);
+    }
+  }, []);
+
   useEffect(() => {
     if (!backendReady) return;
     void refreshPendingApprovals();
+    void refreshActiveRuns();
     // 只在切换会话时刷新待审批，会让"等待确认"长时间不可见；这里全局轮询（3s）+
-    // 窗口重新可见时立即刷新，保证任何视图都能及时看到等待确认提示。
-    const timer = window.setInterval(() => { void refreshPendingApprovals(); }, 3000);
+    // 窗口重新可见时立即刷新，保证任何视图都能及时看到等待确认/执行中状态。
+    const timer = window.setInterval(() => {
+      void refreshPendingApprovals();
+      void refreshActiveRuns();
+    }, 3000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refreshPendingApprovals();
+      if (document.visibilityState === "visible") {
+        void refreshPendingApprovals();
+        void refreshActiveRuns();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [backendReady, activeId, refreshPendingApprovals]);
+  }, [backendReady, activeId, refreshPendingApprovals, refreshActiveRuns]);
 
   const refreshCheckpoints = useCallback(async () => {
     try {
@@ -1606,6 +1626,10 @@ function Shell() {
             onSettings={() => setShowSettings(true)}
             pendingSessionIds={pendingApprovals
               .map((a) => a.session_id)
+              .filter((id): id is string => Boolean(id))}
+            runningSessionIds={activeRuns
+              .filter((r) => r.status === "running" || r.status === "queued")
+              .map((r) => r.session_id)
               .filter((id): id is string => Boolean(id))}
             theme={theme}
             onToggleTheme={toggleTheme}

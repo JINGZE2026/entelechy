@@ -4252,6 +4252,25 @@ def create_app():
         result["auto_execution_allowed"] = store.auto_execution_allowed(folder)
         return result
 
+    @app.get("/runs/active")
+    async def list_active_runs(limit: int = 50):
+        """List non-terminal runs so the desktop UI can show live task state in the sidebar."""
+        store = _get_or_create_run_store()
+        items: list[dict[str, Any]] = []
+        for status in ("running", "waiting_approval", "paused", "queued"):
+            for run in store.list_runs(status=status, limit=max(1, min(limit, 100))):
+                spec = run.get("spec") if isinstance(run.get("spec"), dict) else {}
+                items.append({
+                    "run_id": run.get("run_id"),
+                    "session_id": run.get("session_id"),
+                    "status": run.get("status"),
+                    "task": (spec or {}).get("task") or "",
+                    "created_at": run.get("created_at"),
+                    "updated_at": run.get("updated_at"),
+                })
+        items.sort(key=lambda x: float(x.get("updated_at") or 0), reverse=True)
+        return {"runs": items[: max(1, min(limit, 100))]}
+
     @app.get("/runs/{run_id}")
     async def get_run_detail(run_id: str):
         """Return canonical run state, invocations, approvals and transcript."""

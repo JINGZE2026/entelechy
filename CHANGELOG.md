@@ -2,6 +2,18 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.12.0] - 2026-12-24
+### P1 实时感（对标 Trae）：token 流式输出 · 工具实时计时 · 侧栏运行态
+- **后端 token 流式链路**：
+  - `AdapterModelGateway.complete_stream` 走 `adapter.chat(stream_react=True)`，逐 chunk 累积文本并通过 `on_delta` 实时回调；适配器不支持流式时自动回退 `complete`；空流（思考模型未产出）回退非流式路径以触发预算升级重试。
+  - `FallbackModelGateway.complete_stream` 支持主→备流式降级；首个 token 已输出后不再切备用模型，避免两段文本拼接。
+  - `NativeAgentRunner._model` 优先调用流式网关；增量文本按约 120ms / 36 字批量写入 `answer.delta` RunEvent（同时触发 `on_event`），避免每 token 一次 SQLite 写入；首个 token 前失败自动回退非流式路径，保留既有重试/超时/租约保护。
+  - `LegacyEventAdapter` 将 `answer.delta` 累积为累计 `answer` SSE；每轮 `model.response` 清空草稿缓冲，`run.succeeded` 以最终完整答案覆盖。前端既有 `answer` 处理与 `.caret` 直接生效：长回答逐字出现，不再等整轮结束才整段弹出。
+- **工具实时计时**：`ActivityStream` 为进行中的工具行新增 `RunningTimer`（按 action 时间戳每秒刷新「进行中 Ns」），配合既有 `msg__live` 当前动作行（「正在执行：生成演示文稿…」）与组头 spinner，长耗时步骤可见地"活着"。
+- **侧栏运行态**：后端新增 `GET /runs/active`（返回 running/waiting_approval/paused/queued；声明在 `/runs/{run_id}` 之前避免路由吞并）；前端 3s 轮询与待审批同频，侧栏会话项显示「执行中」脉冲徽标（有待确认时优先显示待确认）。顺带修复非 Tauri/浏览器模式下 `backendReady` 恒为 false 导致轮询 / 权限 / checkpoint 等 effect 不启动的问题。
+- **样式与无障碍**：新增最终层 `styles/16-realtime.css`（工具行计时、执行中徽标脉冲、流式 caret、活动区留白，无 `!important`）；Playwright mock 验证 light/dark 下侧栏执行中徽标与待确认横幅均正常且 axe 0 违规；`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS` 通过。
+- **测试**：新增 `tests/test_w87_p1_realtime.py`（6 项：流式 delta 转发与工具调用归一化、非流式回退、空流回退、备用链路不拼接、legacy 缓冲累积/重置、前后端接线守卫）；全量 pytest **2117 passed / 2 skipped**，Vitest 25 文件 89 用例、typecheck、ESLint、benchmark 门禁、vite build、`FINAL_PACKAGED_SMOKE_PASS` 通过。
+
 ## [1.11.0] - 2026-12-24
 ### P0 任务流与审批闭环（对标 Trae：让"等待确认"随时可见、一键推进）
 - **问题背景**：一次 12 页 PPT 任务耗时 97 分钟，其中约 88 分钟在等用户授权（第 1 次等 13 分钟、第 2 次等 60 分钟、第 5 次等 15 分钟），且 `make_pptx` 被重复调用/重复授权 5 次。根因：待审批只在切换会话时刷新、审批卡埋在长执行流底部、首页只显示“上次任务未完成 / 继续上次任务”误导状态、非阻塞校验提示仍诱导模型重试。

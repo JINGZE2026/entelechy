@@ -33,6 +33,8 @@ interface Props {
   onToggleTheme: () => void;
   /** 会话 id 列表：这些会话有等待用户确认的操作，侧栏高亮提示。 */
   pendingSessionIds?: string[];
+  /** 会话 id 列表：这些会话正在执行任务。 */
+  runningSessionIds?: string[];
 }
 
 export default function Sidebar({
@@ -53,6 +55,7 @@ export default function Sidebar({
   theme,
   onToggleTheme,
   pendingSessionIds = [],
+  runningSessionIds = [],
 }: Props) {
   useLocale();
   const [q, setQ] = useState("");
@@ -383,7 +386,7 @@ export default function Sidebar({
                   {items.map((s) => (
                     <div
                       key={s.id}
-                      className={`session ${s.id === activeId ? "active" : ""}${pinned.includes(s.id) ? " is-pinned" : ""}${pendingSessionIds.includes(s.id) ? " is-pending" : ""}`}
+                      className={`session ${s.id === activeId ? "active" : ""}${pinned.includes(s.id) ? " is-pinned" : ""}${pendingSessionIds.includes(s.id) ? " is-pending" : ""}${runningSessionIds.includes(s.id) ? " is-running" : ""}`}
                     >
                       <button type="button" className="session__open" onClick={() => onSelect(s.id)}>
                         <span className="session__dot" />
@@ -394,9 +397,14 @@ export default function Sidebar({
                           </span>
                           <span className="session__meta">
                             {tf("sidebar.session.meta", { count: s.message_count, time: fmtTime(s.updated_at) })}
-                            {pendingSessionIds.includes(s.id) && (
+                            {pendingSessionIds.includes(s.id) ? (
                               <span className="session__pending">{tr("sidebar.session.pending")}</span>
-                            )}
+                            ) : runningSessionIds.includes(s.id) ? (
+                              <span className="session__running">
+                                <span className="session__running-dot" aria-hidden="true" />
+                                {tr("sidebar.session.running")}
+                              </span>
+                            ) : null}
                           </span>
                         </span>
                       </button>

@@ -698,6 +698,18 @@ export interface RunControlResponse {
   session_id?: string;
 }
 
+export interface ActiveRun {
+  run_id: string;
+  session_id?: string;
+  status: string;
+  task?: string;
+  created_at?: number;
+  updated_at?: number;
+}
+
+/** Non-terminal runs (running / waiting_approval / paused / queued) for live sidebar status. */
+export const getActiveRuns = () => getJSON<{ runs: ActiveRun[] }>("/runs/active");
+
 /** Request canonical Run pause at the next safe commit point (same Run id). */
 export const pauseRun = (runId: string) =>
   postJSON<RunControlResponse>(`/runs/${encodeURIComponent(runId)}/pause`, {});

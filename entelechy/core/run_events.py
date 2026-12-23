@@ -146,6 +146,8 @@ class LegacyEventAdapter:
         if event_type == "run.resumed":
             return [out({"type": "phase", "phase": "executing", "detail": "继续执行任务"})]
         if event_type == "model.response":
+            # 新一轮模型调用开始：清空上一轮的流式草稿缓冲，后续 delta 从零累加。
+            self._answer_buffers[run_id] = ""
             if run_id not in self._real_phase_runs and int(payload.get("tool_call_count") or 0) > 0:
                 return [out({"type": "phase", "phase": "planning", "detail": "模型请求调用工具"})]
             return []

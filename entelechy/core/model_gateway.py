@@ -6,6 +6,7 @@ failures into one ``ModelCallError``.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -141,6 +142,18 @@ def normalize_response(resp: Any, *, attempt: int = 1) -> ModelResponse:
     raise ModelCallError(f"Unsupported model response type: {type(resp).__name__}")
 
 
+async def _emit_delta(on_delta: Any, text: str) -> None:
+    """Forward one streaming text delta to an optional sync/async callback."""
+    if not on_delta or not text:
+        return
+    try:
+        maybe = on_delta(text)
+        if asyncio.iscoroutine(maybe):
+            await maybe
+    except Exception:  # noqa: BLE001 - UI delta failures must never abort a run
+        pass
+
+
 class AdapterModelGateway:
     """Wrap an existing ``LLMAdapter`` as a minimal ModelGateway."""
 
@@ -238,6 +251,91 @@ class AdapterModelGateway:
         )
         raise ModelCallError(self.last_error, retryable=True, raw=last_normalized)
 
+    async def complete_stream(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        on_delta: Any | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        """Stream one completion, forwarding incremental text via ``on_delta``.
+
+        Uses ``adapter.chat(stream_react=True)`` so text tokens arrive live and
+        native tool calls are still delivered on the final chunk.  Falls back
+        to the non-streaming ``complete`` path when the adapter cannot stream
+        or produces an empty response (preserving thinking-model escalation).
+        """
+        self.calls += 1
+        self.attempts += 1
+        cfg = getattr(self.adapter, "cfg", None)
+        if temperature is None:
+            temperature = float(getattr(cfg, "temperature", 0.7))
+        if max_tokens is None:
+            max_tokens = int(getattr(cfg, "max_tokens", 4096) or 4096)
+        base_max = max(max_tokens, 8192) if _has_write_heavy_tool(tools) else max_tokens
+        try:
+            stream = await self.adapter.chat(
+                messages,
+                stream_react=True,
+                tools=tools,
+                temperature=temperature,
+                max_tokens=base_max,
+                **kwargs,
+            )
+        except TypeError:
+            # Adapter does not accept stream_react: degrade gracefully.
+            return await self.complete(
+                messages, tools=tools, temperature=temperature, max_tokens=max_tokens, **kwargs
+            )
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            retryable = isinstance(exc, (TimeoutError, ConnectionError))
+            raise ModelCallError(self.last_error, retryable=retryable, raw=exc) from exc
+
+        # Some adapters ignore stream_react and return a full response object.
+        if not hasattr(stream, "__aiter__"):
+            return normalize_response(stream, attempt=self.attempts)
+
+        content_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+        finish_reason: str | None = None
+        try:
+            async for chunk in stream:
+                text = getattr(chunk, "text", "") or ""
+                if text:
+                    content_parts.append(text)
+                    await _emit_delta(on_delta, text)
+                chunk_calls = getattr(chunk, "tool_calls", None)
+                if chunk_calls:
+                    tool_calls = [normalize_tool_call(item) for item in chunk_calls]
+                chunk_finish = getattr(chunk, "finish_reason", None)
+                if chunk_finish:
+                    finish_reason = chunk_finish
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            retryable = isinstance(exc, (TimeoutError, ConnectionError))
+            raise ModelCallError(self.last_error, retryable=retryable, raw=exc) from exc
+
+        content = "".join(content_parts)
+        normalized = ModelResponse(
+            content=content,
+            tool_calls=tool_calls,
+            usage={},
+            model=getattr(cfg, "model", None),
+            finish_reason=finish_reason,
+            attempt=self.attempts,
+            truncated=is_truncated(finish_reason),
+        )
+        if not normalized.tool_calls and not content.strip() and not normalized.truncated:
+            # 空响应：回到非流式路径触发思考模型的预算升级重试。
+            return await self.complete(
+                messages, tools=tools, temperature=temperature, max_tokens=max_tokens, **kwargs
+            )
+        return normalized
+
 
 def _as_gateway(obj: Any, name: str = "") -> Any:
     """Wrap an adapter as a gateway; pass through objects exposing complete()."""
@@ -322,6 +420,69 @@ class FallbackModelGateway:
             try:
                 resp = await self._call(gateway, messages, tools, kwargs)
                 normalized = normalize_response(resp)
+                normalized.fallback_from = self.primary_name
+                normalized.fallback_model = name
+                if normalized.model is None:
+                    normalized.model = name
+                self.fallback_count += 1
+                await self._notify({
+                    "from": self.primary_name,
+                    "to": name,
+                    "error": primary_error[:300],
+                })
+                return normalized
+            except Exception as exc:  # noqa: BLE001
+                last_error = f"{name}: {type(exc).__name__}: {exc}"
+                continue
+        raise ModelCallError(
+            f"主模型与备用模型均失败（{last_error}）",
+            retryable=True,
+        )
+
+    async def complete_stream(
+        self,
+        messages: list[Any],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        on_delta: Any | None = None,
+        **kwargs: Any,
+    ) -> ModelResponse:
+        """Streaming completion with the same primary → fallback chain.
+
+        一旦主模型已经输出过文本（``emitted.any``），不再切换备用模型，
+        否则两段文本会拼接成重复内容；此时直接抛出错误交由 Runner 收尾。
+        """
+        emitted = {"any": False}
+
+        async def tracked(text: str) -> None:
+            if text:
+                emitted["any"] = True
+            await _emit_delta(on_delta, text)
+
+        primary = self.primary
+        if not hasattr(primary, "complete_stream"):
+            return await self.complete(messages, tools=tools, **kwargs)
+        try:
+            return await primary.complete_stream(messages, tools=tools, on_delta=tracked, **kwargs)
+        except ModelCallError as exc:
+            if getattr(exc, "truncated", False) or emitted["any"]:
+                raise
+            primary_error = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # noqa: BLE001
+            if emitted["any"]:
+                raise
+            primary_error = f"{type(exc).__name__}: {exc}"
+        last_error = primary_error
+        for name, gateway in self.fallbacks:
+            try:
+                if hasattr(gateway, "complete_stream"):
+                    resp = await gateway.complete_stream(messages, tools=tools, on_delta=tracked, **kwargs)
+                    normalized = normalize_response(resp)
+                else:
+                    resp = await self._call(gateway, messages, tools, kwargs)
+                    normalized = normalize_response(resp)
+                    if normalized.content:
+                        await tracked(normalized.content)
                 normalized.fallback_from = self.primary_name
                 normalized.fallback_model = name
                 if normalized.model is None:

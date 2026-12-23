@@ -1,0 +1,42 @@
+/* =========================================================================
+   16 — P1 实时感（对标 Trae）
+   工具行进行中计时 · 侧栏执行中状态 · 流式输出 caret
+   ========================================================================= */
+
+/* ---------- A. 工具行实时计时 ---------- */
+html[data-theme][data-theme] .act-row__timer {
+  flex: 0 0 auto; margin-left: 2px; color: var(--text-3);
+  font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+html[data-theme][data-theme] .act-row--run .act-row__label { color: var(--text); }
+html[data-theme][data-theme] .act-row--run .act-spinner { color: var(--accent); }
+
+/* ---------- B. 侧栏执行中状态 ---------- */
+html[data-theme][data-theme] .session__running {
+  display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; margin-left: 6px;
+  border-radius: var(--radius-full); background: var(--surface-3); color: var(--text-2);
+  font-size: 12px; font-weight: 550; vertical-align: middle; white-space: nowrap;
+}
+html[data-theme][data-theme] .session__running-dot {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+  animation: sessionRunningPulse 1.4s ease-in-out infinite;
+}
+html[data-theme][data-theme] .session.is-running .session__dot { background: var(--accent); }
+@keyframes sessionRunningPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .35; transform: scale(.75); }
+}
+
+/* ---------- C. 流式输出 caret 与文本节奏 ---------- */
+html[data-theme][data-theme] .caret {
+  display: inline-block; width: 7px; height: 1.05em; margin-left: 3px; vertical-align: -2px;
+  border-radius: 1px; background: var(--accent); opacity: .85;
+  animation: caretBlink 1s steps(2, start) infinite;
+}
+@keyframes caretBlink { 0%, 49% { opacity: .85; } 50%, 100% { opacity: 0; } }
+html[data-theme][data-theme] .msg--assistant .md,
+html[data-theme][data-theme] .msg--assistant .answer { transition: color var(--t-fast) var(--ease); }
+
+/* 流式期间活动区底部留出呼吸空间，避免新文本顶动布局 */
+html[data-theme][data-theme] .activity { scroll-margin-bottom: 24px; }

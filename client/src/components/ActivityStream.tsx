@@ -92,6 +92,20 @@ function StatusGlyph({ status }: { status: ActivityRow["status"] }) {
   return null;
 }
 
+/** 工具行进行中计时：每秒刷新，让长耗时步骤有"还活着"的实时反馈。 */
+function RunningTimer({ since }: { since?: string }) {
+  const parsed = since ? Date.parse(since) : NaN;
+  const startRef = useRef<number>(Number.isFinite(parsed) ? parsed : Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - startRef.current) / 1000));
+  return <span className="act-row__timer">{tf("act.row.runningFor", { seconds })}</span>;
+}
+
 function RowDetail({
   row,
   onOpenBrowser,
@@ -176,6 +190,7 @@ function ActivityRowView({
       <span className="act-row__ic" aria-hidden="true"><Icon name={row.icon} size={13} /></span>
       <span className="act-row__label" title={row.label}>{row.label}</span>
       {row.meta && <span className="act-row__meta" title={row.meta}>{row.meta}</span>}
+      {row.status === "run" && <RunningTimer since={row.at} />}
       <span className={`act-row__status act-row__status--${row.status}`}>
         <StatusGlyph status={row.status} />
       </span>
