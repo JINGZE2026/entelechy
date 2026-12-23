@@ -23,7 +23,7 @@ from rich.text import Text
 
 from entelechy.config import AgentConfig, PROVIDER_PRESETS
 from entelechy import __version__
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.memory.episodic_store import EpisodicStore
 from entelechy.memory.session_manager import SessionManager
 from entelechy.memory.skill_memory import SkillMemory

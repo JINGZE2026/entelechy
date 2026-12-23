@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.core.executor import ExecutionResult, Executor
 from entelechy.evolution.scheduler import EvolutionScheduler, EvolutionReport
 from entelechy.harness import HarnessRegistry

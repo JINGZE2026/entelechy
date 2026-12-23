@@ -4,6 +4,7 @@ import * as api from "../api";
 import type { FsNode } from "../api";
 import DiffView from "./DiffView";
 import PanelShell from "./PanelShell";
+import { t, tf, useLocale } from "../i18n/strings";
 
 function fmtSize(n: number | null): string {
   if (n == null) return "";
@@ -61,6 +62,7 @@ function TreeNode({
 }
 
 export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () => void; rootPath?: string }) {
+  useLocale();
   const [tree, setTree] = useState<FsNode[] | null>(null);
   const [root, setRoot] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -151,7 +153,7 @@ export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () =>
 
   const doDelete = async () => {
     if (!selected) return;
-    if (!window.confirm(`确定删除 ${selected}？`)) return;
+    if (!window.confirm(tf("fb.confirmDelete", { path: selected }))) return;
     setLoading(true);
     try {
       await api.deleteFs(selected);
@@ -171,21 +173,21 @@ export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () =>
     <PanelShell
       className="fb-panel"
       leading={(
-        <button type="button" className="iconbtn" onClick={onClose} title="关闭">
+        <button type="button" className="iconbtn" onClick={onClose} title={t("fb.close")}>
           <Icon name="x" />
         </button>
       )}
       icon="folder"
-      title="项目浏览器"
-      subtitle={loading ? "加载中…" : (root || "未选择项目")}
+      title={t("fb.title")}
+      subtitle={loading ? t("fb.loading") : (root || t("fb.noProject"))}
       actions={(
         <div className="fb-head-ops">
-          <button type="button" className="chip" title="刷新" onClick={() => loadTree(root)}>
-            <Icon name="refresh" size={12} /> 刷新
+          <button type="button" className="chip" title={t("fb.refresh")} onClick={() => loadTree(root)}>
+            <Icon name="refresh" size={12} /> {t("fb.refresh")}
           </button>
           {selected && !file && (
-            <button type="button" className="chip" title="删除选中的目录/文件" onClick={doDelete}>
-              <Icon name="trash" size={12} /> 删除
+            <button type="button" className="chip" title={t("fb.deleteSelected")} onClick={doDelete}>
+              <Icon name="trash" size={12} /> {t("fb.delete")}
             </button>
           )}
         </div>
@@ -195,16 +197,16 @@ export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () =>
         <div className="fb-tree">
           {selected && file && (
             <div className="fb-tree-ops">
-              <button type="button" className="chip" title="删除当前文件" onClick={doDelete}>
-                <Icon name="trash" size={12} /> 删除
+              <button type="button" className="chip" title={t("fb.deleteCurrent")} onClick={doDelete}>
+                <Icon name="trash" size={12} /> {t("fb.delete")}
               </button>
             </div>
           )}
-          {loading && <div className="fb-loading">加载中…</div>}
+          {loading && <div className="fb-loading">{t("fb.loading")}</div>}
           {error && <div className="fb-error">{error}</div>}
           {!loading && !error && tree && tree.length === 0 && (
             <div className="fb-tree-empty">
-              {rootPath ? "当前项目还没有可浏览的文件" : "尚未选择项目文件夹"}
+              {rootPath ? t("fb.emptyFiles") : t("fb.noFolder")}
             </div>
           )}
           {tree?.map((n) => (
@@ -224,7 +226,7 @@ export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () =>
           {!file && (
             <div className="fb-empty">
               <Icon name="folder" size={28} />
-              <span>从左侧选择一个文件查看或编辑</span>
+              <span>{t("fb.pickFile")}</span>
             </div>
           )}
           {file && (
@@ -237,15 +239,15 @@ export default function FileBrowser({ onClose, rootPath = "" }: { onClose: () =>
                 <div className="fb-filebar-ops">
                   {!editing ? (
                     <button type="button" className="btn-sm" onClick={() => setEditing(true)}>
-                      <Icon name="code" size={12} /> 编辑
+                      <Icon name="code" size={12} /> {t("fb.edit")}
                     </button>
                   ) : (
                     <>
                       <button type="button" className="btn-sm primary" onClick={save} disabled={!dirty && !saved}>
-                        {saved ? "已保存 ✓" : "保存"}
+                        {saved ? t("fb.saved") : t("fb.save")}
                       </button>
                       <button type="button" className="btn-sm" onClick={() => { setDraft(file.content); setEditing(false); }}>
-                        取消
+                        {t("fb.cancel")}
                       </button>
                     </>
                   )}

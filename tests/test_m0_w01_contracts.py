@@ -134,17 +134,17 @@ class TestBaselineVersions:
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1]
-        expected = "1.6.0"
+        expected = "1.7.0"
         pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
         package_json = (root / "client" / "package.json").read_text(encoding="utf-8")
         tauri_conf = (root / "client" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
         cargo_toml = (root / "client" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
 
-        assert re.search(r'^version\s*=\s*"1\.6\.0"', pyproject, re.M)
-        assert re.search(r'"version"\s*:\s*"1\.6\.0"', package_json)
-        assert re.search(r'"version"\s*:\s*"1\.6\.0"', tauri_conf)
-        assert re.search(r'^version\s*=\s*"1\.6\.0"', cargo_toml, re.M)
-        assert expected == "1.6.0"
+        assert re.search(r'^version\s*=\s*"1\.7\.0"', pyproject, re.M)
+        assert re.search(r'"version"\s*:\s*"1\.7\.0"', package_json)
+        assert re.search(r'"version"\s*:\s*"1\.7\.0"', tauri_conf)
+        assert re.search(r'^version\s*=\s*"1\.7\.0"', cargo_toml, re.M)
+        assert expected == "1.7.0"
 
 
 class TestLearningFreeze:

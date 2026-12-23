@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import AsyncMock, patch
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.core.subagent import SubAgent, SubAgentResult
 from entelechy.memory.skill_memory import SkillMemory, SkillRecord
 from entelechy.models.llm_adapter import LLMResponse

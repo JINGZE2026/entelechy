@@ -5,6 +5,7 @@
 // Data comes from GET /evolution which reads the real EpisodicStore + SkillMemory.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { t, tf, useLocale } from "../i18n/strings";
 import * as api from "../api";
 import { useFocusTrap } from "../lib/focus";
 import type {
@@ -37,6 +38,7 @@ function StatCard({ label, value, tone }: { label: string; value: string; tone?:
 }
 
 export default function EvolutionPanel({ onClose }: Props) {
+  useLocale();
   const panelRef = useRef<HTMLDivElement>(null);
   useFocusTrap(panelRef);
   const [data, setData] = useState<EvolutionOverview | null>(null);
@@ -68,7 +70,7 @@ export default function EvolutionPanel({ onClose }: Props) {
   }, [memoryQuery, searchMemory]);
 
   const editMemory = useCallback(async (item: MemoryEpisode) => {
-    const next = window.prompt("编辑经验内容", item.response);
+    const next = window.prompt(t("evo.memory.editTitle"), item.response);
     if (next == null || !next.trim() || next === item.response) return;
     await api.updateMemoryEpisode(item.id, { response: next.trim() });
     await searchMemory(memoryQuery);
@@ -81,7 +83,7 @@ export default function EvolutionPanel({ onClose }: Props) {
       const d = await api.getEvolution();
       setData(d);
     } catch (e: any) {
-      setError(e?.message || "加载失败");
+      setError(e?.message || t("evo.error"));
     } finally {
       setLoading(false);
     }
@@ -103,6 +105,12 @@ export default function EvolutionPanel({ onClose }: Props) {
   const stats = data?.stats;
   const successRate =
     stats && stats.success_rate != null ? `${Math.round(stats.success_rate * 100)}%` : "—";
+  const tabLabel: Record<Tab, string> = {
+    episodes: t("evo.tab.episodes"),
+    reflections: t("evo.tab.reflections"),
+    skills: t("evo.tab.skills"),
+    memory: t("evo.tab.memory"),
+  };
 
   return (
     <div className="settings-overlay" onClick={onClose}>
@@ -111,20 +119,20 @@ export default function EvolutionPanel({ onClose }: Props) {
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label="自进化观测台"
+        aria-label={t("evo.aria")}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="settings-head">
           <div className="settings-title">
             <Icon name="brain" size={18} />
-            <span style={{ marginLeft: 8 }}>自进化观测台</span>
+            <span style={{ marginLeft: 8 }}>{t("evo.title")}</span>
             <span className="auto-count">{stats?.episodes ?? 0}</span>
           </div>
           <div className="auto-head-ops">
-            <button type="button" className="iconbtn" title="刷新" onClick={refresh}>
+            <button type="button" className="iconbtn" title={t("evo.refresh")} aria-label={t("evo.refresh")} onClick={refresh}>
               <Icon name="refresh" size={16} />
             </button>
-            <button type="button" className="btn-ghost" title="关闭" onClick={onClose}>
+            <button type="button" className="btn-ghost" title={t("evo.close")} aria-label={t("evo.close")} onClick={onClose}>
               <Icon name="x" size={16} />
             </button>
           </div>
@@ -133,39 +141,37 @@ export default function EvolutionPanel({ onClose }: Props) {
         {error && <div className="auto-error">{error}</div>}
 
         <div className="settings-scroll">
-          {loading && !data && <div className="muted">加载中…</div>}
+          {loading && !data && <div className="muted">{t("evo.loading")}</div>}
 
           {data && (
             <>
-              {/* Stat strip — the loop's vital signs */}
               <div className="evo-stats">
-                <StatCard label="经验条目" value={String(stats?.episodes ?? 0)} tone="ep" />
-                <StatCard label="反思记录" value={String(stats?.reflections ?? 0)} tone="rf" />
-                <StatCard label="技能结晶" value={String(stats?.skills ?? 0)} tone="sk" />
-                <StatCard label="成功率" value={successRate} tone="sr" />
+                <StatCard label={t("evo.stat.episodes")} value={String(stats?.episodes ?? 0)} tone="ep" />
+                <StatCard label={t("evo.stat.reflections")} value={String(stats?.reflections ?? 0)} tone="rf" />
+                <StatCard label={t("evo.stat.skills")} value={String(stats?.skills ?? 0)} tone="sk" />
+                <StatCard label={t("evo.stat.successRate")} value={successRate} tone="sr" />
               </div>
 
               <div className="evo-loop">
-                <span className="evo-loop__node">经验</span>
+                <span className="evo-loop__node">{t("evo.loop.episodes")}</span>
                 <Icon name="chevronRight" size={14} />
-                <span className="evo-loop__node">反思</span>
+                <span className="evo-loop__node">{t("evo.loop.reflections")}</span>
                 <Icon name="chevronRight" size={14} />
-                <span className="evo-loop__node">技能</span>
+                <span className="evo-loop__node">{t("evo.loop.skills")}</span>
               </div>
 
-              {/* Tabs */}
               <div className="seg evo-tabs">
-                {(["episodes", "reflections", "skills", "memory"] as Tab[]).map((t) => (
+                {(["episodes", "reflections", "skills", "memory"] as Tab[]).map((tabId) => (
                   <button type="button"
-                    key={t}
-                    className={tab === t ? "active" : ""}
-                    onClick={() => setTab(t)}
+                    key={tabId}
+                    className={tab === tabId ? "active" : ""}
+                    onClick={() => setTab(tabId)}
                   >
-                      {t === "episodes" ? "经验" : t === "reflections" ? "反思" : t === "skills" ? "技能" : "记忆"}
+                    {tabLabel[tabId]}
                     <span className="evo-tab-count">
-                      {t === "memory" ? memoryItems.length : t === "episodes"
+                      {tabId === "memory" ? memoryItems.length : tabId === "episodes"
                         ? stats?.episodes ?? 0
-                        : t === "reflections"
+                        : tabId === "reflections"
                         ? stats?.reflections ?? 0
                         : stats?.skills ?? 0}
                     </span>
@@ -173,39 +179,21 @@ export default function EvolutionPanel({ onClose }: Props) {
                 ))}
               </div>
 
-              {tab === "episodes" && (
-                <EpisodeList items={data.episodes} />
-              )}
-              {tab === "reflections" && (
-                <ReflectionList items={data.reflections} />
-              )}
-              {tab === "skills" && (
-                <SkillList items={data.skills} />
-              )}
+              {tab === "episodes" && <EpisodeList items={data.episodes} />}
+              {tab === "reflections" && <ReflectionList items={data.reflections} />}
+              {tab === "skills" && <SkillList items={data.skills} />}
               {tab === "memory" && (
                 <MemoryList query={memoryQuery} setQuery={setMemoryQuery} project={memoryProject} setProject={setMemoryProject} tag={memoryTag} setTag={setMemoryTag} semantic={semanticMemory} setSemantic={setSemanticMemory} items={memoryItems} loading={memoryLoading} onSearch={() => void searchMemory(memoryQuery)} onArchive={(id) => void archiveMemory(id)} onEdit={(item) => void editMemory(item)} />
               )}
 
               {data.episodes.length === 0 && tab === "episodes" && (
-                <EmptyHint
-                  icon="brain"
-                  title="还没有经验记录"
-                  hint="运行任意任务后，智能体会自动把成功/失败的执行过程沉淀为经验条目，这里即可见。"
-                />
+                <EmptyHint icon="brain" title={t("evo.empty.episodes.title")} hint={t("evo.empty.episodes.hint")} />
               )}
               {data.reflections.length === 0 && tab === "reflections" && (
-                <EmptyHint
-                  icon="sparkles"
-                  title="暂无反思记录"
-                  hint="当某次任务失败时，自进化引擎会生成失败点 / 根因 / 改进策略，并沉淀为反模式。"
-                />
+                <EmptyHint icon="sparkles" title={t("evo.empty.reflections.title")} hint={t("evo.empty.reflections.hint")} />
               )}
               {data.skills.length === 0 && tab === "skills" && (
-                <EmptyHint
-                  icon="puzzle"
-                  title="暂无技能结晶"
-                  hint="从高质量任务中提炼出的可复用技能（如 web_search）会出现在这里。"
-                />
+                <EmptyHint icon="puzzle" title={t("evo.empty.skills.title")} hint={t("evo.empty.skills.hint")} />
               )}
             </>
           )}
@@ -222,7 +210,7 @@ function EpisodeList({ items }: { items: EvolutionEpisode[] }) {
         <div key={ep.id} className="evo-card">
           <div className="evo-card__head">
             <span className={`evo-badge ${ep.success ? "ok" : "err"}`}>
-              {ep.success ? "成功" : "失败"}
+              {ep.success ? t("evo.episode.success") : t("evo.episode.failure")}
             </span>
             <span className="evo-card__id">#{ep.id}</span>
             <span className="evo-card__date">{fmtDate(ep.created_at)}</span>
@@ -241,14 +229,14 @@ function ReflectionList({ items }: { items: EvolutionReflection[] }) {
       {items.map((rf) => (
         <div key={rf.id} className="evo-card">
           <div className="evo-card__head">
-            <span className="evo-badge rf">反思</span>
+            <span className="evo-badge rf">{t("evo.reflection.badge")}</span>
             <span className="evo-card__id">#{rf.id}</span>
             {rf.linked_skill && <span className="evo-card__tag">↳ {rf.linked_skill}</span>}
             <span className="evo-card__date">{fmtDate(rf.created_at)}</span>
           </div>
-          <div className="evo-field"><span className="evo-field__k">失败点</span>{rf.failure_point}</div>
-          <div className="evo-field"><span className="evo-field__k">根因</span>{rf.root_cause}</div>
-          <div className="evo-field"><span className="evo-field__k">策略</span>{rf.strategy}</div>
+          <div className="evo-field"><span className="evo-field__k">{t("evo.reflection.failurePoint")}</span>{rf.failure_point}</div>
+          <div className="evo-field"><span className="evo-field__k">{t("evo.reflection.rootCause")}</span>{rf.root_cause}</div>
+          <div className="evo-field"><span className="evo-field__k">{t("evo.reflection.strategy")}</span>{rf.strategy}</div>
         </div>
       ))}
     </div>
@@ -261,16 +249,16 @@ function SkillList({ items }: { items: EvolutionSkill[] }) {
       {items.map((sk) => (
         <div key={sk.name} className="evo-card">
           <div className="evo-card__head">
-            <span className="evo-badge sk">技能</span>
+            <span className="evo-badge sk">{t("evo.skill.badge")}</span>
             <span className="evo-card__title">{sk.name}</span>
             <span className="evo-card__tag">v{sk.version}</span>
             <span className="evo-card__date">{sk.created_at}</span>
           </div>
           <div className="evo-card__a">{sk.summary}</div>
           <div className="evo-card__meta">
-            <span className="chip">使用 {sk.use_count} 次</span>
+            <span className="chip">{tf("evo.skill.uses", { count: String(sk.use_count) })}</span>
             <span className={`chip ${sk.success_rate >= 0.8 ? "ok" : sk.success_rate < 0.5 ? "err" : ""}`}>
-              成功率 {Math.round(sk.success_rate * 100)}%
+              {tf("evo.skill.successRate", { rate: String(Math.round(sk.success_rate * 100)) })}
             </span>
           </div>
         </div>
@@ -312,32 +300,34 @@ function MemoryList({
     <div className="memory-center">
       <div className="memory-center__search">
         <Icon name="search" size={14} />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onSearch(); }} placeholder="搜索经验、任务或回答" />
-        <button type="button" onClick={onSearch} disabled={loading}>{loading ? "检索中…" : "检索"}</button>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onSearch(); }} placeholder={t("evo.memory.searchPlaceholder")} />
+        <button type="button" onClick={onSearch} disabled={loading}>{loading ? t("evo.memory.searching") : t("evo.memory.search")}</button>
       </div>
       <div className="memory-center__filters">
-        <input value={project} onChange={(e) => setProject(e.target.value)} placeholder="项目筛选" />
-        <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="标签" />
-        <label><input type="checkbox" checked={semantic} onChange={(e) => setSemantic(e.target.checked)} /> 语义检索</label>
+        <input value={project} onChange={(e) => setProject(e.target.value)} placeholder={t("evo.memory.project")} />
+        <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder={t("evo.memory.tag")} />
+        <label><input type="checkbox" checked={semantic} onChange={(e) => setSemantic(e.target.checked)} /> {t("evo.memory.semantic")}</label>
       </div>
-      <div className="memory-center__hint">{semantic ? "混合语义 + FTS5 检索" : "FTS5 关键词检索"} · 支持项目与标签筛选</div>
+      <div className="memory-center__hint">
+        {semantic ? t("evo.memory.hint.semantic") : t("evo.memory.hint.fts")} · {t("evo.memory.hint.filters")}
+      </div>
       <div className="memory-center__list">
         {items.map((item) => (
           <article className="memory-card" key={item.id}>
             <div className="memory-card__head">
-              <span className={`evo-badge ${item.success ? "ok" : "err"}`}>{item.success ? "成功经验" : "失败经验"}</span>
+              <span className={`evo-badge ${item.success ? "ok" : "err"}`}>{item.success ? t("evo.memory.success") : t("evo.memory.failure")}</span>
               <span className="memory-card__id">#{item.id}</span>
               <span className="memory-card__date">{fmtDate(item.created_at)}</span>
-              <button className="memory-card__action" type="button" onClick={() => onEdit(item)} title="编辑经验">编辑</button>
-              <button className="memory-card__action" type="button" onClick={() => onArchive(item.id)} title="归档经验">归档</button>
+              <button className="memory-card__action" type="button" onClick={() => onEdit(item)} title={t("evo.memory.editTitle")}>{t("evo.memory.edit")}</button>
+              <button className="memory-card__action" type="button" onClick={() => onArchive(item.id)} title={t("evo.memory.archiveTitle")}>{t("evo.memory.archive")}</button>
             </div>
             <div className="memory-card__query">{item.query}</div>
             <div className="memory-card__tags"><span>{item.project || "default"}</span>{(item.tags || []).map((tag) => <span key={tag}>#{tag}</span>)}</div>
-            <div className="memory-card__response">{item.response || "（无回复内容）"}</div>
-            {item.score > 0 && <div className="memory-card__score">相关度 {item.score.toFixed(3)}</div>}
+            <div className="memory-card__response">{item.response || t("evo.memory.noResponse")}</div>
+            {item.score > 0 && <div className="memory-card__score">{tf("evo.memory.relevance", { score: item.score.toFixed(3) })}</div>}
           </article>
         ))}
-        {!items.length && !loading && <EmptyHint icon="db" title="暂无匹配记忆" hint="运行任务后，成功与失败经验会自动沉淀到这里。" />}
+        {!items.length && !loading && <EmptyHint icon="db" title={t("evo.memory.emptyTitle")} hint={t("evo.memory.emptyHint")} />}
       </div>
     </div>
   );

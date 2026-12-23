@@ -114,7 +114,7 @@ class TestPanelFamilyUnification:
         assert "extra?: ReactNode;" in shell
         assert "{extra}" in shell
         for name, marker in (
-            ("FileBrowser.tsx", 'title="项目浏览器"'),
+            ("FileBrowser.tsx", 'title={t("fb.title")}'),
             ("CodePanel.tsx", 'title="代码工作台"'),
             ("GatewayPanel.tsx", 'title="消息网关"'),
         ):
@@ -122,6 +122,8 @@ class TestPanelFamilyUnification:
             assert 'from "./PanelShell"' in src, name
             assert "<PanelShell" in src and "</PanelShell>" in src, name
             assert marker in src, name
+        strings = _read(SRC / "i18n" / "strings.ts")
+        assert '"fb.title": "项目浏览器"' in strings
 
     def test_settings_uses_unified_header_icon_and_tokens(self):
         settings = _read(SRC / "components" / "SettingsPanel.tsx")

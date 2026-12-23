@@ -150,7 +150,7 @@ class TestAgentBenchmarks:
     @pytest.mark.asyncio
     async def test_agent_init(self, benchmark, config):
         """Benchmark agent initialization."""
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         result = benchmark(ReActAgent, config)
         await result.close()
     

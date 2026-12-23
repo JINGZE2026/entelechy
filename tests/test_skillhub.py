@@ -175,7 +175,7 @@ class TestSkillRecommender:
 class TestAgentIntegration:
     @pytest.mark.asyncio
     async def test_agent_has_recommend_method(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         config.llm.api_key = "test-key"
@@ -186,7 +186,7 @@ class TestAgentIntegration:
 
     @pytest.mark.asyncio
     async def test_recommend_returns_string(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         config.llm.api_key = "test-key"

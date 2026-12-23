@@ -1,4 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { tf } from "../i18n/strings";
+import { windowTurns } from "../lib/turnWindow";
 import type { BackgroundTask, BackgroundTaskEvent, SessionItem, Step, Turn } from "../types";
 import { Icon } from "../lib/icons";
 import { Markdown } from "../lib/markdown";
@@ -545,6 +547,11 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
   })();
   const sessionTitleText = (sessionTitle || "").trim() || "新工作任务";
   const [scene, setScene] = useState<string>("全部");
+  const [visibleLimit, setVisibleLimit] = useState(60);
+  const { visible: visibleTurns, hidden: hiddenTurns } = useMemo(
+    () => windowTurns(turns, visibleLimit),
+    [turns, visibleLimit],
+  );
   const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -990,20 +997,31 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
               )}
             </div>
           ) : (
-            turns.map((t) => (
-              <Message
-                key={t.id}
-                turn={t}
-                bgTasks={bgTasks}
-                onCancelBgTask={onCancelBgTask}
-                onPauseBgTask={onPauseBgTask}
-                onResumeBgTask={onResumeBgTask}
-                onRetryBgTask={onRetryBgTask}
-                onApprovePermission={onApprovePermission}
-                onOpenBrowser={onOpenBrowser}
-                onOpenArtifacts={onOpenArtifacts}
-              />
-            ))
+            <>
+              {hiddenTurns > 0 && (
+                <button
+                  type="button"
+                  className="load-earlier"
+                  onClick={() => setVisibleLimit((n) => n + 60)}
+                >
+                  {tf("chat.loadEarlier", { count: String(hiddenTurns) })}
+                </button>
+              )}
+              {visibleTurns.map((t) => (
+                <Message
+                  key={t.id}
+                  turn={t}
+                  bgTasks={bgTasks}
+                  onCancelBgTask={onCancelBgTask}
+                  onPauseBgTask={onPauseBgTask}
+                  onResumeBgTask={onResumeBgTask}
+                  onRetryBgTask={onRetryBgTask}
+                  onApprovePermission={onApprovePermission}
+                  onOpenBrowser={onOpenBrowser}
+                  onOpenArtifacts={onOpenArtifacts}
+                />
+              ))}
+            </>
           )}
         </div>
         {showJump && (

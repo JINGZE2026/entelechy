@@ -642,7 +642,7 @@ class ContainerAgent:
     async def _process_task_message(self, message: dict) -> dict:
         """Execute one task through a fresh ReActAgent and return a bridge result."""
         from entelechy.config import AgentConfig
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         content = str(message.get("content", ""))
         role_context = ", ".join(self.info.roles) or "general specialist"
@@ -841,7 +841,7 @@ outbox_path = config.get("outbox_path", "")
 async def process_message(message: dict) -> dict:
     """Process an incoming task through the real ReActAgent loop."""
     from entelechy.config import AgentConfig
-    from entelechy.core.agent import ReActAgent
+    from entelechy.legacy.agent import ReActAgent
 
     content = str(message.get("content", ""))
     roles = ", ".join(config.get("roles", [])) or "general specialist"

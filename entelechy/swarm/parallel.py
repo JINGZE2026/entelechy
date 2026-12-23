@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
 from entelechy.generated import get_generated_dir
 from entelechy.models.llm_adapter import Message, create_adapter
 
@@ -110,7 +109,6 @@ class ParallelSwarm:
         scratch = self.run_dir / role["name"]
         scratch.mkdir(parents=True, exist_ok=True)
         (scratch / ".entelechy_runtime").mkdir(parents=True, exist_ok=True)
-        agent = None
         # Each worker receives the scratch directory as its actual runtime
         # workspace, so file tools and permissions cannot escape into siblings.
         try:
@@ -122,7 +120,19 @@ class ParallelSwarm:
             })
         except AttributeError:
             worker_config = self.config.copy(update={"workspace": str(scratch.resolve())})
-        agent = ReActAgent(worker_config)
+        # P2-8: run each role on the native kernel (no legacy ReActAgent).
+        from entelechy.core.kernel import build_kernel_services, create_runner
+        from entelechy.core.run_store import RunStore
+        from entelechy.core.runner import AgentRuntimePolicy
+        from entelechy.core.session_runtime import build_native_runtime
+
+        session_id = f"swarm-{role['name']}-{uuid.uuid4().hex[:6]}"
+        runtime = build_native_runtime(
+            worker_config,
+            session_id=session_id,
+            folder=str(scratch.resolve()),
+            permission_mode="suggest",
+        )
         prompt = (
             f"{role['system']}\n\n"
             f"## 任务背景\n同一任务「{task}」正由多个智能体并行处理不同侧面。\n\n"
@@ -131,7 +141,20 @@ class ParallelSwarm:
             f"如需写中间文件，请保存到：{scratch}\n"
         )
         try:
-            res = await agent.run(prompt)
+            store = RunStore(worker_config.memory.db_path)
+            services = build_kernel_services(
+                store=store,
+                gateway=runtime.llm,
+                executor=runtime.executor,
+                sandbox=getattr(runtime, "sandbox", None),
+            )
+            runner = create_runner(
+                services,
+                policy=AgentRuntimePolicy.from_config(worker_config),
+                worker_id=session_id,
+                context={"workspace": str(scratch.resolve()), "session_id": session_id},
+            )
+            res = await runner.run(prompt, session_id=session_id)
             answer = getattr(res, "answer", str(res))
             if not isinstance(answer, str):
                 answer = json.dumps(answer, ensure_ascii=False, default=str)
@@ -144,9 +167,10 @@ class ParallelSwarm:
                              error=str(exc), elapsed=round(time.time() - t0, 2),
                              artifacts=self._collect_artifacts(scratch))
         finally:
-            if agent is not None:
+            close = getattr(getattr(runtime, "llm", None), "close", None)
+            if callable(close):
                 try:
-                    await agent.close()
+                    await close()
                 except Exception:
                     pass
 

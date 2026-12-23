@@ -34,13 +34,13 @@ def _configure_matplotlib_cache() -> None:
 
 _configure_matplotlib_cache()
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 __author__ = "丝路新途团队"
 __description__ = "Entelechy - The Self-Evolving AI Agent"
 
 # Core exports
 from entelechy.config import AgentConfig, LLMConfig, MemoryConfig, EvolutionConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.core.result import AgentResult
 from entelechy.models.llm_adapter import LLMAdapter, Message, LLMResponse
 

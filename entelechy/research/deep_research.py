@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
 from entelechy.generated import get_generated_dir
 from entelechy.models.llm_adapter import Message, create_adapter
 from entelechy.tools.web_search import web_search

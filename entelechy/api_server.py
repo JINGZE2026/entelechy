@@ -34,7 +34,6 @@ from entelechy.artifacts import (
 )
 from entelechy.config import AgentConfig, PROVIDER_PRESETS, get_config_dir, get_data_paths
 from entelechy.daemon import daemon_status, install as install_daemon, uninstall as uninstall_daemon
-from entelechy.core.agent import ReActAgent
 from entelechy.memory.session_manager import SessionManager
 from entelechy.memory.skill_memory import SkillMemory
 from entelechy.memory.memory_manager import MemoryManager
@@ -264,7 +263,7 @@ def _persist_trace_history() -> None:
         logger.warning("Unable to persist trace history", exc_info=True)
 
 
-def _record_trace(session_id: str, agent: ReActAgent) -> dict[str, Any]:
+def _record_trace(session_id: str, agent: Any) -> dict[str, Any]:
     """Store a bounded, UI-friendly execution summary for the session."""
     trace = agent.tracer.to_dict()
     spans = trace.get("spans", [])
@@ -300,7 +299,7 @@ def _record_trace(session_id: str, agent: ReActAgent) -> dict[str, Any]:
     return summary
 
 
-async def _schedule_session_summary(session_id: str, agent: ReActAgent) -> None:
+async def _schedule_session_summary(session_id: str, agent: Any) -> None:
     """Fire-and-forget claude-mem-style session summary (SessionEnd hook).
 
     Runs in a background task so it never blocks the response. Uses its own
@@ -787,13 +786,15 @@ async def _automation_agent_factory(prompt: str):
 
 
 async def _background_agent_factory():
-    """Legacy factory for background tasks (observation period, see W16).
+    """P2-8: background tasks now run on the native kernel.
 
-    Background tasks stream events via ``agent.run_stream`` and persist
-    checkpoints against legacy agent internals; migrating them to the native
-    runner's event stream is scheduled after the desktop/chat/task cutover.
+    ``NativeBackgroundAgent`` translates native runner events into the legacy
+    JSON-line stream consumed by ``BackgroundTaskManager`` while keeping
+    RunStore event sourcing and checkpoint-compatible state.
     """
-    return ReActAgent(_api_state["config"], memory=MemoryManager())
+    from entelechy.core.session_runtime import NativeBackgroundAgent
+
+    return NativeBackgroundAgent(_api_state["config"])
 
 
 async def _automation_on_run(auto: "Automation", record):
@@ -862,7 +863,7 @@ def _session_history_messages(
     ]
 
 
-def _sync_agent_history(agent: ReActAgent, session_id: str, *, mode: str = "chat", limit: int = 20) -> list:
+def _sync_agent_history(agent: Any, session_id: str, *, mode: str = "chat", limit: int = 20) -> list:
     """Rebuild an agent's in-memory conversation history from persisted turns.
 
     The DB (legacy + canonical) is the single source of truth, so switching
@@ -873,49 +874,6 @@ def _sync_agent_history(agent: ReActAgent, session_id: str, *, mode: str = "chat
     agent._conversation_history = history
     agent._last_history_mode = mode
     return history
-
-
-def _get_agent_for_session(session_id: str, folder: str = "") -> ReActAgent:
-    """Get or create a dedicated Agent for the given session."""
-    config: AgentConfig = _api_state["config"]
-    agents: dict = _api_state["agents"]
-    if session_id not in agents:
-        agent = ReActAgent(config, memory=MemoryManager())
-        agent.session_id = session_id
-        from entelechy.core.permissions import PermissionMode
-        try:
-            agent.permissions.set_mode(PermissionMode(_api_state.get("permission_mode", "suggest")))
-        except ValueError:
-            pass
-        # IDE source-folder parity: jail this session's file tools to the
-        # caller-provided folder (Codex ``--folder`` semantics). Stored on the
-        # agent instance so shared config.workspace is never mutated.
-        if folder:
-            resolved_folder = str(Path(folder).expanduser().resolve())
-            agent.session_workspace = resolved_folder
-            # Keep the permission manager's write jail aligned with the
-            # session folder instead of the sidecar's process cwd.
-            permissions = getattr(agent, "permissions", None)
-            if permissions is not None:
-                permissions.workspace = resolved_folder
-        # CRITICAL: restore persisted conversation history when creating the agent.
-        # The agent's in-memory `_conversation_history` starts empty. Without this,
-        # any session whose agent was not resident in this process (e.g. after the
-        # sidecar restarted, or a new process picked up an existing session) would
-        # lose ALL prior multi-turn context -- making the agent "forget" earlier
-        # turns even though they are stored in the DB. Loading them here keeps
-        # continuity across restarts and cache evictions.
-        try:
-            history = _session_history_messages(session_id, limit=20)
-            if history:
-                agent._conversation_history = history
-                agent._last_history_mode = "react"
-                logger.info("Restored %d history messages for session %s", len(history), session_id)
-        except Exception as exc:
-            logger.warning("Failed to restore history for session %s: %s", session_id, exc)
-        agents[session_id] = agent
-        logger.info("Created new Agent instance for session %s", session_id)
-    return agents[session_id]
 
 
 def _get_native_runtime(session_id: str, folder: str = ""):
@@ -938,7 +896,7 @@ def _get_native_runtime(session_id: str, folder: str = ""):
     return runtime
 
 
-def _enable_auto_confirm(agent: ReActAgent) -> None:
+def _enable_auto_confirm(agent: Any) -> None:
     """Enable per-agent FULL_AUTO for a single already-approved desktop/IDE task.
 
     This must never mutate shared ``ToolSpec.requires_confirm`` flags: those
@@ -4410,96 +4368,14 @@ def create_app():
         except RunNotFoundError:
             raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
 
-    @app.get("/runs/{run_id}/inspector")
-    async def run_inspector_endpoint(
-        run_id: str,
-        include_messages: bool = True,
-        max_result_chars: int = 400,
-        include_schema: bool = False,
-    ):
-        """P1-7: trace inspector — per-turn prompt / tools / duration / schema view."""
-        from entelechy.core.trace_inspector import build_run_inspector
+    from entelechy.api.observability import register_observability_routes
 
-        store = _require_run_store()
-        if store.get_run(run_id) is None:
-            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
-        tools_schema = None
-        if include_schema:
-            cached = _api_state.get("_schema_snapshot")
-            if cached is None:
-                try:
-                    from entelechy.tools import register_builtin_tools
-                    from entelechy.tools.registry import ToolRegistry
-
-                    cfg = _api_state.get("config") or AgentConfig.load_default()
-                    registry = ToolRegistry(cfg.tools)
-                    register_builtin_tools(registry)
-                    cached = registry.to_openai_functions()
-                except Exception:  # noqa: BLE001
-                    cached = []
-                _api_state["_schema_snapshot"] = cached
-            tools_schema = cached
-        try:
-            return build_run_inspector(
-                store, run_id,
-                include_messages=include_messages,
-                max_result_chars=max(50, int(max_result_chars)),
-                tools_schema=tools_schema,
-            )
-        except KeyError:
-            raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
-
-    @app.get("/benchmarks/scorecards")
-    async def benchmark_scorecards_endpoint():
-        """P1-7: benchmark scorecard observability center."""
-        from entelechy.core.trace_inspector import load_scorecards
-
-        return load_scorecards()
-
-    @app.get("/plugins")
-    async def list_plugins_endpoint():
-        """P1-5: discovered local plugins with compatibility status."""
-        from entelechy.core.plugin_system import PluginManager
-
-        manager = PluginManager()
-        return {"plugins_dir": str(manager.plugins_dir), "plugins": manager.discover()}
-
-    @app.post("/plugins/install")
-    async def install_plugin_endpoint(request: Request):
-        """P1-5: install a local plugin directory (manifest + engines check)."""
-        from entelechy.core.plugin_system import PluginError, PluginManager
-
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        body = body if isinstance(body, dict) else {}
-        source = str(body.get("path") or "").strip()
-        if not source:
-            raise HTTPException(status_code=422, detail="path is required")
-        try:
-            return PluginManager().install_from_directory(source, replace=bool(body.get("replace")))
-        except PluginError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
-    @app.post("/skills/curate")
-    async def curate_skills_endpoint(request: Request):
-        """P1-6: archive stale/low-success skills (reversible, respects pinned)."""
-        from entelechy.core.skill_curator import curate_skills
-
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        body = body if isinstance(body, dict) else {}
-        cfg = _api_state.get("config") or AgentConfig.load_default()
-        skill_dir = str(body.get("skill_dir") or cfg.evolution.skill_dir)
-        return curate_skills(
-            skill_dir,
-            archive_unused_days=int(body.get("archive_unused_days") or 30),
-            min_success_rate=body.get("min_success_rate"),
-            dry_run=bool(body.get("dry_run", False)),
-        )
+    register_observability_routes(
+        app,
+        state=_api_state,
+        require_run_store=_require_run_store,
+        get_run_store=_get_or_create_run_store,
+    )
 
     @app.get("/goals")
     async def list_goals_endpoint(
@@ -4667,68 +4543,6 @@ def create_app():
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-
-    @app.get("/checkpoint")
-    async def list_checkpoints():
-        """List all available agent state checkpoints."""
-        from entelechy.core.checkpoint import CheckpointManager
-        import tempfile
-        checkpoint_dir = tempfile.gettempdir() + "/entelechy_checkpoints"
-        mgr = CheckpointManager(checkpoint_dir=checkpoint_dir)
-        return [cp.to_dict() for cp in mgr.list()]
-
-    @app.post("/checkpoint/save")
-    async def save_checkpoint(session_id: str = "", label: str | None = None):
-        """Save current agent state as a checkpoint."""
-        from entelechy.core.checkpoint import CheckpointManager
-        import tempfile
-        checkpoint_dir = tempfile.gettempdir() + "/entelechy_checkpoints"
-
-        async with _api_state["agents_lock"]:
-            agent = _get_agent_for_session(session_id) if session_id else None
-
-        if agent is None:
-            agents: dict = _api_state["agents"]
-            if not agents:
-                return {"error": "No active agent sessions to checkpoint"}
-            session_id = next(iter(agents))
-            agent = agents[session_id]
-
-        mgr = CheckpointManager(checkpoint_dir=checkpoint_dir)
-        checkpoint_id = await mgr.save(agent, session_id=session_id, label=label)
-        return {"checkpoint_id": checkpoint_id, "session_id": session_id}
-
-    @app.post("/checkpoint/restore")
-    async def restore_checkpoint(req: CheckpointRestoreRequest):
-        """Restore a persisted agent checkpoint into its interactive session."""
-        from entelechy.core.checkpoint import CheckpointManager
-        import tempfile
-
-        if Path(req.checkpoint_id).name != req.checkpoint_id:
-            raise HTTPException(status_code=400, detail="Invalid checkpoint id")
-        mgr = CheckpointManager(checkpoint_dir=tempfile.gettempdir() + "/entelechy_checkpoints")
-        info = mgr.get_info(req.checkpoint_id)
-        if info is None:
-            raise HTTPException(status_code=404, detail="Checkpoint not found")
-        session_id = req.session_id or str(info.get("session_id") or "")
-        if not session_id:
-            raise HTTPException(status_code=400, detail="Checkpoint has no session")
-
-        async with _api_state["agents_lock"]:
-            agent = _get_agent_for_session(session_id)
-        if not await mgr.restore(agent, req.checkpoint_id):
-            raise HTTPException(status_code=400, detail="Checkpoint restore failed")
-        return {"ok": True, "checkpoint_id": req.checkpoint_id, "session_id": session_id}
-
-    @app.get("/trace")
-    async def get_last_trace():
-        """Get the trace from the most recent agent execution."""
-        agents: dict = _api_state["agents"]
-        if not agents:
-            return {"error": "No active sessions"}
-        # Get trace from the most recently used agent
-        agent = next(reversed(agents.values()))
-        return agent.tracer.to_dict()
 
     @app.get("/trace/history")
     async def get_trace_history(limit: int = 30):
@@ -5389,11 +5203,12 @@ def create_app():
         item = claimed["item"]
         session_id = str((payload or {}).get("session_id") or f"remote-{item['id']}")
         try:
-            async with _api_state["agents_lock"]:
-                agent = _get_agent_for_session(session_id)
-            result = await agent.run(item["task"])
+            from entelechy.core.session_runtime import run_native_task_once
+
+            result = await run_native_task_once(
+                _api_state["config"], task=item["task"], session_id=session_id,
+            )
             answer = str(getattr(result, "answer", result))
-            _record_trace(session_id, agent)
             completed = _remote().complete(str(item_id), token, result=answer)
             return {"ok": True, "task_id": item_id, "session_id": session_id, "answer": answer, "item": completed.get("item")}
         except Exception as exc:  # noqa: BLE001

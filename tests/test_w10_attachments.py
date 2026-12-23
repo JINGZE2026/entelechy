@@ -497,7 +497,7 @@ class _FakeAgentLLM:
 class TestAgentMemoryBoundary:
     @pytest.mark.asyncio
     async def test_chat_stream_injects_attachments_into_model_only(self, tmp_path):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         cfg = AgentConfig()
         cfg.memory.db_path = str(tmp_path / "memory.db")
@@ -525,7 +525,7 @@ class TestAgentMemoryBoundary:
 
     @pytest.mark.asyncio
     async def test_run_with_tools_keeps_episode_query_and_history_clean(self, tmp_path):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         cfg = AgentConfig()
         cfg.memory.db_path = str(tmp_path / "memory.db")

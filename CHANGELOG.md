@@ -2,6 +2,28 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.7.0] - 2026-12-23
+### 平台化收敛（P2）：legacy 隔离与主链路收敛 + 评测回归门禁 + 工具 schema 校验 + API 拆分 + 前端 i18n/会话窗口
+- **P2-8 legacy 收敛（`entelechy/legacy/agent.py`、`core/session_runtime.py`、`api_server.py`、`swarm/parallel.py`、`research/deep_research.py`）**：
+  - 删除 `entelechy/core/agent.py`（3,456 行），原 legacy `ReActAgent` 实现迁至独立兼容层 `entelechy/legacy/agent.py`（`entelechy/legacy/__init__.py` 导出），仓库与测试全部引用改为 `entelechy.legacy.agent`；`entelechy/__init__.py` 保留公开导出兼容。
+  - 后台任务切原生内核：新增 `NativeBackgroundAgent`（`run_native_task_once` 同模块）：在 `NativeAgentRunner` 上运行，把 `run.phase`/`tool.started`/`tool.completed`/`run.plan_*`/`run.quality_report` 翻译为 `BackgroundTaskManager` 消费的 legacy JSON 行（phase/action/observation/plan/quality/answer/error），并暴露 `CheckpointManager` 所需的会话/缓存状态属性；`api_server._background_agent_factory` 改为返回该适配器，不再实例化 legacy `ReActAgent`。
+  - API 端点切原生：`POST /remote/execute` 改用 `run_native_task_once`；`GET /trace` 返回最新原生 run 的 inspector（无 run 时回退 trace_history）；`GET/POST /checkpoint`、`/checkpoint/save`、`/checkpoint/restore` 改用 RunStore 原生 checkpoint（列表/标记/按 seq fork 恢复）；删除 `_get_agent_for_session` 与 api_server 对 legacy agent 的模块级导入。
+  - `ParallelSwarm._run_one` 改用原生内核（独立 scratch 工作区 + 独立 RunStore + `AgentRuntimePolicy`），`/swarm/retry` 的 manifest 重试继续可用；`research/deep_research.py` 移除未使用的 legacy 导入。
+  - 剩余 legacy 边界（如实说明）：交互式 CLI `main.py`、`core/subagent.py`、`core/container_agent.py`、`core/agent_pool.py`、`web_ui.py` 仍引用隔离的 `entelechy.legacy.agent`（非桌面/API 主链路）；后续 CLI 迁移完成后可整体移除 legacy 包。
+- **P2-9 评测回归门禁（`benchmarks/eval_gate.py`、`scripts/release.sh`）**：
+  - 新增记分卡完整性校验（meta.label、overall∈[0,1]、tasks 非空且 id 唯一、任务分∈[0,1]）与版本间回归对比：默认取版本序最后两张记分卡，overall 降幅 >0.05 失败、单任务降幅 >0.2 失败、候选缺失基线任务失败；支持显式 `--baseline/--candidate`、`--min-overall`、`--json`，退出码 0/1。
+  - `release.sh` 在 pytest 之后新增「Benchmark scorecard regression gate」步骤，实机发布前强制校验；当前仓库记分卡校验 `EVAL_GATE_PASS baseline=1.2.0 candidate=1.3.0 count=4`（overall +0.127）。
+- **P2-10 技术债与体验（`entelechy/tools/schema_validation.py`、`entelechy/api/observability.py`、前端）**：
+  - 工具参数 schema 校验：新增轻量 JSON Schema 子集校验（type/required/properties/enum/items/additionalProperties/minLength/maxLength/minimum/maximum，正确区分 bool 与 int），在 `Executor._execute_checked` 中于权限/审批/执行之前校验并返回可恢复的明确错误；不引入新依赖。
+  - api_server 拆分：新增 `entelechy/api/observability.py`（`register_observability_routes`），承接 `/runs/{id}/inspector`、`/benchmarks/scorecards`、`/plugins`、`/plugins/install`、`/skills/curate`、`/checkpoint*`、`/trace` 共 9 个端点；`api_server.py` 6,134→5,949 行（-185），`create_app` 通过路由注册函数挂载。
+  - 前端 i18n 剩余面板：`TaskCenterPanel`、`EvolutionPanel`、`FileBrowser` 全量迁移 `strings.ts`（新增 `tasks.*`/`evo.*`/`fb.*` 中英键，`useLocale` 驱动、`localeTag` 格式化时间、任务状态/动作/空态/提示/记忆检索等全部走 key）。
+  - 会话窗口渲染：`ChatPanel` 对超长会话按 60 条窗口渲染（仅渲染最新窗口，隐藏数 >0 时显示「加载更早消息」按钮，每次 +60），新增纯函数 `client/src/lib/turnWindow.ts` 与 `turnWindow.test.ts` 3 项。
+- **测试**：新增 `tests/test_w76_eval_gate.py` 5 项（仓库记分卡加载与门禁通过、结构非法拒绝、overall/任务回归与缺失任务、显式文件与 min_overall、CLI JSON 与退出码）、`tests/test_w77_schema_validation.py` 3 项（类型/必填/枚举/嵌套/边界与格式化截断、Executor 在执行前拒绝非法参数且不调用 handler）、`tests/test_w78_legacy_convergence.py` 4 项（core/agent.py 已移除且生产模块无 legacy 导入、NativeBackgroundAgent 事件流、`run_native_task_once` 走原生 RunStore、原生 checkpoint/trace API）；`tests/test_vscode_integration.py` 的 folder 语义测试改验证 `_get_native_runtime`；后端全量 **2056 passed / 2 skipped**（2058 collected）。
+- **前端门禁**：Vitest **18 文件 66 用例**、typecheck、ESLint 0/0、vite build、`A11Y_AUDIT_PASS`、`A11Y_AXE_PASS`（三界面 0 违规）、`VISUAL_BASELINE_PASS`（diff 0.0001）。
+- **验证说明**：本批为平台化收敛与门禁/技术债，未改动模型策略，未重跑五基准（引用 `benchmarks/scorecards/v1.3.0.json`，overall 0.927）；`eval_gate` 已对现有 4 张记分卡执行回归校验并写入 release 流水线。未伪造基准数字。
+- **已知边界（如实说明）**：i18n 仍剩余 `AutomationsPanel`/`SkillsPanel`/`CodePanel`/`GatewayPanel` 四个大面板（本批完成 TaskCenter/Evolution/FileBrowser）；会话窗口为定长切片窗口而非可变高度虚拟列表；`api_server.py` 仍保留大量 legacy 路由未拆；legacy `main.py` CLI 与容器/子代理兼容类仍依赖 `entelechy.legacy.agent`。
+- **发布**：`scripts/release.sh --version 1.7.0` 成功（FINAL_PACKAGED_SMOKE_PASS、RELEASE_OK），App/后端/VSIX 均 1.7.0；`/health` 返回 degraded/needs_setup（本机 provider=kimi 无密钥，属配置态；database healthy）。
+
 ## [1.6.0] - 2026-12-23
 ### 能力纵深（P1）：原生子代理/后台作业/共享任务板 + 插件与协议边界 + 记忆自进化接线 + 轨迹检查器/开发者面板
 - **P1-4 子代理与后台任务（`entelechy/core/native_subagent.py`、`native_jobs.py`、`task_board.py`、`tools/__init__.py`、`tools/profiles.py`）**：

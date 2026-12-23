@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from entelechy.config import AgentConfig
 from entelechy.core.result import AgentResult
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.core.executor import ExecutionResult, Executor
 from entelechy.core.planner import PlanResult, Planner
 from entelechy.models.llm_adapter import LLMAdapter, LLMResponse

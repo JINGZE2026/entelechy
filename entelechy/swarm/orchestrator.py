@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass, field
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.models.llm_adapter import LLMAdapter, Message, create_adapter
 
 logger = logging.getLogger(__name__)

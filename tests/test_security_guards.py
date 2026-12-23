@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 
 
 class TestGuardInputNormalization:
@@ -329,7 +329,7 @@ class TestFileToolsPathProtection:
         from entelechy.tools.file_tools import _resolve_path
         import pytest
         with pytest.raises(PermissionError):
-            _resolve_path("entelechy/core/agent.py")
+            _resolve_path("entelechy/legacy/agent.py")
 
     def test_read_sensitive_paths_blocked(self):
         """Reading sensitive system paths should be blocked."""

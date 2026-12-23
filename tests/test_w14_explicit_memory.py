@@ -90,7 +90,7 @@ class TestExplicitMemoryStore:
     @pytest.mark.asyncio
     async def test_default_agent_reads_explicit_memory_not_legacy_five_layers(self, tmp_path):
         from entelechy.config import AgentConfig
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         store = ExplicitMemoryStore(tmp_path / "memory.db")
         store.add("preference", "部署主题使用蓝色主题", project="proj-a")

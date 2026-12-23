@@ -246,6 +246,23 @@ class Executor:
     ) -> ExecutionResult:
         """Enforce hard harness, policy and registry confirmation exactly once, then execute."""
         preflight = self.classify_call(tool_name, arguments, context)
+        if preflight["allowed"]:
+            # P2-10: schema validation runs before permission/approval/execution.
+            try:
+                spec = self.registry.get(tool_name)
+                from entelechy.tools.schema_validation import (
+                    format_validation_errors,
+                    validate_arguments,
+                )
+
+                schema_errors = validate_arguments(getattr(spec, "parameters", None), arguments)
+                if schema_errors:
+                    return ExecutionResult(
+                        False, None, tool_name,
+                        format_validation_errors(tool_name, schema_errors),
+                    )
+            except KeyError:
+                pass
         if not preflight["allowed"]:
             if preflight["source"] == "hard_harness":
                 error = f"Hard harness denied ({preflight['code']}): {preflight['reason']}"

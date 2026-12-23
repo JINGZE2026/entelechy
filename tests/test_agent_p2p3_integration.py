@@ -53,11 +53,11 @@ class TestP2P3Imports:
         assert OtelConfig is not None
 
     def test_agent_p2_flag(self):
-        from entelechy.core.agent import _P2_CONTAINER
+        from entelechy.legacy.agent import _P2_CONTAINER
         assert isinstance(_P2_CONTAINER, bool)
 
     def test_agent_p3_flag(self):
-        from entelechy.core.agent import _P3_OTEL
+        from entelechy.legacy.agent import _P3_OTEL
         assert isinstance(_P3_OTEL, bool)
 
 
@@ -113,19 +113,19 @@ class TestAgentP2P3Init:
     """Verify agent initializes P2/P3 modules correctly."""
 
     def test_agent_has_otel_manager_attr(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         cfg = _make_config()
         agent = ReActAgent(cfg)
         assert hasattr(agent, "otel_manager")
 
     def test_agent_has_container_pool_attr(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         cfg = _make_config()
         agent = ReActAgent(cfg)
         assert hasattr(agent, "container_pool")
 
     def test_otel_manager_initialized_when_available(self):
-        from entelechy.core.agent import ReActAgent, _P3_OTEL
+        from entelechy.legacy.agent import ReActAgent, _P3_OTEL
         cfg = _make_config(otel_enabled=True)
         agent = ReActAgent(cfg)
         if _P3_OTEL:
@@ -134,7 +134,7 @@ class TestAgentP2P3Init:
             assert agent.otel_manager is None
 
     def test_container_pool_initialized_when_available(self):
-        from entelechy.core.agent import ReActAgent, _P2_CONTAINER
+        from entelechy.legacy.agent import ReActAgent, _P2_CONTAINER
         cfg = _make_config()
         agent = ReActAgent(cfg)
         if _P2_CONTAINER:
@@ -143,7 +143,7 @@ class TestAgentP2P3Init:
             assert agent.container_pool is None
 
     def test_otel_disabled_produces_none_or_disabled(self):
-        from entelechy.core.agent import ReActAgent, _P3_OTEL
+        from entelechy.legacy.agent import ReActAgent, _P3_OTEL
         cfg = _make_config(otel_enabled=False)
         agent = ReActAgent(cfg)
         if _P3_OTEL and agent.otel_manager is not None:
@@ -151,7 +151,7 @@ class TestAgentP2P3Init:
             assert agent.otel_manager.config.enabled is False
 
     def test_container_pool_with_thread_isolation(self):
-        from entelechy.core.agent import ReActAgent, _P2_CONTAINER
+        from entelechy.legacy.agent import ReActAgent, _P2_CONTAINER
         if not _P2_CONTAINER:
             pytest.skip("P2 container_agent not available")
         cfg = _make_config(container_isolation_level="thread")
@@ -269,7 +269,7 @@ class TestAgentRunWithOtel:
 
     @pytest.mark.asyncio
     async def test_run_records_otel_metrics(self):
-        from entelechy.core.agent import ReActAgent, _P3_OTEL
+        from entelechy.legacy.agent import ReActAgent, _P3_OTEL
         if not _P3_OTEL:
             pytest.skip("P3 OtelManager not available")
         cfg = _make_config(otel_enabled=True)
@@ -286,7 +286,7 @@ class TestAgentRunWithOtel:
 
     @pytest.mark.asyncio
     async def test_close_cleans_up_otel_and_container(self):
-        from entelechy.core.agent import ReActAgent, _P2_CONTAINER, _P3_OTEL
+        from entelechy.legacy.agent import ReActAgent, _P2_CONTAINER, _P3_OTEL
         cfg = _make_config()
         agent = ReActAgent(cfg)
         # close() should not crash even with P2/P3 modules
@@ -298,7 +298,7 @@ class TestAgentRunWithOtel:
 
     def test_agent_init_p2_p3_no_crash_without_llm(self):
         """Verify agent init with P2/P3 doesn't crash even without real LLM."""
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         cfg = _make_config()
         # Should not raise
         agent = ReActAgent(cfg)
@@ -316,7 +316,7 @@ class TestGracefulDegradation:
 
     def test_bad_isolation_level_falls_back(self):
         """Invalid isolation level should not crash agent init."""
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         # Pydantic will validate the field, so use a valid one
         cfg = _make_config(container_isolation_level="thread")
         agent = ReActAgent(cfg)

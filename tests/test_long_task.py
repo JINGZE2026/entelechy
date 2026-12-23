@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.core.executor import ExecutionResult
 from entelechy.core.permissions import PermissionManager, PermissionMode
 from entelechy.core.planner import PlanResult

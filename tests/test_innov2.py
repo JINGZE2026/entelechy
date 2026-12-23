@@ -7,7 +7,7 @@ import pytest
 
 from entelechy.config import AgentConfig
 from entelechy.core.result import AgentResult
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.evolution.anti_pattern import AntiPatternLibrary
 from entelechy.evolution.reflection_engine import ReflectionEngine
 from entelechy.memory.episodic_store import EpisodicStore

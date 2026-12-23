@@ -10,7 +10,7 @@ from entelechy.config import AgentConfig
 from entelechy.tools.registry import ToolRegistry, ToolSpec
 
 if TYPE_CHECKING:
-    from entelechy.core.agent import ReActAgent
+    from entelechy.legacy.agent import ReActAgent
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class SubAgent:
                 logger.warning("Tool '%s' not found in parent registry, skipping", tool_name)
 
         # Create internal ReActAgent with restricted registry (delayed import to avoid circular dep)
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         sub_config = copy.copy(config)
         sub_config.max_react_iterations = max_iterations

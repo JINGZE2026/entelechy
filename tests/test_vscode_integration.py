@@ -35,7 +35,7 @@ class TestEnableAutoConfirm:
     @pytest.mark.asyncio
     async def test_flips_mode_and_keeps_shared_confirm_flags(self):
         from entelechy.api_server import _enable_auto_confirm
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         agent = ReActAgent(_make_config())
         try:
@@ -55,12 +55,25 @@ class TestEnableAutoConfirm:
         finally:
             await agent.close()
 
-    def test_folder_sets_session_workspace(self):
-        from entelechy.api_server import _get_agent_for_session
-        from entelechy.core.agent import ReActAgent
+    def test_folder_sets_session_workspace(self, monkeypatch, tmp_path):
+        from types import SimpleNamespace
 
-        # _get_agent_for_session 依赖 _api_state，需要 app 上下文；这里直接验证
-        # agent.session_workspace 语义（由 _get_agent_for_session 赋值）。
-        agent = object.__new__(ReActAgent)
-        agent.session_workspace = "/tmp/folder-test"
-        assert agent.session_workspace == "/tmp/folder-test"
+        from entelechy import api_server
+        from entelechy.config import AgentConfig
+        from entelechy.core import session_runtime
+
+        # P2-8: legacy _get_agent_for_session removed; native runtime carries
+        # the per-session folder workspace (Codex --folder semantics).
+        captured = {}
+
+        def _fake_build(config, *, session_id, folder="", permission_mode=None):
+            captured["session_id"] = session_id
+            captured["folder"] = folder
+            return SimpleNamespace(session_id=session_id, session_workspace=str(tmp_path))
+
+        monkeypatch.setattr(session_runtime, "build_native_runtime", _fake_build)
+        monkeypatch.setitem(api_server._api_state, "config", AgentConfig())
+        monkeypatch.setitem(api_server._api_state, "native_runtimes", {})
+        runtime = api_server._get_native_runtime("sess-folder", folder=str(tmp_path))
+        assert runtime.session_workspace == str(tmp_path)
+        assert captured == {"session_id": "sess-folder", "folder": str(tmp_path)}

@@ -101,7 +101,7 @@ class TestToolMetadataAndProfiles:
             reg.to_openai_functions(profile="bogus")
 
     def test_agent_helper_uses_core_profile(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
 
         reg = _registry()
         agent = object.__new__(ReActAgent)

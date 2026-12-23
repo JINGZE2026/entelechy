@@ -11,7 +11,7 @@ import json
 import pytest
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.models.llm_adapter import Message
 from entelechy.models.model_router import ModelProfile, ModelRouter, TaskType
 

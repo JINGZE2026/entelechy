@@ -378,7 +378,7 @@ class TestTokenBudget:
 
 class TestToolCache:
     def test_cache_key_deterministic(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)
@@ -388,7 +388,7 @@ class TestToolCache:
         assert key1 == key2
 
     def test_cache_key_differs_for_different_args(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)
@@ -398,7 +398,7 @@ class TestToolCache:
         assert key1 != key2
 
     def test_cache_set_and_get(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)
@@ -409,7 +409,7 @@ class TestToolCache:
         assert cached["results"] == ["a", "b"]
 
     def test_cache_miss(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)
@@ -418,7 +418,7 @@ class TestToolCache:
         assert cached is None
 
     def test_cache_expiry(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)
@@ -430,7 +430,7 @@ class TestToolCache:
         assert cached is None  # Expired
 
     def test_cache_eviction(self):
-        from entelechy.core.agent import ReActAgent
+        from entelechy.legacy.agent import ReActAgent
         from entelechy.config import AgentConfig
         config = AgentConfig()
         agent = ReActAgent(config)

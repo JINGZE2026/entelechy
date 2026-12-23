@@ -7,7 +7,7 @@ import platform
 import pytest
 
 from entelechy.config import AgentConfig
-from entelechy.core.agent import ReActAgent
+from entelechy.legacy.agent import ReActAgent
 from entelechy.tools import computer_use as cu
 from entelechy.tools.computer_use import (
     _parse_hotkey,

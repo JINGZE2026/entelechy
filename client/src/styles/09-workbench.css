@@ -2000,3 +2000,12 @@ html[data-theme] .trace-task__status--failed { color: var(--err, #d94f4f); }
   html[data-theme] .trace-panel__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   html[data-theme] .trace-panel__toolbar { flex-wrap: wrap; }
 }
+
+/* P2-10: bounded transcript window — load earlier messages */
+html[data-theme] .load-earlier {
+  display: block; margin: 10px auto 14px; padding: 7px 14px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-0); color: var(--text-2);
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+html[data-theme] .load-earlier:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
