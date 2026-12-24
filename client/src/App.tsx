@@ -96,6 +96,8 @@ function Shell() {
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
   const [activeRuns, setActiveRuns] = useState<api.ActiveRun[]>([]);
+  // 运行中继续输入的消息队列：当前任务结束后按顺序自动发送（Trae 式排队）。
+  const [queuedTasks, setQueuedTasks] = useState<string[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const lastRunSeqRef = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -1274,10 +1276,17 @@ function Shell() {
 
   const send = useCallback(
     async (text: string, fileIds?: string[], opts?: { skipUserTurn?: boolean }) => {
-      if (busy || !text.trim()) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
       if (needsSetup) {
         toast(tr("chat.noKeyToast"), "info");
         setShowSettings(true);
+        return;
+      }
+      if (busy) {
+        // 运行中继续输入：进入队列，当前任务结束后自动发送。
+        setQueuedTasks((prev) => [...prev, trimmed]);
+        toast(tf("chat.queuedToast", { count: queuedTasks.length + 1 }), "info");
         return;
       }
       // `/bg <task>` dispatches a background sub-agent and keeps chatting.
@@ -1344,8 +1353,20 @@ function Shell() {
         void refreshPendingApprovals();
       }
     },
-    [busy, needsSetup, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runBackgroundTask, toast]
+    [busy, queuedTasks.length, needsSetup, activeId, activeProject, activeProjectFolder, mode, patchLast, enqueueStreamEvent, flushStreamEvents, refreshSessions, refreshCheckpoints, refreshStatus, refreshPendingApprovals, planResearchOutline, runBackgroundTask, toast]
   );
+
+  const cancelQueuedTask = useCallback((index: number) => {
+    setQueuedTasks((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  // 当前任务结束（busy=false）后，自动发送队列中下一条消息。
+  useEffect(() => {
+    if (busy || !backendReady || queuedTasks.length === 0) return;
+    const [next, ...rest] = queuedTasks;
+    setQueuedTasks(rest);
+    void send(next);
+  }, [busy, backendReady, queuedTasks, send]);
 
   const retryLast = useCallback(() => {
     if (busy) return;
@@ -1424,6 +1445,9 @@ function Shell() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         newSession();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setShowSettings(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1436,6 +1460,8 @@ function Shell() {
       { id: "theme", name: tr("app.cmd.theme.name"), desc: theme === "dark" ? tr("app.cmd.theme.toLight") : tr("app.cmd.theme.toDark"), icon: theme === "dark" ? "sun" : "moon", run: () => { toggleTheme(); setPaletteOpen(false); } },
       { id: "mode", name: mode === "task" ? tr("app.cmd.mode.toChat") : tr("app.cmd.mode.toTask"), desc: tr("app.cmd.mode.desc"), icon: "sliders", run: () => { setMode((m) => (m === "task" ? "chat" : "task")); setPaletteOpen(false); } },
       { id: "reconnect", name: tr("app.cmd.reconnect.name"), icon: "refresh", run: () => { checkConn(); refreshStatus(); toast(tr("app.toast.reconnected"), "info"); setPaletteOpen(false); } },
+      { id: "sidebar", name: tr("app.cmd.sidebar.name"), desc: tr("app.cmd.sidebar.desc"), icon: "panelLeft", key: "⌘B", run: () => { toggleSidebar(); setPaletteOpen(false); } },
+      { id: "inspector", name: tr("app.cmd.inspector.name"), desc: tr("app.cmd.inspector.desc"), icon: "panelRight", key: "⌘⇧B", run: () => { toggleInspector(); setPaletteOpen(false); } },
       // Every capability is reachable from the rail; the palette mirrors them
       // so keyboard-first users get the same set without hunting through menus.
       ...railItems.map((it) => ({
@@ -1445,9 +1471,9 @@ function Shell() {
         icon: it.icon,
         run: () => { setView(it.id); setPaletteOpen(false); },
       })),
-      { id: "settings", name: tr("app.cmd.settings.name"), icon: "settings", run: () => { setShowSettings(true); setPaletteOpen(false); } },
+      { id: "settings", name: tr("app.cmd.settings.name"), icon: "settings", key: "⌘,", run: () => { setShowSettings(true); setPaletteOpen(false); } },
     ],
-    [theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, railItems]
+    [theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, toggleSidebar, toggleInspector, railItems]
   );
 
   const activeRail = railItems.find((r) => r.id === view);
@@ -1637,6 +1663,15 @@ function Shell() {
         )}
 
         <main className="main">
+          {conn === "offline" && (
+            <div className="offline-banner" role="alert">
+              <span className="offline-banner__ic" aria-hidden="true"><Icon name="alert" size={15} /></span>
+              <span className="offline-banner__text">{tr("app.offline.title")}</span>
+              <button type="button" className="btn offline-banner__retry" onClick={() => { checkConn(); refreshStatus(); }}>
+                {tr("app.offline.retry")}
+              </button>
+            </div>
+          )}
           {pendingApprovals.length > 0 && (
             <div className="approval-banner" role="alert" aria-live="assertive">
               <span className="approval-banner__ic" aria-hidden="true"><Icon name="shield" size={15} /></span>
@@ -1685,6 +1720,8 @@ function Shell() {
               mode={mode}
               onModeChange={setMode}
               onSend={send}
+              queuedTasks={queuedTasks}
+              onCancelQueued={cancelQueuedTask}
               onStop={stop}
               needsSetup={needsSetup}
               setupDismissed={setupDismissed}

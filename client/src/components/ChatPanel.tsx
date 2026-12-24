@@ -27,6 +27,9 @@ interface Props {
   mode: "task" | "chat";
   onModeChange: (m: "task" | "chat") => void;
   onSend: (text: string, fileIds?: string[]) => void;
+  /** 运行中已排队、等待自动发送的后续消息。 */
+  queuedTasks?: string[];
+  onCancelQueued?: (index: number) => void;
   onStop: () => void;
   canPauseRun?: boolean;
   runPaused?: boolean;
@@ -470,7 +473,7 @@ const Message = memo(function Message({
   );
 });
 
-export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest, recentSessions = [], onOpenSession }: Props) {
+export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, queuedTasks = [], onCancelQueued, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest, recentSessions = [], onOpenSession }: Props) {
   const greeting = (() => {
     const h = new Date().getHours();
     if (h < 12) return t("chat.greeting.morning");
@@ -734,7 +737,14 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
   };
 
   const submit = () => {
-    if ((!text.trim() && attachments.length === 0) || busy) return;
+    if (busy) {
+      // 运行中继续输入：只排队文本，当前任务结束后由 App 自动发送。
+      if (!text.trim()) return;
+      onSend(text.trim());
+      setText("");
+      return;
+    }
+    if (!text.trim() && attachments.length === 0) return;
     const fileIds = attachments.map((file) => file.fileId).filter((v): v is string => !!v);
     // Fallback only for files that failed to upload; uploaded files are parsed by
     // the backend (W10) and must not be duplicated into the prompt.
@@ -1100,7 +1110,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={onKey}
                 onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
-                placeholder={previewPrompt ? `示例指令：${previewPrompt}` : "发消息或创建任务... / 使用技能 @ 添加资料"}
+                placeholder={busy ? t("chat.queuePlaceholder") : previewPrompt ? `示例指令：${previewPrompt}` : "发消息或创建任务... / 使用技能 @ 添加资料"}
                 rows={1}
               />
               <button type="button"
@@ -1114,6 +1124,11 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
               </button>
               {busy ? (
                 <>
+                  {text.trim() && (
+                    <button type="button" className="composer__send composer__queue" onClick={submit} title={t("chat.queueTitle")} aria-label={t("chat.queueTitle")}>
+                      <Icon name="send" size={16} />
+                    </button>
+                  )}
                   {canPauseRun && onPauseRun && (
                     <button className="composer__stop composer__pause" type="button" onClick={onPauseRun} title="暂停任务（安全提交点生效）">
                       <Icon name="pause" size={14} />
@@ -1133,6 +1148,27 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, onS
                 </button>
               )}
             </div>
+            {queuedTasks.length > 0 && (
+              <div className="composer__queued" role="status">
+                <span className="composer__queued-label">{tf("chat.queued", { count: queuedTasks.length })}</span>
+                <div className="composer__queued-list">
+                  {queuedTasks.map((q, i) => (
+                    <span className="composer__queued-item" key={`${i}-${q.slice(0, 16)}`}>
+                      <span className="composer__queued-text" title={q}>{q}</span>
+                      <button
+                        type="button"
+                        className="composer__queued-x"
+                        onClick={() => onCancelQueued?.(i)}
+                        title={t("chat.queueCancel")}
+                        aria-label={t("chat.queueCancel")}
+                      >
+                        <Icon name="x" size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="composer__toolbar" aria-label="任务上下文">
               {/* 项目选择 */}
               <div className="composer__chip-wrap">
