@@ -14,11 +14,22 @@ const SEARCH_TURN = makeTurn({
   ],
 });
 
+const MULTI_TURN = makeTurn({
+  steps: [
+    { kind: "action", tool: "web_search", args: { query: "新疆财经大学 2025 招生简章" }, phase: "executing" },
+    { kind: "observation", text: JSON.stringify({ results: [{ title: "招生简章" }] }), phase: "executing" },
+    { kind: "action", tool: "web_search", args: { query: "新疆财经大学 专业目录" }, phase: "executing" },
+    { kind: "observation", text: JSON.stringify({ results: [{ title: "专业目录" }] }), phase: "executing" },
+    { kind: "action", tool: "web_search", args: { query: "新疆财经大学 录取分数线" }, phase: "executing" },
+    { kind: "observation", text: JSON.stringify({ results: [{ title: "分数线" }] }), phase: "executing" },
+  ],
+});
+
 describe("ActivityStream", () => {
   it("shows one quiet humanized line per step and hides raw args/results until expanded", () => {
     render(<ActivityStream turn={SEARCH_TURN} streaming />);
-    expect(screen.getByText("检索资料")).toBeInTheDocument();
-    expect(screen.getByText("1/1")).toBeInTheDocument();
+    // Trae 式简洁：≤2 步的简单动作不再套一层组头
+    expect(screen.queryByText("检索资料")).not.toBeInTheDocument();
     expect(screen.getByText("搜索「新疆财经大学 2025 招生简章」")).toBeInTheDocument();
     expect(screen.getByText("参考 2 篇资料")).toBeInTheDocument();
 
@@ -32,8 +43,8 @@ describe("ActivityStream", () => {
     expect(screen.queryByText("参数")).not.toBeInTheDocument();
   });
 
-  it("collapses whole phase groups from the header", () => {
-    render(<ActivityStream turn={SEARCH_TURN} streaming />);
+  it("collapses whole phase groups from the header for 3+ steps", () => {
+    render(<ActivityStream turn={MULTI_TURN} streaming />);
     expect(screen.getByText("搜索「新疆财经大学 2025 招生简章」")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /检索资料/ }));
     expect(screen.queryByText("搜索「新疆财经大学 2025 招生简章」")).not.toBeInTheDocument();
@@ -54,7 +65,8 @@ describe("ActivityStream", () => {
       authorizations: [auth],
     });
     render(<ActivityStream turn={turn} streaming={false} onApprove={onApprove} />);
-    expect(screen.getByText("等待确认")).toBeInTheDocument();
+    // 审批组不再套多余组头，直接展示审批卡
+    expect(screen.queryByText("等待确认")).not.toBeInTheDocument();
     expect(screen.getAllByText("等待你确认").length).toBeGreaterThan(0);
     expect(screen.getByText("读取网页 www.xjufe.edu.cn/xbzs.htm")).toBeInTheDocument();
     expect(screen.getByText(/将访问外部网站 www.xjufe.edu.cn/)).toBeInTheDocument();

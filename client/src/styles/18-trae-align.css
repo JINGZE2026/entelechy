@@ -1,0 +1,63 @@
+/* =========================================================================
+   18 — 对标 Trae 收口：紧凑顶部 · 聊天比例 · Composer 收敛 · 审批/过程简洁
+   ========================================================================= */
+
+/* ---------- A. 顶部区域：44px 单行，弱化项目/目标副行 ---------- */
+html[data-theme][data-theme] .chat__head {
+  height: 44px; min-height: 44px; padding: 0 12px 0 14px; gap: 8px;
+}
+html[data-theme][data-theme] .chat__workspace-icon { width: 26px; height: 26px; border-radius: var(--radius-sm); }
+html[data-theme][data-theme] .chat__workspace-name,
+html[data-theme][data-theme] .chat__workspace-divider { display: none; }
+html[data-theme][data-theme] .chat__crumb { font-size: 13.5px; gap: 0; }
+html[data-theme][data-theme] .chat__title { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-theme][data-theme] .chat__sub { display: none; }
+html[data-theme][data-theme] .chat__head .seg { height: 26px; }
+html[data-theme][data-theme] .chat__head .seg button { height: 22px; padding: 0 9px; font-size: 12px; }
+html[data-theme][data-theme] .chat__panel-toggle { width: 28px; height: 28px; }
+
+/* ---------- B. 聊天/成果台比例 ---------- */
+html[data-theme][data-theme] .messages__inner { padding-top: 18px; gap: 18px; }
+html[data-theme][data-theme] .composer__box { max-width: var(--measure); }
+@media (max-width: 1180px) {
+  html[data-theme][data-theme] .inspector { max-width: 330px; }
+}
+@media (max-width: 1040px) {
+  html[data-theme][data-theme] .inspector { max-width: 300px; }
+}
+
+/* ---------- C. Composer 收敛：更矮的上下文 chip，保留项目/权限/更多/模型 ---------- */
+html[data-theme][data-theme] .composer__inner { padding: 9px 11px 7px 12px; }
+html[data-theme][data-theme] .composer__row textarea { font-size: 14.5px; }
+html[data-theme][data-theme] .composer__toolbar { gap: 4px; padding-top: 6px; }
+html[data-theme][data-theme] .composer__toolbar .composer__chip {
+  height: 26px; padding: 0 7px; gap: 4px; font-size: 12px; border-color: transparent; background: transparent;
+}
+html[data-theme][data-theme] .composer__toolbar .composer__chip:hover { background: var(--surface-2); color: var(--text); }
+html[data-theme][data-theme] .composer__toolbar .composer__chip--model { background: transparent; border-color: transparent; }
+html[data-theme][data-theme] .composer__menu { min-width: 240px; max-height: 360px; overflow: auto; }
+html[data-theme][data-theme] .composer__keys { opacity: .75; }
+
+/* ---------- D. 审批与执行流更紧凑 ---------- */
+html[data-theme][data-theme] .approval-inline { padding: 10px 12px; gap: 5px; }
+html[data-theme][data-theme] .approval-inline__head { gap: 6px; }
+html[data-theme][data-theme] .approval-inline__impact { font-size: 12.5px; line-height: 1.5; }
+html[data-theme][data-theme] .approval-inline__actions { margin-top: 2px; gap: 6px; }
+html[data-theme][data-theme] .approval-inline__actions .chip { height: 28px; padding: 0 10px; font-size: 12.5px; }
+html[data-theme][data-theme] .approval-inline--pending { box-shadow: 0 0 0 2px var(--accent-ring), var(--shadow-sm); }
+html[data-theme][data-theme] .act-group--flat { margin: 0; }
+html[data-theme][data-theme] .act-group--flat > .act-rows { padding: 0; border: 0; background: transparent; gap: 2px; }
+html[data-theme][data-theme] .act-row--approval > .approval-inline { width: 100%; }
+html[data-theme][data-theme] .msg__meta { gap: 6px; }
+
+/* ---------- E. 成果台：任务监控收成"当前任务 + 统计"，其余折叠 ---------- */
+html[data-theme][data-theme] .insp-fold--advanced { margin-top: 8px; }
+html[data-theme][data-theme] .insp-fold__body--stack { display: flex; flex-direction: column; gap: 10px; }
+html[data-theme][data-theme] .insp-fold--advanced .insp-section {
+  margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg);
+}
+
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .chat__title { max-width: 38vw; }
+  html[data-theme][data-theme] .composer__inner { padding: 8px 10px 6px 11px; }
+}

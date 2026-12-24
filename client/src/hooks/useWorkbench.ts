@@ -31,7 +31,7 @@ export interface UseWorkbenchResult {
  * browser navigation requests and "quote to chat" drafts.
  */
 export function useWorkbench({ sessionId, onOpenChat, onOpenWorkbench }: UseWorkbenchOptions): UseWorkbenchResult {
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("monitor");
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("artifacts");
   const [browserRequest, setBrowserRequest] = useState<{ url: string; nonce: number } | null>(null);
   const [chatDraft, setChatDraft] = useState<{ text: string; nonce: number } | null>(null);
 
@@ -42,7 +42,7 @@ export function useWorkbench({ sessionId, onOpenChat, onOpenWorkbench }: UseWork
     } catch (err) {
       logIgnored("read_workbench_tab", err);
     }
-    setWorkbenchTab(saved && VALID_TABS.includes(saved as WorkbenchTab) ? (saved as WorkbenchTab) : "monitor");
+    setWorkbenchTab(saved && VALID_TABS.includes(saved as WorkbenchTab) ? (saved as WorkbenchTab) : "artifacts");
   }, [sessionId]);
 
   const persistTab = useCallback(

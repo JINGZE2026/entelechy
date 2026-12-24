@@ -22,11 +22,14 @@ def test_pending_approvals_are_polled_globally_and_surfaced_everywhere():
     # 全局横幅（所有视图）+ 一键允许 / 去确认
     assert 'className="approval-banner"' in app
     assert 'role="alert" aria-live="assertive"' in app
-    assert 'tf("app.approval.bannerTitle", { count: pendingApprovals.length })' in app
+    assert 'tf("app.approval.bannerTitle", { count: bannerApprovals.length })' in app
+    # 当前会话已有内联待确认卡时，顶部横幅不重复出现
+    assert "const bannerApprovals = useMemo(" in app
+    assert "inlinePendingIds.has(p.request_id)" in app
     assert "const goToApproval = useCallback(" in app
     assert "const quickApprovePending = useCallback(" in app
-    assert "onClick={() => void quickApprovePending(pendingApprovals[0])}" in app
-    assert "onClick={() => void goToApproval(pendingApprovals[0])}" in app
+    assert "onClick={() => void quickApprovePending(bannerApprovals[0])}" in app
+    assert "onClick={() => void goToApproval(bannerApprovals[0])}" in app
     # 旧的内联 orphan 横幅被统一横幅取代
     assert "orphan-approval" not in app
     assert "orphanApprovals" in app  # 仍用于 runSummary / 兼容
@@ -51,7 +54,8 @@ def test_approval_card_is_prominent_auto_scrolled_and_has_project_hint():
     assert "cardRef.current?.scrollIntoView(" in stream
     assert 'block: "center"' in stream
     assert "prefers-reduced-motion: reduce" in stream
-    assert 'className="approval-inline__hint"' in stream
+    # 常驻说明行已移除，改为按钮 tooltip，避免审批卡过高
+    assert 'className="approval-inline__hint"' not in stream
     assert 'title={t("act.approval.projectHint")}' in stream
     # 内联审批处理抽成 callback，供横幅一键允许复用
     app = _read(SRC / "App.tsx")

@@ -61,7 +61,7 @@ def test_chat_panel_renders_narrative_and_activity_stream_without_raw_observatio
 
 def test_app_wires_narrative_phase_timestamps_multi_approval_and_cancel():
     app = _read(SRC / "App.tsx")
-    assert 'initialNarrative(text)' in app
+    assert "initialNarrative" not in app
     assert "narrativeFromPlan(plan)" in app
     assert "phase: t.phase, at: new Date().toISOString()" in app
     assert 'kind: "approval"' in app and "authorizations" in app

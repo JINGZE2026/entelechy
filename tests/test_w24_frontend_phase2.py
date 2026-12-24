@@ -26,7 +26,7 @@ class TestComposerAssistants:
         chat = _read(SRC / "components" / "ChatPanel.tsx")
         assert "type PresetId =" in chat
         assert 'label: "标准"' in chat and 'label: "研究"' in chat and 'label: "代码"' in chat and 'label: "极简"' in chat
-        assert "composer__chip--preset" in chat
+        assert "模式预设" in chat and "applyPreset(item.id)" in chat
         assert "const applyPreset =" in chat
         assert 'onModeChange("chat")' in chat and 'onPermissionModeChange?.(id === "standard" ? "suggest" : "auto_edit")' in chat
 
@@ -36,7 +36,7 @@ class TestComposerAssistants:
         assert "const openClarify =" in chat and "const sendClarified =" in chat
         assert "clarify-card" in chat and "发送前澄清" in chat
         assert "[澄清确认]" in chat
-        assert "composer__chip--clarify" in chat
+        assert "先澄清" in chat and "setMoreMenuOpen(false); openClarify();" in chat
         assert "跳过确认，直接执行" in chat
 
 

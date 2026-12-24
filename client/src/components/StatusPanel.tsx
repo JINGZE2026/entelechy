@@ -52,8 +52,8 @@ export type WorkbenchTab = "monitor" | "artifacts" | "browser" | "files" | "chan
 type Tab = WorkbenchTab;
 
 const WORKBENCH_TABS: { id: Tab; labelKey: StringKey; icon: string }[] = [
-  { id: "monitor", labelKey: "status.tab.monitor", icon: "zap" },
   { id: "artifacts", labelKey: "status.tab.artifacts", icon: "layers" },
+  { id: "monitor", labelKey: "status.tab.monitor", icon: "zap" },
   { id: "browser", labelKey: "status.tab.browser", icon: "globe" },
   { id: "files", labelKey: "status.tab.files", icon: "folder" },
   { id: "changes", labelKey: "status.tab.changes", icon: "code" },
@@ -85,7 +85,7 @@ export default function StatusPanel({
   onQuoteToChat,
 }: Props) {
   useLocale();
-  const [internalTab, setInternalTab] = useState<WorkbenchTab>("monitor");
+  const [internalTab, setInternalTab] = useState<WorkbenchTab>("artifacts");
   const tab = controlledTab ?? internalTab;
   const setTab = onTabChange ?? setInternalTab;
   const phaseKeys: Record<string, StringKey> = {
@@ -247,6 +247,14 @@ export default function StatusPanel({
               </div>
             </details>
 
+            <details className="insp-fold insp-fold--advanced">
+              <summary className="insp-fold__summary">
+                <Icon name="shield" size={13} />
+                <span className="insp-fold__title">{t("status.monitor.advanced")}</span>
+                <small>{t("status.monitor.advancedSub")}</small>
+                <Icon name="chevronDown" size={12} className="insp-fold__chev" />
+              </summary>
+              <div className="insp-fold__body insp-fold__body--stack">
             <div className="insp-section insp-permissions">
               <div className="insp-h"><Icon name="shield" size={13} /> {t("status.section.permissions")}</div>
               {permission ? (
@@ -396,6 +404,9 @@ export default function StatusPanel({
                 </>
               ) : <div className="empty-insp">{t("status.notConnected")}</div>}
             </div>
+
+              </div>
+            </details>
 
             {/* tool inventory (collapsed) */}
             <details className="insp-fold">

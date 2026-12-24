@@ -7,7 +7,7 @@ describe("useWorkbench", () => {
     localStorage.clear();
   });
 
-  it("defaults to monitor and restores the tab persisted for each session", () => {
+  it("defaults to artifacts and restores the tab persisted for each session", () => {
     localStorage.setItem("entelechy_workbench_tab_v1:s1", "files");
     const { result } = renderHook(() =>
       useWorkbench({ sessionId: "s1", onOpenChat: vi.fn(), onOpenWorkbench: vi.fn() })
@@ -15,12 +15,12 @@ describe("useWorkbench", () => {
     expect(result.current.workbenchTab).toBe("files");
   });
 
-  it("falls back to monitor for unknown persisted values", () => {
+  it("falls back to artifacts for unknown persisted values", () => {
     localStorage.setItem("entelechy_workbench_tab_v1:default", "bogus");
     const { result } = renderHook(() =>
       useWorkbench({ sessionId: null, onOpenChat: vi.fn(), onOpenWorkbench: vi.fn() })
     );
-    expect(result.current.workbenchTab).toBe("monitor");
+    expect(result.current.workbenchTab).toBe("artifacts");
   });
 
   it("persists tab changes per session", () => {

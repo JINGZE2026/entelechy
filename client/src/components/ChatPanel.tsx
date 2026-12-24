@@ -852,7 +852,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
           left, reading mode and workbench toggle on the right. */}
       <div className="chat__head">
         <span className="chat__workspace-icon"><Icon name="folder" size={15} /></span>
-        <div className="chat__head-text">
+        <div className="chat__head-text" title={`${project || "default"} / ${sessionTitleText}`}>
           <div className="chat__crumb">
             <span className="chat__workspace-name">{project || "default"}</span>
             <span className="chat__workspace-divider">/</span>
@@ -1278,84 +1278,6 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
                 )}
               </div>
 
-              {/* 模式预设 */}
-              <div className="composer__chip-wrap">
-                <button
-                  className="composer__chip composer__chip--preset"
-                  type="button"
-                  onClick={() => { setPresetMenuOpen((o) => !o); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
-                  title="任务模式预设"
-                >
-                  <Icon name="sliders" size={14} />
-                  <span>{PRESETS.find((p) => p.id === preset)?.label || "标准"}</span>
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                {presetMenuOpen && (
-                  <div className="composer__menu">
-                    <div className="composer__menu-label">模式预设</div>
-                    {PRESETS.map((item) => (
-                      <button
-                        type="button"
-                        key={item.id}
-                        className={`composer__menu-item${preset === item.id ? " is-selected" : ""}`}
-                        onClick={() => applyPreset(item.id)}
-                      >
-                        <Icon name={item.id === "code" ? "code" : item.id === "research" ? "search" : item.id === "minimal" ? "message" : "zap"} size={13} />
-                        <span>{item.label}</span>
-                        <span className="composer__menu-desc">{item.desc}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 先澄清 */}
-              <button
-                type="button"
-                className="composer__chip composer__chip--clarify"
-                onClick={openClarify}
-                title="发送前先确认推进方式"
-              >
-                <Icon name="sparkles" size={13} />
-                <span>先澄清</span>
-              </button>
-
-              {/* 技能选择 */}
-              <div className="composer__chip-wrap">
-                <button
-                  className="composer__chip"
-                  type="button"
-                  onClick={() => { setSkillMenuOpen((o) => !o); setProjMenuOpen(false); setPermMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
-                  title="选择技能"
-                >
-                  <Icon name="sparkles" size={14} />
-                  <span>技能</span>
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                {skillMenuOpen && (
-                  <div className="composer__menu">
-                    <div className="composer__menu-label">技能 & 连接器</div>
-                    {skills.length === 0 && <div className="composer__menu-empty">暂无已安装技能</div>}
-                    {skills.slice(0, 10).map((s) => (
-                      <button type="button"
-                        key={s.name}
-                        className="composer__menu-item"
-                        onClick={() => { onUseSkill?.(s.name); setSkillMenuOpen(false); }}
-                      >
-                        <Icon name="sparkles" size={13} />
-                        <span>{s.name}</span>
-                        <span className="composer__menu-desc">{s.use_count} 次使用</span>
-                      </button>
-                    ))}
-                    <div className="composer__menu-sep" />
-                    <button type="button" className="composer__menu-item" onClick={() => { setSkillMenuOpen(false); onOpenSkills?.(); }}>
-                      <Icon name="grid" size={13} />
-                      <span>管理所有技能…</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
               {/* 更多 */}
               <div className="composer__chip-wrap">
                 <button
@@ -1369,6 +1291,41 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
                 {moreMenuOpen && (
                   <div className="composer__menu">
                     <div className="composer__menu-label">更多</div>
+                    <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); openClarify(); }}>
+                      <Icon name="sparkles" size={13} />
+                      <span>先澄清</span>
+                      <span className="composer__menu-desc">发送前先确认推进方式</span>
+                    </button>
+                    <div className="composer__menu-sep" />
+                    <div className="composer__menu-label">模式预设</div>
+                    {PRESETS.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`composer__menu-item${preset === item.id ? " is-selected" : ""}`}
+                        onClick={() => { applyPreset(item.id); setMoreMenuOpen(false); }}
+                      >
+                        <Icon name={item.id === "code" ? "code" : item.id === "research" ? "search" : item.id === "minimal" ? "message" : "zap"} size={13} />
+                        <span>{item.label}</span>
+                        <span className="composer__menu-desc">{item.desc}</span>
+                      </button>
+                    ))}
+                    <div className="composer__menu-sep" />
+                    <div className="composer__menu-label">技能 &amp; 连接器</div>
+                    {skills.slice(0, 5).map((sk) => (
+                      <button
+                        type="button"
+                        key={sk.name}
+                        className="composer__menu-item"
+                        onClick={() => { onUseSkill?.(sk.name); setMoreMenuOpen(false); }}
+                      >
+                        <Icon name="sparkles" size={13} />
+                        <span>{sk.name}</span>
+                        <span className="composer__menu-desc">{sk.use_count} 次使用</span>
+                      </button>
+                    ))}
+                    {skills.length === 0 && <div className="composer__menu-empty">暂无已安装技能</div>}
+                    <div className="composer__menu-sep" />
                     <button type="button"
                       className={`composer__menu-item${mode === "task" ? " is-selected" : ""}`}
                       onClick={() => { onModeChange(mode === "task" ? "chat" : "task"); setMoreMenuOpen(false); }}

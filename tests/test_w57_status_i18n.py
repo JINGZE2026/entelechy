@@ -55,8 +55,8 @@ def test_workbench_tabs_resolve_from_dictionary():
     zh, en = _dicts()
     keys = re.findall(r'labelKey: "([^"]+)"', src)
     assert keys == [
-        "status.tab.monitor",
         "status.tab.artifacts",
+        "status.tab.monitor",
         "status.tab.browser",
         "status.tab.files",
         "status.tab.changes",

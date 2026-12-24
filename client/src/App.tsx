@@ -17,7 +17,7 @@ import { Icon } from "./lib/icons";
 import { uuid } from "./lib/id";
 import { turnsFromRuns } from "./lib/replay";
 import { logIgnored } from "./lib/log";
-import { initialNarrative, narrativeFromPlan } from "./lib/activity";
+import { narrativeFromPlan } from "./lib/activity";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkbench } from "./hooks/useWorkbench";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
@@ -115,7 +115,7 @@ function Shell() {
   const [models, setModels] = useState<api.ModelProviderInfo[]>([]);
 
   const { theme, setTheme, toggleTheme } = useTheme();
-  const [inspectorW, setInspectorW] = useState(420);
+  const [inspectorW, setInspectorW] = useState(360);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
     const saved = localStorage.getItem("entelechy_drawer_open_v2");
     if (saved !== null) return saved === "1";
@@ -1313,7 +1313,7 @@ function Shell() {
         streaming: true,
         phase: "understanding",
         phaseHistory: [{ phase: "understanding", at: now }],
-        narrative: mode === "task" ? initialNarrative(text) : undefined,
+        narrative: undefined,
         ts: now,
       };
       setTurns((prev) => (opts?.skipUserTurn ? [...prev, assistantTurn] : [...prev, userTurn, assistantTurn]));
@@ -1478,6 +1478,22 @@ function Shell() {
 
   const activeRail = railItems.find((r) => r.id === view);
   const isChat = view === "chat";
+  const inlinePendingIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const turn of turns) {
+      const auths = turn.authorizations?.length ? turn.authorizations : turn.authorization ? [turn.authorization] : [];
+      for (const auth of auths) {
+        if (auth.status === "pending" && auth.request_id) ids.add(auth.request_id);
+      }
+    }
+    return ids;
+  }, [turns]);
+  // 当前会话里已经有内联待确认卡片时不再用顶部横幅重复告知；横幅只兜底
+  // 首页 / 其他视图 / 其他会话的待确认。
+  const bannerApprovals = useMemo(
+    () => pendingApprovals.filter((p) => !(isChat && inlinePendingIds.has(p.request_id))),
+    [pendingApprovals, isChat, inlinePendingIds]
+  );
   const activeSession = useMemo(
     () => (activeId ? sessions.find((s) => s.id === activeId) || null : null),
     [sessions, activeId]
@@ -1672,22 +1688,22 @@ function Shell() {
               </button>
             </div>
           )}
-          {pendingApprovals.length > 0 && (
+          {bannerApprovals.length > 0 && (
             <div className="approval-banner" role="alert" aria-live="assertive">
               <span className="approval-banner__ic" aria-hidden="true"><Icon name="shield" size={15} /></span>
               <div className="approval-banner__text">
-                <strong>{tf("app.approval.bannerTitle", { count: pendingApprovals.length })}</strong>
+                <strong>{tf("app.approval.bannerTitle", { count: bannerApprovals.length })}</strong>
                 <span className="approval-banner__detail">
-                  {[pendingApprovals[0].tool_name, pendingApprovals[0].task].filter(Boolean).join(" · ")}
-                  {pendingApprovals[0].task ? " · " : ""}
+                  {[bannerApprovals[0].tool_name, bannerApprovals[0].task].filter(Boolean).join(" · ")}
+                  {bannerApprovals[0].task ? " · " : ""}
                   {tr("app.approval.bannerHint")}
                 </span>
               </div>
               <div className="approval-banner__actions">
-                <button type="button" className="btn primary approval-banner__allow" onClick={() => void quickApprovePending(pendingApprovals[0])}>
+                <button type="button" className="btn primary approval-banner__allow" onClick={() => void quickApprovePending(bannerApprovals[0])}>
                   {tr("app.approval.allowOnce")}
                 </button>
-                <button type="button" className="btn approval-banner__review" onClick={() => void goToApproval(pendingApprovals[0])}>
+                <button type="button" className="btn approval-banner__review" onClick={() => void goToApproval(bannerApprovals[0])}>
                   {tr("app.approval.goReview")}
                 </button>
               </div>

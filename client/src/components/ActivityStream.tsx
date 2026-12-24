@@ -78,7 +78,6 @@ export function ApprovalCard({
             <button type="button" className="chip" title={t("act.approval.projectHint")} onClick={() => onApprove(authorization, "allowed_project")}>{t("act.approval.allowProject")}</button>
             <button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>{t("act.approval.deny")}</button>
           </div>
-          <div className="approval-inline__hint">{t("act.approval.projectHint")}</div>
         </>
       )}
     </div>
@@ -237,23 +236,28 @@ function GroupView({
     : group.status === "pending" ? t("act.approval.pending")
       : group.status === "err" ? t("act.status.error")
         : t("act.status.done");
+  const approvalOnly = group.rows.length > 0 && group.rows.every((row) => row.kind === "approval");
+  // Trae 式简洁：审批组直接展示卡片；≤2 步的简单动作不再套一层组头。
+  const flat = approvalOnly || group.rows.length <= 2;
   return (
-    <section className={`act-group act-group--${group.status}`} aria-label={group.title}>
-      <button
-        type="button"
-        className="act-group__head"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="act-group__ic" aria-hidden="true"><Icon name={group.icon} size={13} /></span>
-        <span className="act-group__title">{group.title}</span>
-        {group.status === "run" && <span className="act-spinner" aria-hidden="true" />}
-        {group.status === "err" && <Icon name="alert" size={12} className="act-group__err" />}
-        <span className="act-group__progress">{group.done}/{group.total}</span>
-        <span className="visually-hidden">{statusLabel}</span>
-        <span className="act-group__chev" aria-hidden="true"><Icon name={open ? "chevronDown" : "chevronRight"} size={12} /></span>
-      </button>
-      {open && (
+    <section className={`act-group act-group--${group.status}${flat ? " act-group--flat" : ""}`} aria-label={group.title}>
+      {!flat && (
+        <button
+          type="button"
+          className="act-group__head"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="act-group__ic" aria-hidden="true"><Icon name={group.icon} size={13} /></span>
+          <span className="act-group__title">{group.title}</span>
+          {group.status === "run" && <span className="act-spinner" aria-hidden="true" />}
+          {group.status === "err" && <Icon name="alert" size={12} className="act-group__err" />}
+          <span className="act-group__progress">{group.done}/{group.total}</span>
+          <span className="visually-hidden">{statusLabel}</span>
+          <span className="act-group__chev" aria-hidden="true"><Icon name={open ? "chevronDown" : "chevronRight"} size={12} /></span>
+        </button>
+      )}
+      {(flat || open) && (
         <div className="act-rows">
           {group.rows.map((row) => {
             const authorization = row.kind === "approval"
