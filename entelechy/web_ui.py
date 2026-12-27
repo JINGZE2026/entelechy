@@ -23,7 +23,7 @@ import gradio as gr
 
 from entelechy.config import AgentConfig
 from entelechy import __version__
-from entelechy.legacy.compat import ReActAgent
+from entelechy.core.native_agent import NativeAgent
 from entelechy.memory.session_manager import SessionManager
 from entelechy.memory.skill_memory import SkillMemory
 
@@ -39,7 +39,7 @@ class EntelechyWebUI:
     def __init__(self, config: AgentConfig) -> None:
         self.config = config
         self.session_mgr = SessionManager(config.memory.db_path)
-        self._agent: ReActAgent | None = None
+        self._agent: NativeAgent | None = None
         # Persistent event-loop thread to avoid "Event loop is closed" errors
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: threading.Thread | None = None
@@ -93,10 +93,10 @@ class EntelechyWebUI:
                     continue
                 raise
 
-    def _get_agent(self) -> ReActAgent:
-        """Lazy-initialize and return the ReActAgent."""
+    def _get_agent(self) -> NativeAgent:
+        """Lazy-initialize and return the NativeAgent."""
         if self._agent is None:
-            self._agent = ReActAgent(self.config)
+            self._agent = NativeAgent(self.config)
         return self._agent
 
     # ------------------------------------------------------------------

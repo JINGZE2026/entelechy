@@ -45,7 +45,6 @@ MAX_LINES: dict[str, int] = {
     "entelechy/tools/builtin_system_schedule_tools.py": 335,
     "entelechy/legacy/agent.py": 3275,
     "entelechy/legacy/prompts.py": 220,
-    "entelechy/legacy/compat.py": 30,
     "entelechy/main.py": 2840,
     "entelechy/tools/document_gen.py": 2700,
     "entelechy/core/run_store.py": 2590,
@@ -58,17 +57,12 @@ MAX_LINES: dict[str, int] = {
 LEGACY_IMPORT_ALLOWLIST = {
     "entelechy/__init__.py",
     "entelechy/legacy/__init__.py",
-    "entelechy/legacy/compat.py",
 }
 
 
-# Transitional allowlist for the compatibility facade. Shrinks as the CLI,
-# Gradio web UI and sub-agent callers move to NativeAgentRunner.
-COMPAT_IMPORT_ALLOWLIST = {
-    "entelechy/main.py",
-    "entelechy/web_ui.py",
-    "entelechy/core/subagent.py",
-}
+# The compatibility facade has been retired: no production module may import
+# it again. Legacy ReActAgent remains only behind top-level public exports.
+COMPAT_IMPORT_ALLOWLIST: set[str] = set()
 
 
 def _imports_module(path: Path, module: str) -> bool:

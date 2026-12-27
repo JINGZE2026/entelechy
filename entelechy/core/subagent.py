@@ -10,7 +10,7 @@ from entelechy.config import AgentConfig
 from entelechy.tools.registry import ToolRegistry, ToolSpec
 
 if TYPE_CHECKING:
-    from entelechy.legacy.compat import ReActAgent
+    from entelechy.core.native_agent import NativeAgent
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ class SubAgent:
         name: str,
         task_description: str,
         tools: list[str],
-        parent_agent: "ReActAgent",
+        parent_agent: "NativeAgent",
         config: AgentConfig,
         max_iterations: int = 5,
     ) -> None:
@@ -54,14 +54,17 @@ class SubAgent:
             except KeyError:
                 logger.warning("Tool '%s' not found in parent registry, skipping", tool_name)
 
-        # Create internal ReActAgent with restricted registry (delayed import to avoid circular dep)
-        from entelechy.legacy.compat import ReActAgent
+        # Create internal NativeAgent with the restricted registry (delayed import
+        # to avoid circular dependency with core.native_agent).
+        from entelechy.core.native_agent import NativeAgent
 
         sub_config = copy.copy(config)
         sub_config.max_react_iterations = max_iterations
         # A sub-agent must not gain implicit delegation/background tools. Its
         # registry is intentionally an allow-list assembled above.
-        self.agent = ReActAgent(sub_config, self.registry, register_agent_tools=False)
+        self.agent = NativeAgent(
+            sub_config, self.registry, register_agent_tools=False, depth=1
+        )
 
     async def run(self, sub_task: str) -> SubAgentResult:
         """Run the sub-agent on *sub_task* and return the result."""

@@ -39,6 +39,34 @@ async def test_run_native_task_does_not_touch_legacy_react_agent(tmp_path, monke
     assert result.iterations >= 1
 
 
+@pytest.mark.asyncio
+async def test_native_agent_serves_cli_web_gateway_surface_without_legacy(tmp_path, monkeypatch):
+    from entelechy.core.native_agent import NativeAgent
+    from entelechy.models.llm_adapter import LLMResponse
+
+    cfg = AgentConfig(
+        workspace=str(tmp_path),
+        memory={"db_path": str(tmp_path / "native-agent.db")},
+        llm={"api_key": "dummy"},
+    )
+    agent = NativeAgent(cfg)
+    assert agent.use_native_tools is True
+    assert agent.gateway_registry is not None
+    assert agent.planner is not None
+    assert agent._needs_tools("帮我分析这个文件") is True
+    assert agent._needs_tools("你好") is False
+
+    async def fake_chat(messages, **kwargs):
+        return LLMResponse(content="hello from native")
+
+    monkeypatch.setattr(agent.llm, "chat", fake_chat)
+    chunks = [chunk async for chunk in agent.chat_stream("hi")]
+    assert "".join(chunks) == "hello from native"
+    result = await agent.run_with_tools("do it")
+    assert result.answer == "hello from native"
+    await agent.close()
+
+
 def test_architecture_guard_enforces_legacy_facade_boundary():
     root = Path(__file__).resolve().parents[1]
     proc = subprocess.run(
@@ -47,7 +75,8 @@ def test_architecture_guard_enforces_legacy_facade_boundary():
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "ARCHITECTURE_GUARD_OK" in proc.stdout
-    assert "legacy_importers=3" in proc.stdout
+    assert "legacy_importers=2" in proc.stdout
+    assert "compat_importers=0" in proc.stdout
 
 
 def _registry() -> ToolRegistry:

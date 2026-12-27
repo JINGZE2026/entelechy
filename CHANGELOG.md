@@ -2,6 +2,14 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.27.1] - 2026-12-27
+### Phase 2 收尾：legacy 深层调用方完成迁移
+- 新增 `entelechy/core/native_agent.py`（NativeAgent）：以 RunStore + Executor + NativeAgentRunner 实现 CLI / Web UI / 子代理 / 网关所需的兼容接口（`run`、`run_with_tools`、`chat_stream`、`run_stream`、`_needs_tools`、planner、permissions、sandbox、tracer、gateway_registry、会话历史与检查点字段）。
+- `main.py` CLI、`web_ui.py` Gradio、`core/subagent.py` 全部改用 NativeAgent / NativeAgentRunner，不再构造 `ReActAgent`。
+- 新增 `entelechy/core/native_task.py` 单任务适配器，`swarm/orchestrator.py`、`core/agent_pool.py`、`core/container_agent.py`、`eval/memory_tasks.py` 迁移到 native kernel。
+- 删除 `entelechy/legacy/compat.py` 兼容门面；`architecture_guard.py` 收紧为仅允许顶层公开导出引用 `legacy.agent`（`legacy_importers=2`、`compat_importers=0`），并新增 compat import ratchet。
+- 测试：全量后端 **2218 passed / 2 skipped**；新增 NativeAgent 接口面与 native task 行为回归，`test_gap_5_6` 的 SubAgent 测试迁移到 NativeAgent。
+
 ## [1.27.0] - 2026-12-27
 ### Phase 2：架构偿还（巨型模块拆分、契约补齐、CSS 合并与测试瘦身）
 - **`api_server.py` 按域拆分**：6009 行 → 2287 行，路由按域抽到 13 个 `api_*_routes.py` 模块（memory/evolution、sessions/history、config/LLM、fs/terminal、capabilities、runs/goals、task/permissions/index、browser/media/remote、gateway、code agent、automations/research、session persistence），在 `create_app` 原位置注册以保持 FastAPI 路由顺序；运行时辅助函数/状态在调用时注入，loopback 守卫保持运行时动态解析。

@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import AsyncMock, patch
 
 from entelechy.config import AgentConfig
-from entelechy.legacy.agent import ReActAgent
+from entelechy.core.native_agent import NativeAgent
 from entelechy.core.subagent import SubAgent, SubAgentResult
 from entelechy.memory.skill_memory import SkillMemory, SkillRecord
 from entelechy.models.llm_adapter import LLMResponse
@@ -20,7 +20,7 @@ class TestSubAgent:
     async def test_subagent_with_restricted_tools(self):
         cfg = AgentConfig()
         cfg.max_react_iterations = 5
-        parent = ReActAgent(cfg)
+        parent = NativeAgent(cfg)
 
         @parent.registry.register(
             name="mock_calc",
@@ -67,13 +67,11 @@ class TestSubAgent:
     async def test_subagent_run_completes_within_max_iterations(self):
         cfg = AgentConfig()
         cfg.max_react_iterations = 5
-        parent = ReActAgent(cfg)
+        parent = NativeAgent(cfg)
 
         subagent = await parent.create_subagent("test", "Test subagent", [])
 
-        mock_resp = LLMResponse(
-            content="Thought: I know the answer.\nFinish: The answer is 42."
-        )
+        mock_resp = LLMResponse(content="The answer is 42.")
         with patch.object(subagent.agent.llm, "chat", new=AsyncMock(return_value=mock_resp)):
             result = await subagent.run("What is the answer?")
             assert isinstance(result, SubAgentResult)
@@ -89,7 +87,7 @@ class TestSubAgent:
     async def test_subagent_as_tool_via_parent_registry(self):
         cfg = AgentConfig()
         cfg.max_react_iterations = 5
-        parent = ReActAgent(cfg)
+        parent = NativeAgent(cfg)
 
         subagent = await parent.create_subagent("research", "Research subagent", [])
 
@@ -99,9 +97,7 @@ class TestSubAgent:
         assert "research" in tool_spec.description.lower()
 
         # Mock the subagent run via registry execute
-        mock_resp = LLMResponse(
-            content="Thought: I know.\nFinish: Research result."
-        )
+        mock_resp = LLMResponse(content="Research result.")
         with patch.object(subagent.agent.llm, "chat", new=AsyncMock(return_value=mock_resp)):
             result = await parent.registry.execute(
                 "subagent_research",

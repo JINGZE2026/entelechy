@@ -23,7 +23,7 @@ from rich.text import Text
 
 from entelechy.config import AgentConfig, PROVIDER_PRESETS
 from entelechy import __version__
-from entelechy.legacy.compat import ReActAgent
+from entelechy.core.native_agent import NativeAgent
 from entelechy.memory.episodic_store import EpisodicStore
 from entelechy.memory.session_manager import SessionManager
 from entelechy.memory.skill_memory import SkillMemory
@@ -237,7 +237,7 @@ def chat(
 
 async def _chat_session(config: AgentConfig, resume_session_id: str | None = None) -> None:
     """Async chat loop with session persistence."""
-    agent = ReActAgent(config)
+    agent = NativeAgent(config)
     session_mgr = SessionManager(config.memory.db_path)
 
     # Wire up interactive permission confirmation for CLI
@@ -433,7 +433,7 @@ def _build_prompt_with_attachments(user_input: str) -> str:
     return "\n".join(parts)
 
 
-async def _run_stream(agent: ReActAgent, user_input: str, session_mgr: SessionManager, session_id: str) -> None:
+async def _run_stream(agent: NativeAgent, user_input: str, session_mgr: SessionManager, session_id: str) -> None:
     """Stream mode for simple conversation — real-time typing effect."""
     console.print("[bold green]Entelechy:[/bold green] ", end="")
     buffer = ""
@@ -453,7 +453,7 @@ async def _run_stream(agent: ReActAgent, user_input: str, session_mgr: SessionMa
         pass
 
 
-async def _run_react(agent: ReActAgent, user_input: str, session_mgr: SessionManager, session_id: str, use_native_tools: bool = False) -> None:
+async def _run_react(agent: NativeAgent, user_input: str, session_mgr: SessionManager, session_id: str, use_native_tools: bool = False) -> None:
     """ReAct mode for tool-requiring tasks."""
     try:
         with console.status("[bold green]Thinking...[/bold green]", spinner="dots"):
@@ -1008,7 +1008,7 @@ async def _start_gateways_alongside_api(host: str, port: int) -> None:
     from entelechy.api_server import serve as _api_serve
 
     config = AgentConfig.load_default()
-    agent = ReActAgent(config)
+    agent = NativeAgent(config)
     registry = agent.gateway_registry
 
     if registry is None:
@@ -1067,7 +1067,7 @@ async def _run_task(config: AgentConfig, description: str, auto_confirm: bool) -
     """Run a task with the TaskEngine."""
     from entelechy.core.task_engine import TaskEngine
 
-    agent = ReActAgent(config)
+    agent = NativeAgent(config)
 
     # Set up confirmation callback
     async def _cli_confirm(task_id: str, step_id: str, context: dict) -> bool:
@@ -1211,7 +1211,7 @@ def eval_agent(
     suite = load_cases(cases)
 
     def factory():
-        agent = ReActAgent(config)
+        agent = NativeAgent(config)
         if auto_confirm:
             async def approve(_tool: str, _arguments: dict) -> bool:
                 return True
@@ -1351,7 +1351,7 @@ def about() -> None:
 # New feature helpers
 # ---------------------------------------------------------------------------
 
-async def _save_checkpoint(agent: ReActAgent, session_id: str) -> None:
+async def _save_checkpoint(agent: NativeAgent, session_id: str) -> None:
     """Save current agent state as a checkpoint."""
     from entelechy.core.checkpoint import CheckpointManager
     import tempfile
@@ -1364,7 +1364,7 @@ async def _save_checkpoint(agent: ReActAgent, session_id: str) -> None:
         console.print(f"[red]Failed to save checkpoint: {exc}[/red]")
 
 
-def _show_trace(agent: ReActAgent) -> None:
+def _show_trace(agent: NativeAgent) -> None:
     """Display the most recent execution trace."""
     trace = agent.tracer.to_dict()
     if not trace.get("spans"):
@@ -1401,7 +1401,7 @@ def _show_trace(agent: ReActAgent) -> None:
         console.print(f"[dim]Total: {total:.1f}ms | Spans: {len(trace['spans'])}[/dim]")
 
 
-async def _run_dag(agent: ReActAgent, dag_input: str, session_mgr: SessionManager, session_id: str) -> None:
+async def _run_dag(agent: NativeAgent, dag_input: str, session_mgr: SessionManager, session_id: str) -> None:
     """Parse and execute a DAG task from user input.
 
     Simple syntax:
@@ -1798,7 +1798,7 @@ async def _run_daemon(
     """Core daemon loop: init agent → init gateways → listen forever."""
     from entelechy.gateway.init_gateways import init_gateways
 
-    agent = ReActAgent(config)
+    agent = NativeAgent(config)
     registry = agent.gateway_registry
 
     if registry is None:
