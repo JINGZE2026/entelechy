@@ -62,6 +62,28 @@ LEGACY_IMPORT_ALLOWLIST = {
 }
 
 
+# Transitional allowlist for the compatibility facade. Shrinks as the CLI,
+# Gradio web UI and sub-agent callers move to NativeAgentRunner.
+COMPAT_IMPORT_ALLOWLIST = {
+    "entelechy/main.py",
+    "entelechy/web_ui.py",
+    "entelechy/core/subagent.py",
+}
+
+
+def _imports_module(path: Path, module: str) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    except SyntaxError:
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            return True
+        if isinstance(node, ast.Import) and any(a.name == module for a in node.names):
+            return True
+    return False
+
+
 def _imports_legacy_agent(path: Path) -> bool:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
@@ -99,6 +121,10 @@ def audit() -> list[str]:
                 f"{rel}: direct import of legacy ReActAgent is forbidden; "
                 "use entelechy.legacy.compat (existing) or NativeAgentRunner (new code)"
             )
+        if rel not in COMPAT_IMPORT_ALLOWLIST and _imports_module(path, "entelechy.legacy.compat"):
+            problems.append(
+                f"{rel}: new import of legacy.compat is forbidden; use NativeAgentRunner"
+            )
     return problems
 
 
@@ -108,7 +134,11 @@ def main() -> int:
         for item in problems:
             print(f"ARCHITECTURE_GUARD_FAIL: {item}", file=sys.stderr)
         return 1
-    print(f"ARCHITECTURE_GUARD_OK modules={len(MAX_LINES)} legacy_importers={len(LEGACY_IMPORT_ALLOWLIST)}")
+    print(
+        f"ARCHITECTURE_GUARD_OK modules={len(MAX_LINES)} "
+        f"legacy_importers={len(LEGACY_IMPORT_ALLOWLIST)} "
+        f"compat_importers={len(COMPAT_IMPORT_ALLOWLIST)}"
+    )
     return 0
 
 

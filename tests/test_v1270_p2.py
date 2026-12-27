@@ -5,9 +5,38 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from entelechy.config import AgentConfig
+from entelechy.core.model_gateway import ModelResponse
 from entelechy.tools import register_builtin_tools
 from entelechy.tools.registry import ToolRegistry
+
+
+@pytest.mark.asyncio
+async def test_run_native_task_does_not_touch_legacy_react_agent(tmp_path, monkeypatch):
+    import entelechy.legacy.agent as legacy_agent
+    from entelechy.core.native_task import run_native_task
+
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("legacy ReActAgent must not be used by native task callers")
+
+    monkeypatch.setattr(legacy_agent, "ReActAgent", _forbidden)
+
+    class _Gateway:
+        async def complete(self, messages, tools=None):
+            return ModelResponse(content="native-done")
+
+    cfg = AgentConfig(
+        workspace=str(tmp_path),
+        memory={"db_path": str(tmp_path / "native-task.db")},
+        llm={"api_key": "dummy"},
+    )
+    result = await run_native_task(
+        cfg, "say hi", gateway=_Gateway(), max_iterations=2, max_tool_calls=2
+    )
+    assert result.answer == "native-done"
+    assert result.iterations >= 1
 
 
 def test_architecture_guard_enforces_legacy_facade_boundary():

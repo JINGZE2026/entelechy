@@ -640,16 +640,15 @@ class ContainerAgent:
             await asyncio.sleep(self.config.message_poll_interval)
 
     async def _process_task_message(self, message: dict) -> dict:
-        """Execute one task through a fresh ReActAgent and return a bridge result."""
+        """Execute one task through the native agent kernel and return a bridge result."""
         from entelechy.config import AgentConfig
-        from entelechy.legacy.compat import ReActAgent
+        from entelechy.core.native_task import run_native_task
 
         content = str(message.get("content", ""))
         role_context = ", ".join(self.info.roles) or "general specialist"
         prompt = f"You are isolated agent {self.info.name} ({role_context}).\n\nTask: {content}"
-        agent = ReActAgent(AgentConfig.load_default())
         try:
-            result = await agent.run_with_tools(prompt) if agent.use_native_tools else await agent.run(prompt)
+            result = await run_native_task(AgentConfig.load_default(), prompt)
             return {
                 "sender": self.agent_id,
                 "recipient": message.get("sender", "host"),
@@ -673,8 +672,6 @@ class ContainerAgent:
                 "error": f"{type(exc).__name__}: {exc}",
                 "timestamp": time.time(),
             }
-        finally:
-            await agent.close()
 
     async def _stop_container(self, timeout: float) -> bool:
         """Stop a Docker container."""
@@ -839,17 +836,16 @@ outbox_path = config.get("outbox_path", "")
 
 
 async def process_message(message: dict) -> dict:
-    """Process an incoming task through the real ReActAgent loop."""
+    """Process an incoming task through the native agent kernel."""
     from entelechy.config import AgentConfig
-    from entelechy.legacy.compat import ReActAgent
+    from entelechy.core.native_task import run_native_task
 
     content = str(message.get("content", ""))
     roles = ", ".join(config.get("roles", [])) or "general specialist"
     prompt = f"You are isolated agent {agent_name} ({roles}).\\n\\nTask: {content}"
-    agent = ReActAgent(AgentConfig.load_default())
     started = time.time()
     try:
-        result = await agent.run_with_tools(prompt) if agent.use_native_tools else await agent.run(prompt)
+        result = await run_native_task(AgentConfig.load_default(), prompt)
         return {
             "sender": agent_id,
             "recipient": message.get("sender", "host"),
@@ -874,8 +870,6 @@ async def process_message(message: dict) -> dict:
             "error": f"{type(exc).__name__}: {exc}",
             "timestamp": time.time(),
         }
-    finally:
-        await agent.close()
 
 
 async def poll_inbox():

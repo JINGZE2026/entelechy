@@ -72,36 +72,34 @@ class _LegacyMemory:
 
 async def _agent_injection_check(store: ExplicitMemoryStore, root: Path) -> tuple[bool, str]:
     from entelechy.config import AgentConfig
-    from entelechy.legacy.compat import ReActAgent
+    from entelechy.core.native_task import run_native_task
 
     cfg = AgentConfig()
+    cfg.workspace = str(root)
     cfg.memory.db_path = str(root / "agent.db")
-    agent = ReActAgent(cfg, memory=None)
     fake_llm = _FakeLLM()
     legacy = _LegacyMemory()
-    agent.llm = fake_llm
-    agent.memory = legacy
-    agent._explicit_memory_store = store
-    agent.memory_project = "proj-a"
-    agent.compressor.should_compress = lambda messages: False  # type: ignore[method-assign]
-
-    async def _noop(*args, **kwargs):
-        return 1
-
-    agent._record_episode = _noop  # type: ignore[method-assign]
-    agent._schedule_auto_evolution = lambda *a, **k: None  # type: ignore[method-assign]
-    await agent.run_with_tools("部署主题、背景颜色和回答简洁要求是什么？")
-    system = str(fake_llm.messages_seen[-1][0].content)
+    query = "部署主题、背景颜色和回答简洁要求是什么？"
+    mem_ctx = store.context_for(query, "proj-a")
+    await run_native_task(
+        cfg,
+        query,
+        gateway=fake_llm,
+        max_iterations=3,
+        max_tool_calls=5,
+        context={"explicit_memory_text": mem_ctx.get("text") or "", "project": "proj-a"},
+    )
+    seen = "\n".join(str(m.content) for m in fake_llm.messages_seen[-1]) if fake_llm.messages_seen else ""
     ok = (
         not legacy.retrieve_called
-        and "使用蓝色主题" in system
-        and "不要使用黄色背景" in system
-        and "回答保持简洁" in system
-        and "Borealis" not in system
-        and "sk-supersecret" not in system
-        and "LEGACY_FIVE_LAYER" not in system
+        and "使用蓝色主题" in seen
+        and "不要使用黄色背景" in seen
+        and "回答保持简洁" in seen
+        and "Borealis" not in seen
+        and "sk-supersecret" not in seen
+        and "LEGACY_FIVE_LAYER" not in seen
     )
-    return ok, system[:400]
+    return ok, seen[:400]
 
 
 async def run_memory_golden_evaluation(*, workdir: str | Path | None = None) -> dict[str, Any]:

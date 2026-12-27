@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass, field
 
 from entelechy.config import AgentConfig
-from entelechy.legacy.compat import ReActAgent
+from entelechy.core.native_task import run_native_task
 from entelechy.models.llm_adapter import LLMAdapter, Message, create_adapter
 
 logger = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ class Specialist:
     name: str
     description: str
     system_prompt: str
-    agent: ReActAgent | None = None
+    agent: object | None = None
 
 
 @dataclass
@@ -99,18 +99,14 @@ class SwarmOrchestrator:
             if not specialist:
                 continue
 
-            # Create agent if not exists
-            if specialist.agent is None:
-                specialist.agent = ReActAgent(self.config)
-
-            # Build prompt with accumulated context
+            # Build prompt with accumulated context and run on the native kernel.
             prompt = (
                 f"{specialist.system_prompt}\n\n"
                 f"{context}\n"
                 f"请完成你的部分任务。"
             )
 
-            result = await specialist.agent.run(prompt)
+            result = await run_native_task(self.config, prompt)
             task.results.append({
                 "specialist": specialist_name,
                 "answer": result.answer,
@@ -122,9 +118,6 @@ class SwarmOrchestrator:
         return task
 
     async def close(self) -> None:
-        for s in self.specialists.values():
-            if s.agent is not None:
-                await s.agent.close()
         await self.llm.close()
 
     async def __aenter__(self) -> SwarmOrchestrator:

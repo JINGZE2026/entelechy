@@ -256,7 +256,7 @@ class AgentPool:
         and runs the task prompt through it.
         """
         from entelechy.config import AgentConfig
-        from entelechy.legacy.compat import ReActAgent
+        from entelechy.core.native_task import run_native_task
 
         workspace = task.worktree or self.config.workspace or os.getcwd()
         workspace_path = Path(workspace).resolve()
@@ -264,8 +264,6 @@ class AgentPool:
         runtime_dir.mkdir(parents=True, exist_ok=True)
         memory = {"db_path": str(runtime_dir / "memory.db")}
         config = AgentConfig(workspace=str(workspace_path), memory=memory)
-
-        agent = ReActAgent(config)
 
         # Inject dependency results into context
         dep_context = ""
@@ -279,15 +277,16 @@ class AgentPool:
             full_prompt = f"Context from previous tasks:{dep_context}\n\nTask: {task.prompt}"
 
         try:
-            result = await asyncio.wait_for(agent.run(full_prompt), timeout=task.timeout)
+            result = await asyncio.wait_for(
+                run_native_task(config, full_prompt, max_iterations=config.max_react_iterations),
+                timeout=task.timeout,
+            )
             return result
         except asyncio.TimeoutError:
             raise
         except Exception as exc:
             logger.error("Agent execution failed for task %s: %s", task.id, exc)
             raise
-        finally:
-            await agent.close()
 
     @staticmethod
     def _normalize_result(result: Any) -> tuple[Any, dict[str, Any]]:
