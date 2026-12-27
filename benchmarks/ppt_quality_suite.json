@@ -7,13 +7,27 @@
       "id": "ppt_product_launch",
       "domain": "ppt",
       "task": "把工作区里的 meeting_notes.md 做成一份可直接演示的产品发布 PPT，12-15 页：包含封面、目录、市场机会、产品线、关键数据、风险、Q4 计划和总结；关键数字必须来自材料，至少包含一页图表。",
-      "fixtures": ["meeting_notes.md"],
+      "fixtures": [
+        "meeting_notes.md"
+      ],
       "checks": {
-        "deliverable_ext": [".pptx"],
+        "deliverable_ext": [
+          ".pptx"
+        ],
         "min_slides": 12,
         "max_slides": 15,
-        "must_mention": ["4,860", "91.2", "5,800"],
-        "must_contain_sections": ["目录", "市场", "产品", "风险", "总结"],
+        "must_mention": [
+          "4,860",
+          "91.2",
+          "5,800"
+        ],
+        "must_contain_sections": [
+          "目录",
+          "市场",
+          "产品",
+          "风险",
+          "总结"
+        ],
         "require_chart_or_table": true
       }
     },
@@ -23,10 +37,19 @@
       "task": "围绕“2026 年企业级 AI Agent 落地进展”做一份 10-14 页的研究汇报 PPT：包含目录、研究背景、方法、关键发现、案例、风险与建议；关键论断带来源，至少包含一页表格或图表。",
       "fixtures": [],
       "checks": {
-        "deliverable_ext": [".pptx"],
+        "deliverable_ext": [
+          ".pptx"
+        ],
         "min_slides": 10,
         "max_slides": 14,
-        "must_contain_sections": ["目录", "背景", "方法", "发现", "风险", "建议"],
+        "must_contain_sections": [
+          "目录",
+          "背景",
+          "方法",
+          "发现",
+          "风险",
+          "建议"
+        ],
         "require_citations": true,
         "require_chart_or_table": true
       }
@@ -35,15 +58,114 @@
       "id": "ppt_quarterly_review",
       "domain": "ppt",
       "task": "用工作区 sales.csv 做一份季度经营复盘 PPT，8-12 页：包含目录、经营概览、区域/产品表现、异常点、风险与下季度行动；关键数字与图表必须来自 sales.csv，至少包含一页图表。",
-      "fixtures": ["sales.csv"],
+      "fixtures": [
+        "sales.csv"
+      ],
       "checks": {
-        "deliverable_ext": [".pptx"],
+        "deliverable_ext": [
+          ".pptx"
+        ],
         "min_slides": 8,
         "max_slides": 12,
-        "must_contain_sections": ["目录", "经营", "区域", "产品", "风险", "行动"],
+        "must_contain_sections": [
+          "目录",
+          "经营",
+          "区域",
+          "产品",
+          "风险",
+          "行动"
+        ],
         "require_chart_or_table": true,
         "require_data_source": "sales.csv"
       }
+    },
+    {
+      "id": "ppt_customer_review",
+      "domain": "ppt",
+      "split": "dev",
+      "task": "把工作区 meeting_notes.md 做成一份客户成功复盘 PPT，8-11 页：包含目录、客户增长、续费率、风险与下季度行动；关键数字必须来自材料，至少包含一页图表或表格。",
+      "fixtures": [
+        "meeting_notes.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".pptx"
+        ],
+        "min_slides": 8,
+        "max_slides": 11,
+        "must_mention": [
+          "91.2",
+          "893",
+          "127"
+        ],
+        "must_contain_sections": [
+          "目录",
+          "客户",
+          "续费",
+          "风险",
+          "行动"
+        ],
+        "require_chart_or_table": true
+      }
+    },
+    {
+      "id": "ppt_risk_plan",
+      "domain": "ppt",
+      "split": "holdout",
+      "task": "基于工作区 meeting_notes.md 制作一份风险与 Q4 行动 PPT，8-12 页：覆盖交付人力、定制化毛利率、竞品降价与 Q4 决议；关键数字必须来自材料，至少包含一页图表或表格。",
+      "fixtures": [
+        "meeting_notes.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".pptx"
+        ],
+        "min_slides": 8,
+        "max_slides": 12,
+        "must_mention": [
+          "4.8",
+          "31%",
+          "5,800"
+        ],
+        "must_contain_sections": [
+          "风险",
+          "交付",
+          "竞争",
+          "决议",
+          "目标"
+        ],
+        "require_chart_or_table": true
+      }
+    },
+    {
+      "id": "ppt_q4_team_plan",
+      "domain": "ppt",
+      "split": "holdout",
+      "task": "基于工作区 meeting_notes.md 制作一份 Q4 团队与经营计划 PPT，8-12 页：包含目录、Q4 目标、招聘计划、产品聚焦、财务红线；关键数字必须来自材料，至少包含一页图表或表格。",
+      "fixtures": [
+        "meeting_notes.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".pptx"
+        ],
+        "min_slides": 8,
+        "max_slides": 12,
+        "must_mention": [
+          "12",
+          "6",
+          "5,800"
+        ],
+        "must_contain_sections": [
+          "目录",
+          "目标",
+          "招聘",
+          "产品",
+          "财务"
+        ],
+        "require_chart_or_table": true
+      }
     }
-  ]
+  ],
+  "expanded_at": "2026-12-28"
 }

@@ -2,6 +2,16 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.30.0] - 2026-12-28
+### 执行对标行动方案（P0/P1 第一批）：定位、30 任务评测基线、可观测闭环与可靠性
+- **定位与 Hero Workflow（行动 1）**：新增 `docs/POSITIONING.md`（首批 ICP、核心楔子、Anti-scope、商业化假设与验证指标）；新增 `scripts/demo_hero_workflows.py` 与 3 个 15 分钟可验收工作流（本地经营数据复盘、本地代码修复测试闭环、本地资料研究与方案），映射到真实 benchmark 任务并支持 `--execute` 调用评测。
+- **跨域评测基线扩容（E1/行动 3）**：5 个 quality suite 由 11 任务扩展至 **30 任务**（document/data/coding/research/ppt 各 6），其中 **10 个 holdout（33%）**；新增会议记录、发布说明、库存数据、离线研究资料等 fixtures；新增 `ground_truth_key` 检查与嵌套 fixture 复制支持；新增 `benchmarks/quality_eval.py`（全量/子集/split 运行、输出 scorecard 与 Markdown 报告）；`quality_eval --dry-run` 接入 CI 与发布门禁。
+- **评测记分卡与成本/延迟/失败分类（E4/行动 4）**：新增 `benchmarks/scorecard_report.py`，汇总总通过率、按 domain 与 dev/holdout split 的通过率/平均分/p50/p95 耗时/成本/token/审批次数，统一失败分类（timeout、budget_limit、policy_approval、model_gateway、tool_execution、runtime_error、quality_gap、unknown），并输出失败任务与最慢任务 Top5；`capability_bench.py` 记录 split 与 failure_category。
+- **可靠性加固（E3/行动 5）**：后台任务结果写回增加幂等守卫（同一 task 只写回一次）；新增 `tests/test_reliability_fault_injection.py` 覆盖超时自动重试与单次写回、暂停/恢复、依赖失败快速失败。
+- **跨平台安全矩阵（E5）**：新增 `scripts/security_matrix.py`，探测 SSRF 字面量拦截（本机/整数/十六进制/元数据/私网/Unix 文件）、沙箱 backend/integrity 与核心安全测试套件；修复 CI 发现的 Linux bwrap 问题：`/tmp` tmpfs 覆盖后未重新只读绑定插件目录（`extra_read_paths`），现按路径追加 `--ro-bind` 并补回归测试。
+- **CI 稳定与离线评测**：`entelechy eval` 新增 `--mock` 离线确定性桩（CI Agent Eval Gate 不再访问外部模型 API）；修复 `AutomationsPanel` 模板折叠测试在跨平台/并发下的不稳定断言。
+- **说明**：本版本完成实验基础设施与 P0/P1 代码落地；30 任务真实模型全量基线（E1）、设计伙伴访谈/POC（E2）、全平台红队矩阵实跑（E5）需模型额度与真实用户参与，尚未产生对外数字。v1.29.0 公网 CI 实测暴露的 Linux bwrap/CI 问题已在本版本修复，后续以 `v1.30.0` 标签重新验证三平台产物与更新通道。
+
 ## [1.29.0] - 2026-12-27
 ### Phase 4：MCP 交互授权、插件沙箱、编排可视化、自动更新与隐私遥测
 - **MCP 交互式 OAuth 2.1（PKCE）**：

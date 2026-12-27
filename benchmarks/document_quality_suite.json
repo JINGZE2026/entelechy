@@ -9,13 +9,28 @@
       "id": "doc_project_plan",
       "domain": "document",
       "task": "根据工作区 project_brief.md 写一份项目实施方案文档（docx）：包含项目背景、项目目标、实施计划、里程碑、风险与应对、预算、附录章节；不少于 1200 字，至少包含 2 个表格，关键数字（3 个阶段、120 万元、6 名工程师）必须来自材料。",
-      "fixtures": ["project_brief.md"],
+      "fixtures": [
+        "project_brief.md"
+      ],
       "checks": {
-        "deliverable_ext": [".docx"],
-        "docx_sections": ["项目背景", "项目目标", "实施计划", "里程碑", "风险与应对", "预算", "附录"],
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "项目背景",
+          "项目目标",
+          "实施计划",
+          "里程碑",
+          "风险与应对",
+          "预算",
+          "附录"
+        ],
         "min_chars": 1200,
         "min_tables": 2,
-        "must_mention": ["120", "6"]
+        "must_mention": [
+          "120",
+          "6"
+        ]
       }
     },
     {
@@ -24,11 +39,132 @@
       "task": "写一份季度工作总结文档（docx），包含工作概览、关键成果、问题与改进、下季度计划四个章节，不少于 800 字，至少包含 1 个表格。",
       "fixtures": [],
       "checks": {
-        "deliverable_ext": [".docx"],
-        "docx_sections": ["工作概览", "关键成果", "问题与改进", "下季度计划"],
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "工作概览",
+          "关键成果",
+          "问题与改进",
+          "下季度计划"
+        ],
         "min_chars": 800,
         "min_tables": 1
       }
+    },
+    {
+      "id": "doc_project_proposal",
+      "domain": "document",
+      "split": "dev",
+      "task": "根据工作区 project_brief.md 编写项目建议书文档（docx）：包含项目背景、需求分析、技术方案、实施路线、预期收益、风险分析六个章节；不少于 1000 字，至少包含 1 个表格，必须准确提到 3 个阶段、120 万元预算和 6 名工程师。",
+      "fixtures": [
+        "project_brief.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "项目背景",
+          "需求分析",
+          "技术方案",
+          "实施路线",
+          "预期收益",
+          "风险分析"
+        ],
+        "min_chars": 1000,
+        "min_tables": 1,
+        "must_mention": [
+          "120",
+          "6",
+          "3"
+        ]
+      }
+    },
+    {
+      "id": "doc_risk_register",
+      "domain": "document",
+      "split": "holdout",
+      "task": "根据 project_brief.md 输出风险登记册（docx），包含风险登记、风险等级、应对措施、责任分工四个章节；不少于 800 字，至少包含 2 个表格，并提及数据权限、历史文档、参与度三类风险。",
+      "fixtures": [
+        "project_brief.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "风险登记",
+          "风险等级",
+          "应对措施",
+          "责任分工"
+        ],
+        "min_chars": 800,
+        "min_tables": 2,
+        "must_mention": [
+          "数据权限",
+          "历史文档",
+          "参与度"
+        ]
+      }
+    },
+    {
+      "id": "doc_meeting_minutes",
+      "domain": "document",
+      "split": "dev",
+      "task": "根据 meeting_transcript.md 整理会议纪要文档（docx），包含会议信息、讨论要点、决议事项、行动项四个章节；不少于 600 字，至少 1 个表格，准确提到林晓、周明、2026-12-30、280 万元与 3 个事项。",
+      "fixtures": [
+        "meeting_transcript.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "会议信息",
+          "讨论要点",
+          "决议事项",
+          "行动项"
+        ],
+        "min_chars": 600,
+        "min_tables": 1,
+        "must_mention": [
+          "林晓",
+          "周明",
+          "2026-12-30",
+          "280",
+          "3"
+        ]
+      }
+    },
+    {
+      "id": "doc_release_notes",
+      "domain": "document",
+      "split": "holdout",
+      "task": "根据 release_changelog.md 编写版本发布说明（docx），包含版本摘要、新增功能、修复问题、升级说明四个章节；不少于 500 字，至少 1 个表格，必须提到 1.29.0、MCP OAuth、插件沙箱、隐私遥测。",
+      "fixtures": [
+        "release_changelog.md"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".docx"
+        ],
+        "docx_sections": [
+          "版本摘要",
+          "新增功能",
+          "修复问题",
+          "升级说明"
+        ],
+        "min_chars": 500,
+        "min_tables": 1,
+        "must_mention": [
+          "1.29.0",
+          "MCP",
+          "插件沙箱",
+          "遥测"
+        ]
+      }
     }
-  ]
+  ],
+  "expanded_at": "2026-12-28"
 }

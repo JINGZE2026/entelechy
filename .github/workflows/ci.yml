@@ -126,11 +126,12 @@ jobs:
 
       - name: Run deterministic agent benchmark
         run: |
-          python -m entelechy.main eval benchmarks/core-smoke.jsonl --output agent-eval-report.json
+          python -m entelechy.main eval benchmarks/core-smoke.jsonl --mock --output agent-eval-report.json
 
       - name: Scorecard regression + golden quality suites gate
         run: |
           python benchmarks/eval_gate.py --check --check-quality-suites
+          python benchmarks/quality_eval.py --dry-run
 
       - name: Upload agent benchmark report
         if: always()

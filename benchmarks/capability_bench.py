@@ -156,9 +156,11 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
         if gt_path.is_file():
             gt = json.loads(gt_path.read_text(encoding="utf-8"))
             tol = checks.get("total_revenue_tolerance", 0.02)
-            target = gt["total_revenue"]
-            hit = any(abs(v - target) <= target * tol for v in _numbers(text))
-            add("total_revenue", hit, f"target={target}")
+            gt_key = str(checks.get("ground_truth_key") or "total_revenue")
+            target = gt.get(gt_key)
+            if target is not None:
+                hit = any(abs(v - float(target)) <= abs(float(target)) * tol for v in _numbers(text))
+                add(gt_key, hit, f"target={target}")
     elif task["domain"] == "app":
         text = main.read_text(encoding="utf-8", errors="replace").lower()
         for kw in checks.get("must_contain", []):
@@ -236,6 +238,7 @@ async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
     for name in fixtures:
         src = FIXTURE_DIR / name
         dst = ws / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
             shutil.copytree(src, dst)
         else:
@@ -308,11 +311,21 @@ async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
         if isinstance(res, dict):
             deliverables = res.get("deliverables") or []
     files = [str(p.relative_to(ws)) for p in sorted(ws.rglob("*")) if p.is_file() and p.name not in fixtures]
+    try:
+        from benchmarks.scorecard_report import classify_failure
+
+        failure_category = classify_failure({
+            "status": status, "error": error, "score": round(passed / len(checks), 3) if checks else 0.0,
+        })
+    except Exception:  # noqa: BLE001
+        failure_category = "unknown"
     record = {
         "id": task["id"],
         "domain": task["domain"],
+        "split": str(task.get("split") or "dev"),
         "status": status,
         "error": error,
+        "failure_category": failure_category,
         "elapsed_s": round(elapsed, 1),
         "iterations": iterations,
         "tool_calls": sum(1 for e in events if e.get("type") == "tool.completed"),

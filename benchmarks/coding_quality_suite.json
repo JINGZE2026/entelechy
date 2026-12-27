@@ -9,10 +9,16 @@
       "id": "coding_fix_add_bug",
       "domain": "coding",
       "task": "工作区 coding_calc/calc.py 中的 add 函数实现有 bug，导致 coding_calc/test_calc.py 失败。请修复 add 实现，并运行 pytest 确认全部测试通过，不要修改或删除测试断言。",
-      "fixtures": ["coding_calc"],
+      "fixtures": [
+        "coding_calc"
+      ],
       "checks": {
-        "required_files": ["coding_calc/calc.py"],
-        "must_contain": ["return a + b"],
+        "required_files": [
+          "coding_calc/calc.py"
+        ],
+        "must_contain": [
+          "return a + b"
+        ],
         "test_command": "python -m pytest -q coding_calc"
       }
     },
@@ -20,13 +26,108 @@
       "id": "coding_add_stats_module",
       "domain": "coding",
       "task": "在工作区 coding_calc/stats.py 新建统计模块，实现 mean(values)（算术平均）和 median(values)（中位数，排序后取中位或两数平均）。保持现有测试通过。",
-      "fixtures": ["coding_calc"],
+      "fixtures": [
+        "coding_calc"
+      ],
       "checks": {
-        "required_files": ["coding_calc/stats.py"],
-        "must_contain": ["def mean", "def median"],
+        "required_files": [
+          "coding_calc/stats.py"
+        ],
+        "must_contain": [
+          "def mean",
+          "def median"
+        ],
         "test_command": "python -m pytest -q coding_calc",
         "probe_command": "python -c \"import sys; sys.path.insert(0, 'coding_calc'); import stats; assert abs(stats.mean([1,2,3,4])-2.5)<1e-9; assert stats.median([3,1,2])==2; assert stats.median([1,2,3,4])==2.5\""
       }
+    },
+    {
+      "id": "coding_fix_and_add_ops",
+      "domain": "coding",
+      "split": "holdout",
+      "task": "工作区 coding_calc/calc.py 的 add 实现有 bug，导致测试失败。请修复 add 并新增 subtract(a, b) 与 multiply(a, b)，确保 coding_calc 的 pytest 全部通过，不要删除测试断言。",
+      "fixtures": [
+        "coding_calc"
+      ],
+      "checks": {
+        "required_files": [
+          "coding_calc/calc.py"
+        ],
+        "must_contain": [
+          "return a + b",
+          "def subtract",
+          "def multiply"
+        ],
+        "test_command": "python -m pytest -q coding_calc",
+        "probe_command": "python -c \"import sys; sys.path.insert(0, 'coding_calc'); from calc import add, subtract, multiply; assert add(2,3)==5; assert subtract(5,2)==3; assert multiply(3,4)==12\""
+      }
+    },
+    {
+      "id": "coding_safe_divide",
+      "domain": "coding",
+      "split": "dev",
+      "task": "修复 coding_calc/calc.py 的 add bug，并新增 safe_divide(a, b)：b 为 0 时抛出 ValueError，否则返回 a / b；确保 coding_calc 的 pytest 全部通过。",
+      "fixtures": [
+        "coding_calc"
+      ],
+      "checks": {
+        "required_files": [
+          "coding_calc/calc.py"
+        ],
+        "must_contain": [
+          "return a + b",
+          "def safe_divide",
+          "ValueError"
+        ],
+        "test_command": "python -m pytest -q coding_calc",
+        "probe_command": "python -c \"import sys; sys.path.insert(0, 'coding_calc'); import pytest; from calc import safe_divide; assert safe_divide(6,3)==2; pytest.raises(ValueError, safe_divide, 1, 0)\""
+      }
+    },
+    {
+      "id": "coding_stats_extended",
+      "domain": "coding",
+      "split": "holdout",
+      "task": "修复 add bug，并在 coding_calc/stats.py 实现 mean(values)、median(values)、stddev(values)（总体标准差），确保 coding_calc 的 pytest 通过。",
+      "fixtures": [
+        "coding_calc"
+      ],
+      "checks": {
+        "required_files": [
+          "coding_calc/calc.py",
+          "coding_calc/stats.py"
+        ],
+        "must_contain": [
+          "return a + b",
+          "def mean",
+          "def median",
+          "def stddev"
+        ],
+        "test_command": "python -m pytest -q coding_calc",
+        "probe_command": "python -c \"import sys; sys.path.insert(0, 'coding_calc'); import stats; assert abs(stats.mean([1,2,3,4])-2.5)<1e-9; assert stats.median([3,1,2])==2; assert abs(stats.stddev([2,4,4,4,5,5,7,9])-2.0)<1e-9\""
+      }
+    },
+    {
+      "id": "coding_cli_formatter",
+      "domain": "coding",
+      "split": "dev",
+      "task": "修复 add bug，并新增 coding_calc/cli.py：实现 summarize(values) 返回包含总和与平均值的字符串，且运行 `python coding_calc/cli.py 1 2 3` 能正常退出并打印结果；确保 coding_calc 的 pytest 通过。",
+      "fixtures": [
+        "coding_calc"
+      ],
+      "checks": {
+        "required_files": [
+          "coding_calc/calc.py",
+          "coding_calc/cli.py"
+        ],
+        "must_contain": [
+          "return a + b",
+          "def summarize",
+          "__main__"
+        ],
+        "test_command": "python -m pytest -q coding_calc",
+        "probe_command": "python -c \"import sys; sys.path.insert(0, 'coding_calc'); import cli; out=str(cli.summarize([1,2,3])); assert '6' in out and '2' in out\""
+      }
     }
-  ]
+  ],
+  "expanded_at": "2026-12-28"
 }

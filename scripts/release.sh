@@ -143,6 +143,7 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
 
   step "Benchmark scorecard regression gate + golden quality suites"
   "$PYTHON_BIN" "$ROOT/benchmarks/eval_gate.py" --check --check-quality-suites
+  "$PYTHON_BIN" "$ROOT/benchmarks/quality_eval.py" --dry-run
 
   step "Frontend typecheck / vitest / lint"
   (

@@ -1,0 +1,13 @@
+{
+  "rows": 6,
+  "total_inventory_value": 11740.0,
+  "below_reorder_skus": [
+    "SKU-B",
+    "SKU-D"
+  ],
+  "warehouses": [
+    "华东",
+    "华北",
+    "华南"
+  ]
+}

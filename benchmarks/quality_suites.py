@@ -31,7 +31,7 @@ ALLOWED_CHECK_KEYS = {
     "min_tables", "min_sections", "min_slides", "max_slides",
     # content / truth
     "must_mention", "must_contain", "must_contain_sections", "feature_keywords", "ground_truth",
-    "total_revenue_tolerance", "require_chart_or_table", "require_table",
+    "ground_truth_key", "total_revenue_tolerance", "require_chart_or_table", "require_table",
     "require_png", "require_citations", "require_data_source",
     "min_citation_markers", "min_reference_links", "min_references",
     # coding checks
@@ -88,6 +88,9 @@ def validate_suite_file(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
             problems.append(f"{label} ({task_id}): domain {task_domain!r} != suite domain {domain!r}")
         if len(str(task.get("task") or "").strip()) < 20:
             problems.append(f"{label} ({task_id}): task prompt missing/too short")
+        split = task.get("split")
+        if split is not None and split not in ("dev", "holdout"):
+            problems.append(f"{label} ({task_id}): invalid split {split!r}")
         checks = task.get("checks")
         if not isinstance(checks, dict) or not checks:
             problems.append(f"{label} ({task_id}): checks must be a non-empty object")
@@ -139,10 +142,24 @@ def validate_quality_suites(bench_dir: Path | None = None) -> dict[str, Any]:
         if required not in domains:
             problems.append(f"missing required domain suite: {required}")
     task_count = sum(len(s["tasks"]) for s in suites)
+    holdout_count = 0
+    for name in SUITE_FILES + OPTIONAL_SUITE_FILES:
+        path = base / name
+        if not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        holdout_count += sum(
+            1 for task in raw.get("tasks") or []
+            if isinstance(task, dict) and task.get("split") == "holdout"
+        )
     return {
         "passed": not problems,
         "suites": len(suites),
         "tasks": task_count,
+        "holdout_tasks": holdout_count,
         "domains": sorted(domains),
         "failures": problems,
     }
@@ -159,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     elif report["passed"]:
         print(
             f"QUALITY_SUITES_OK suites={report['suites']} tasks={report['tasks']} "
-            f"domains={','.join(report['domains'])}"
+            f"holdout={report['holdout_tasks']} domains={','.join(report['domains'])}"
         )
     else:
         for item in report["failures"]:

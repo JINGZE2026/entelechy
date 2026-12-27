@@ -5,14 +5,15 @@ import json
 from pathlib import Path
 
 
-def test_ppt_quality_suite_has_three_actionable_tasks():
+def test_ppt_quality_suite_has_actionable_tasks():
     root = Path(__file__).resolve().parents[1]
     suite = json.loads((root / "benchmarks" / "ppt_quality_suite.json").read_text(encoding="utf-8"))
     tasks = suite["tasks"]
 
     assert suite["suite"] == "ppt-quality-v1"
-    assert len(tasks) == 3
-    assert len({task["id"] for task in tasks}) == 3
+    assert len(tasks) == 6
+    assert len({task["id"] for task in tasks}) == len(tasks)
+    assert sum(1 for task in tasks if task.get("split") == "holdout") == 2
     for task in tasks:
         assert task["domain"] == "ppt"
         checks = task["checks"]

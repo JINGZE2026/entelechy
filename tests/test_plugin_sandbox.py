@@ -103,3 +103,23 @@ def test_manifest_can_explicitly_disable_sandbox_in_process(tmp_path):
     assert result["sandboxed"] == []
     out = asyncio.run(registry.get("plugin_write").handler(target="hi"))
     assert out == {"echo": "hi"}
+
+
+def test_bwrap_binds_plugin_folder_after_tmpfs(tmp_path):
+    from entelechy.core.sandbox_backend import build_bwrap_argv
+
+    ws = tmp_path / "ws"
+    plugin = tmp_path / "plugins" / "wb"
+    ws.mkdir(parents=True)
+    plugin.mkdir(parents=True)
+    argv = build_bwrap_argv("python plugin_worker.py", ws, extra_read_paths=[str(plugin)])
+    tmpfs_idx = argv.index("/tmp")
+    ro_bind_pairs = [
+        (argv[i + 1], argv[i + 2]) for i, item in enumerate(argv)
+        if item == "--ro-bind" and i + 2 < len(argv)
+    ]
+    plugin_resolved = str(plugin.resolve())
+    assert tmpfs_idx < len(argv)
+    assert (plugin_resolved, plugin_resolved) in ro_bind_pairs
+    plugin_bind_pos = [i for i, item in enumerate(argv) if item == plugin_resolved][-1]
+    assert plugin_bind_pos > tmpfs_idx

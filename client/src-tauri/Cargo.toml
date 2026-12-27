@@ -1,6 +1,6 @@
 [package]
 name = "entelechy-desktop"
-version = "1.29.0"
+version = "1.30.0"
 description = "Entelechy 自进化智能体桌面客户端"
 authors = ["Entelechy"]
 edition = "2021"

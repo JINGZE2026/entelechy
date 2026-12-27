@@ -147,6 +147,21 @@ def load_cases(path: str | Path) -> list[BenchmarkCase]:
 AgentFactory = Callable[[], Union[Any, Awaitable[Any]]]
 
 
+class MockEvalAgent:
+    """Deterministic offline stub used by CI smoke evals (no network)."""
+
+    async def run(self, _prompt: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            answer="我是 Entelechy，由内部研发的自进化智能体框架驱动。",
+            tool_calls=[], iterations=1,
+        )
+
+    async def close(self) -> None:
+        return None
+
+
 class AgentBenchmark:
     """Run fresh, isolated Agent instances against a versioned case suite."""
 

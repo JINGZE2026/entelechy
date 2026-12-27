@@ -9,12 +9,20 @@
       "id": "data_sales_report",
       "domain": "data",
       "task": "分析工作区 sales.csv（列：month,region,product,revenue,units），输出至少一张 PNG 图表和一份中文 Markdown 报告（不少于 400 字）：总结趋势、区域/产品差异、异常点及所在月份与区域，关键总额必须与数据一致。",
-      "fixtures": ["sales.csv"],
+      "fixtures": [
+        "sales.csv"
+      ],
       "checks": {
-        "deliverable_ext": [".md"],
+        "deliverable_ext": [
+          ".md"
+        ],
         "require_png": true,
         "ground_truth": "sales_ground_truth.json",
-        "must_mention": ["2025-07", "华南", "华东"],
+        "must_mention": [
+          "2025-07",
+          "华南",
+          "华东"
+        ],
         "total_revenue_tolerance": 0.02,
         "min_chars": 400
       }
@@ -23,12 +31,112 @@
       "id": "data_anomaly_report",
       "domain": "data",
       "task": "分析工作区 sales.csv，找出异常月份与区域，输出 anomaly_report.md（不少于 300 字），说明异常判定依据与环比变化，报告需明确提到异常与华南。",
-      "fixtures": ["sales.csv"],
+      "fixtures": [
+        "sales.csv"
+      ],
       "checks": {
-        "deliverable_ext": [".md"],
+        "deliverable_ext": [
+          ".md"
+        ],
         "min_chars": 300,
-        "must_mention": ["异常", "华南"]
+        "must_mention": [
+          "异常",
+          "华南"
+        ]
+      }
+    },
+    {
+      "id": "data_region_ranking",
+      "domain": "data",
+      "split": "dev",
+      "task": "分析工作区 sales.csv，输出 region_report.md（不少于 400 字）和至少一张 PNG 图表：按区域汇总营收并排序，说明华东、华北、华南的贡献与差异，关键总额需与数据一致。",
+      "fixtures": [
+        "sales.csv"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".md"
+        ],
+        "require_png": true,
+        "ground_truth": "sales_ground_truth.json",
+        "total_revenue_tolerance": 0.02,
+        "must_mention": [
+          "华东",
+          "华北",
+          "华南"
+        ],
+        "min_chars": 400
+      }
+    },
+    {
+      "id": "data_product_mix",
+      "domain": "data",
+      "split": "dev",
+      "task": "分析 sales.csv，输出 product_report.md（不少于 350 字）：比较 A、B 两条产品线的营收与销量差异，说明各自占比，并给出至少一条经营建议；关键总额必须与数据一致。",
+      "fixtures": [
+        "sales.csv"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".md"
+        ],
+        "ground_truth": "sales_ground_truth.json",
+        "total_revenue_tolerance": 0.02,
+        "must_mention": [
+          "A",
+          "B",
+          "占比"
+        ],
+        "min_chars": 350
+      }
+    },
+    {
+      "id": "data_inventory_report",
+      "domain": "data",
+      "split": "holdout",
+      "task": "分析工作区 inventory.csv（列：sku,warehouse,stock,reorder_level,unit_cost），输出 inventory_report.md（不少于 350 字）和至少一张 PNG 图表：指出库存总值、库存低于补货阈值的 SKU 以及补货建议，关键库存总值必须与数据一致。",
+      "fixtures": [
+        "inventory.csv"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".md"
+        ],
+        "require_png": true,
+        "ground_truth": "inventory_ground_truth.json",
+        "ground_truth_key": "total_inventory_value",
+        "total_revenue_tolerance": 0.02,
+        "must_mention": [
+          "SKU-B",
+          "SKU-D",
+          "补货"
+        ],
+        "min_chars": 350
+      }
+    },
+    {
+      "id": "data_weekly_trend",
+      "domain": "data",
+      "split": "holdout",
+      "task": "分析 sales.csv 的月度趋势，输出 trend_report.md（不少于 350 字）和至少一张 PNG 图表：说明 2025-07 与 2025-08 的变化、异常点及原因假设；关键总额必须与数据一致。",
+      "fixtures": [
+        "sales.csv"
+      ],
+      "checks": {
+        "deliverable_ext": [
+          ".md"
+        ],
+        "require_png": true,
+        "ground_truth": "sales_ground_truth.json",
+        "total_revenue_tolerance": 0.02,
+        "must_mention": [
+          "2025-07",
+          "2025-08",
+          "趋势"
+        ],
+        "min_chars": 350
       }
     }
-  ]
+  ],
+  "expanded_at": "2026-12-28"
 }

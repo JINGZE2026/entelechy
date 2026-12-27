@@ -19,7 +19,7 @@ class TestVersionAndConfigAlignment:
         client_pkg = json.loads((ROOT / "client" / "package.json").read_text(encoding="utf-8"))
         ext_pkg = json.loads((EXT / "package.json").read_text(encoding="utf-8"))
         lock = json.loads((EXT / "package-lock.json").read_text(encoding="utf-8"))
-        assert client_pkg["version"] == entelechy.__version__ == "1.29.0"
+        assert client_pkg["version"] == entelechy.__version__ == "1.30.0"
         assert ext_pkg["version"] == entelechy.__version__
         assert lock["version"] == entelechy.__version__
         assert lock["packages"][""]["version"] == entelechy.__version__
@@ -144,13 +144,13 @@ class TestSelectionContextAndInlineDiff:
     def test_vsix_artifact_is_packaged_and_versioned(self):
         import zipfile
 
-        vsix = EXT / "entelechy-vscode-1.29.0.vsix"
+        vsix = EXT / "entelechy-vscode-1.30.0.vsix"
         assert vsix.is_file(), "VSIX not built"
         with zipfile.ZipFile(vsix) as z:
             names = set(z.namelist())
             assert {"extension.vsixmanifest", "[Content_Types].xml", "extension/package.json",
                     "extension/out/extension.js", "extension/out/client.js", "extension/media/main.js"} <= names
             manifest = z.read("extension.vsixmanifest").decode("utf-8")
-            assert 'Id="entelechy-vscode"' in manifest and 'Version="1.29.0"' in manifest
+            assert 'Id="entelechy-vscode"' in manifest and 'Version="1.30.0"' in manifest
             pkg = json.loads(z.read("extension/package.json").decode("utf-8"))
-            assert pkg["version"] == "1.29.0"
+            assert pkg["version"] == "1.30.0"

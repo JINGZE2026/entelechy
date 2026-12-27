@@ -1203,14 +1203,17 @@ def eval_agent(
     repeat: int = typer.Option(1, min=1, max=20, help="每个用例重复次数"),
     max_concurrent: int = typer.Option(1, min=1, max=16, help="最大并发 Agent 数"),
     auto_confirm: bool = typer.Option(False, "--auto-confirm", help="允许评测用例执行需确认工具"),
+    mock: bool = typer.Option(False, "--mock", help="使用离线确定性桩 Agent（CI 冒烟，不发网络请求）"),
 ) -> None:
     """运行任务级 Agent 评测，并生成可用于 CI 对比的 JSON 报告。"""
-    from entelechy.eval.agent_benchmark import AgentBenchmark, load_cases
+    from entelechy.eval.agent_benchmark import AgentBenchmark, MockEvalAgent, load_cases
 
     config = AgentConfig.load_default()
     suite = load_cases(cases)
 
     def factory():
+        if mock:
+            return MockEvalAgent()
         agent = NativeAgent(config)
         if auto_confirm:
             async def approve(_tool: str, _arguments: dict) -> bool:

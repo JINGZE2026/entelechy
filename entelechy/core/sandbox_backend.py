@@ -76,6 +76,7 @@ def build_bwrap_argv(
     workspace: str | Path = ".",
     *,
     allow_network: bool = False,
+    extra_read_paths: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     ws = str(Path(workspace).expanduser().resolve())
     argv = [
@@ -88,6 +89,16 @@ def build_bwrap_argv(
         "--bind", ws, ws,
         "--chdir", ws,
     ]
+    # /tmp is replaced by a tmpfs above, so callers that need read-only access
+    # to files under /tmp (e.g. installed plugins in pytest or temp dirs) must
+    # have those paths re-bound after the tmpfs mount.
+    seen: set[str] = {ws}
+    for raw_path in extra_read_paths or ():
+        resolved = str(Path(raw_path).expanduser().resolve())
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        argv += ["--ro-bind", resolved, resolved]
     if not allow_network:
         argv.append("--unshare-net")
     argv += ["--", "/bin/sh", "-c", command]
@@ -121,5 +132,7 @@ def wrap_command(
         )
         return argv, info
     if backend == "bwrap":
-        return build_bwrap_argv(command, workspace, allow_network=allow_network), info
+        return build_bwrap_argv(
+            command, workspace, allow_network=allow_network, extra_read_paths=extra_read_paths,
+        ), info
     return None, info

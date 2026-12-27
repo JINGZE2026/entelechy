@@ -33,6 +33,12 @@ npm run tauri dev
 
 崩溃与匿名质量遥测**默认关闭**，不会上传任何数据。可在 设置 → 服务与高级 → 隐私与诊断 中显式开启：仅在本机 `~/.config/entelechy/telemetry_events.jsonl`（权限 `0600`，最多 200 条）记录脱敏后的崩溃/质量事件；关闭开关会立即清空本地记录并重置匿名标识。
 
+### 定位、Hero Workflow 与评测
+
+- 产品定位、首批 ICP 与 3 个 15 分钟可验收工作流见 [`docs/POSITIONING.md`](docs/POSITIONING.md)。
+- 跨域评测（30 任务 / 10 holdout、失败分类、成本延迟报表）见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
+- 快速演示卡片：`python scripts/demo_hero_workflows.py --list`；执行：`python scripts/demo_hero_workflows.py --workflow sales --execute`。
+
 ## 核心能力
 
 - 流式 ReAct 对话、工具调用、会话和记忆
@@ -53,7 +59,7 @@ pytest -q
 
 ```bash
 python scripts/bump_version.py --check            # 仅校验所有版本同步点一致（CI 也会运行）
-scripts/release.sh --version 1.29.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
+scripts/release.sh --version 1.30.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
 scripts/release.sh --dry-run                      # 只打印发布计划
 scripts/release.sh --skip-smoke --skip-install    # 只构建产物
 ```

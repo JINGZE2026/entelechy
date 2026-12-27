@@ -1,0 +1,7 @@
+sku,warehouse,stock,reorder_level,unit_cost
+SKU-A,华东,120,50,35.5
+SKU-B,华东,20,40,18.0
+SKU-C,华北,80,30,22.5
+SKU-D,华南,15,25,60.0
+SKU-E,华北,200,100,9.5
+SKU-F,华南,60,30,42.0

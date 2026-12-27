@@ -9,6 +9,7 @@ The embedding results are cached in a SQLite vec table for fast cosine similarit
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -202,7 +203,8 @@ class SparseVectorFallback(EmbeddingProvider):
         vec = [0.0] * self._dim
         words = text.lower().split()
         for word in words:
-            idx = hash(word) % self._dim
+            digest = hashlib.blake2b(word.encode("utf-8"), digest_size=8).digest()
+            idx = int.from_bytes(digest, "big") % self._dim
             vec[idx] += 1.0
         # Normalize
         norm = math.sqrt(sum(v * v for v in vec))

@@ -146,6 +146,7 @@ class BackgroundTaskManager:
         self._task_timeout = task_timeout
         self._tasks: dict[str, BackgroundTask] = {}
         self._async_tasks: dict[str, asyncio.Task] = {}
+        self._writeback_done: set[str] = set()
         self._history: dict[str, deque] = {}
         self._subscribers: dict[str, set[asyncio.Queue]] = {}
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -906,9 +907,12 @@ class BackgroundTaskManager:
     def _write_back(self, task: BackgroundTask, result_text: str) -> None:
         if self._session_manager is None or not result_text:
             return
+        if task.id in self._writeback_done:
+            return
         try:
             content = f"[后台任务完成] {task.title}\n{result_text}"
             self._session_manager.add_message(task.session_id, "assistant", content)
+            self._writeback_done.add(task.id)
         except Exception:
             logger.exception("Failed to write back result of task %s", task.id)
 
