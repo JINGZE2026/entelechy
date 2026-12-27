@@ -1,0 +1,48 @@
+"""P2 regressions: tool contract coverage after builtin-tools split."""
+from __future__ import annotations
+
+from entelechy.config import AgentConfig
+from entelechy.tools import register_builtin_tools
+from entelechy.tools.registry import ToolRegistry
+
+
+def _registry() -> ToolRegistry:
+    registry = ToolRegistry(AgentConfig().tools)
+    register_builtin_tools(registry)
+    return registry
+
+
+def test_every_builtin_tool_has_complete_contract_fields():
+    registry = _registry()
+    tools = registry.list_tools()
+    assert len(tools) >= 80
+    for spec in tools:
+        assert isinstance(spec.output_schema, dict), spec.name
+        assert spec.output_schema.get("type") == "object", spec.name
+        assert isinstance(spec.path_fields, tuple), spec.name
+        if spec.read_only:
+            assert callable(spec.is_concurrency_safe), spec.name
+
+
+def test_path_fields_are_derived_and_explicit_overrides_are_preserved():
+    registry = _registry()
+    by_name = {spec.name: spec for spec in registry.list_tools()}
+    # Explicit contract map wins over schema auto-derivation.
+    assert by_name["make_chart"].path_fields == ("data_path", "filename")
+    assert by_name["duckdb_query"].path_fields == ("sources",)
+    assert by_name["extract_archive"].path_fields == ("archive_path", "extract_to")
+    # Auto-derived from parameters for standard path tools.
+    assert "path" in by_name["file_write"].path_fields
+    assert "path" in by_name["file_read"].path_fields
+    # Tools without filesystem arguments stay empty (not undefined).
+    assert by_name["web_fetch"].path_fields == ()
+
+
+def test_process_and_network_tools_are_marked_cancelable():
+    registry = _registry()
+    by_name = {spec.name: spec for spec in registry.list_tools()}
+    assert by_name["shell_execute"].cancelable is True
+    assert by_name["browser_navigate"].cancelable is True
+    # Pure read-only local tools are concurrency-safe predicates.
+    assert callable(by_name["file_read"].is_concurrency_safe)
+    assert by_name["file_read"].is_concurrency_safe({}) is True

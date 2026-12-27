@@ -146,7 +146,11 @@ class TestOutputFilenameSupport:
 
     def test_tool_schemas_expose_filename(self):
         root = Path(__file__).resolve().parents[1]
-        src = (root / "entelechy" / "tools" / "__init__.py").read_text(encoding="utf-8")
+        tools_dir = root / "entelechy" / "tools"
+        src = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [tools_dir / "__init__.py", *sorted(tools_dir.glob("builtin_*_tools.py"))]
+        )
         assert 'filename=kwargs.get("filename", "")' in src
         assert src.count('"filename": {"type": "string"') >= 2
 
