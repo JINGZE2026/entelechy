@@ -96,6 +96,20 @@ class TestDaemonCli:
         assert calls == [True]
 
 
+class TestResourceLimiterWindowsFallback:
+    def test_runs_without_posix_resource_module(self, monkeypatch):
+        import sys
+
+        import entelechy.security.resource_limiter as rl
+
+        monkeypatch.setattr(rl, "resource", None)
+        limiter = rl.ResourceLimiter(rl.ResourceLimits(max_memory_mb=256, cpu_time_seconds=10))
+        assert limiter.limits.to_rlimit_dict() == {}
+        result = limiter.run_with_limits([sys.executable, "-c", "print(42)"], timeout=10)
+        assert result["exit_code"] == 0
+        assert "42" in result["stdout"]
+
+
 class TestNetworkPolicyEndpoint:
     def test_check_endpoint_blocks_loopback_and_allows_public(self, monkeypatch):
         from entelechy.api_server import create_app

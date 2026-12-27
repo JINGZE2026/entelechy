@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import re
 import subprocess
-import tomllib
 from pathlib import Path
+
+import pytest
+
+tomllib = pytest.importorskip("tomllib", reason="tomllib requires Python 3.11+")
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "client" / "src"
@@ -56,8 +59,6 @@ class TestDependencyLock:
         assert script.is_file()
         assert script.stat().st_mode & 0o111, "lock_deps.sh must be executable"
         if not (ROOT / ".venv" / "bin" / "python").exists():
-            import pytest
-
             pytest.skip("requirements.lock is checked against the local dev .venv; absent in clean CI clones")
         syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
         assert syntax.returncode == 0, syntax.stderr

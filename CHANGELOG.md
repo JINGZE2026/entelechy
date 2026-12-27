@@ -20,6 +20,7 @@
 - 新增回归：`tests/test_v1260_hardening.py`（DNS 固定、重定向/重绑定、策略端点）与 `tests/test_db_migrations.py`（迁移顺序、幂等、失败回滚、旧库升级）。
 - 说明：签名策略仍为 ad-hoc（Apple Developer ID 付费决策暂缓）；GitHub 远端与 CI 实际执行待 `gh auth login` 后完成。
 - **远端仓库与 CI 实跑修复**：创建私有仓库并推送 `main` + `v1.26.0`；CI 测试矩阵固定在 `ubuntu-22.04`（Ubuntu 26.04 无 Python 3.9 安装包）、工作流补建 VSIX 供打包测试、Windows 依赖安装改用 bash；若干测试去除本机路径/本地产物/空闲 Docker 假设，确保干净克隆与多平台 CI 可复现。
+- **Windows 冻结兼容**：`security/resource_limiter.py` 对 POSIX-only 的 `resource` 模块做条件导入并在 Windows 退化为直接执行 + 超时控制，修复 Windows sidecar 启动即崩溃；`pyproject.toml`/`requirements.txt` 补充 `aiohttp` 依赖。桌面发布工作流按平台指定 bundle 目标、Intel macOS 改用 `macos-15-intel` 并移除未配置的空签名环境变量。
 
 ## [1.25.1] - 2026-12-27
 ### 安全与执行边界收口（剩余审计项）

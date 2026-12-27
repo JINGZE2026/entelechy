@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import os
-import resource
 import signal
 import subprocess
 import sys
@@ -17,6 +16,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+try:  # POSIX-only; Windows falls back to timeout/monitor based limits.
+    import resource
+except ImportError:  # pragma: no cover - exercised on Windows
+    resource = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,8 @@ class ResourceLimits:
         """Convert to POSIX rlimit settings for the limiter wrapper script."""
         limits = {}
         MB = 1024 * 1024
+        if resource is None:
+            return limits
 
         # RLIMIT_AS — virtual memory (address space)
         mem_bytes = self.max_memory_mb * MB
@@ -162,10 +168,10 @@ os.execvp(sys.argv[1], sys.argv[1:])
         Returns dict with keys: exit_code, stdout, stderr, timed_out, usage
         """
         timeout = timeout or self.limits.cpu_time_seconds
-        wrapper_path = self.write_wrapper_script()
+        wrapper_path = self.write_wrapper_script() if resource is not None else None
 
         try:
-            full_cmd = [sys.executable, wrapper_path] + command
+            full_cmd = [sys.executable, wrapper_path] + command if wrapper_path else list(command)
             result = subprocess.run(
                 full_cmd,
                 capture_output=True,
@@ -198,10 +204,11 @@ os.execvp(sys.argv[1], sys.argv[1:])
                 "oom_killed": False,
             }
         finally:
-            try:
-                os.unlink(wrapper_path)
-            except OSError:
-                pass
+            if wrapper_path:
+                try:
+                    os.unlink(wrapper_path)
+                except OSError:
+                    pass
 
     def _check_oom(self, return_code: int, stderr: str) -> bool:
         """Check if process was killed by OOM killer."""

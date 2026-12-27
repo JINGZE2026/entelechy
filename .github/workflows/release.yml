@@ -26,15 +26,19 @@ jobs:
           - label: macos-arm64
             os: macos-latest
             target: aarch64-apple-darwin
+            bundles: app,dmg
           - label: macos-x64
-            os: macos-13
+            os: macos-15-intel
             target: x86_64-apple-darwin
+            bundles: app,dmg
           - label: linux-x64
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
           - label: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -68,7 +72,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
-            patchelf build-essential curl wget file libssl-dev libxdo-dev
+            patchelf build-essential curl wget file libssl-dev libxdo-dev libfuse2
 
       # ------------------------------------------------------------------
       # Backend sidecar (PyInstaller)
@@ -128,20 +132,13 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # macOS signing + notarization (optional; unsigned builds still work
-          # but users must clear the quarantine attribute manually)
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Windows code signing (optional)
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Signing is intentionally not wired while the project ships ad-hoc /
+          # unsigned local builds: passing unset signing secrets as empty env
+          # vars makes Tauri try to import an empty keychain certificate and
+          # fail the macOS bundle step.
         with:
           projectPath: client
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
           tagName: ${{ github.ref_name }}
           releaseName: 'Entelechy ${{ github.ref_name }}'
           releaseBody: |
