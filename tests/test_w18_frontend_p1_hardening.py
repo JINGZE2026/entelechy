@@ -96,23 +96,18 @@ class TestSmallFixes:
 
 class TestCssSplit:
     def test_styles_split_into_ordered_modules(self):
+        from css_layout import BUNDLES, bundle_imports
+
         styles_dir = SRC / "styles"
-        names = [
-            "01-tokens.css",
-            "02-base.css",
-            "03-chat.css",
-            "04-components.css",
-            "05-views.css",
-            "06-panels.css",
-            "07-themes.css",
-            "08-a11y.css",
-            "09-workbench.css",
-        ]
         barrel = _read(SRC / "styles.css")
         assert "{" not in barrel, "styles.css should only contain ordered @import statements"
-        for name in names:
+        assert bundle_imports() == [name for name, _ in BUNDLES]
+        assert len(BUNDLES) <= 9
+        for name, layers in BUNDLES:
             assert (styles_dir / name).is_file(), name
             assert f'@import "./styles/{name}";' in barrel
+            for layer in layers:
+                assert (styles_dir / "layers" / layer).is_file(), layer
 
     def test_final_contrast_tokens_still_present_after_split(self):
         css = "\n".join(_read(path) for path in sorted((SRC / "styles").glob("*.css")))

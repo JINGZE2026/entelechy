@@ -14,10 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 
-# Ratchet ceilings from the 1.25.0 audit (175 test files).
-MAX_STATIC_GUARD_FILES = 72
-MAX_PURE_STATIC_FILES = 33
-MIN_BEHAVIORAL_FILES = 139
+# Ratchet ceilings after the P2 static-guard slimming pass: 24 historical
+# CSS/UI one-off static files were removed in favour of the bundle generator
+# check + 31 frontend behavioural test files (147+ tests).
+MAX_STATIC_GUARD_FILES = 50
+MAX_PURE_STATIC_FILES = 12
+MIN_BEHAVIORAL_FILES = 143
 
 _BEHAVIOR_MARKERS = (
     "TestClient",

@@ -153,5 +153,5 @@ class TestPtyFrontendWiring:
         strings = _read(SRC / "i18n" / "strings.ts")
         for key in ("terminal.ptyOpen", "terminal.ptyClose", "terminal.ptyTitle", "terminal.ptySend"):
             assert f'"{key}":' in strings, key
-        css = _read(SRC / "styles" / "09-workbench.css")
+        css = _read(SRC / "styles" / "layers" / "09-workbench.css")
         assert ".wbt-pty" in css

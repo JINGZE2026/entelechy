@@ -162,9 +162,9 @@ def test_p2_escape_and_focus_trap_shared():
 def test_p2_dark_theme_is_warm_paper_and_hero_is_compact():
     # Phase 1 (v1.10): the effective palette moved to Pure White Precision in
     # 11-precision.css; the compact hero metric still lives in 10-paper.css.
-    paper = _read(SRC / "styles" / "10-paper.css")
+    paper = _read(SRC / "styles" / "layers" / "10-paper.css")
     assert "font-size: clamp(26px, 2.8vw, 34px);" in paper
-    precision = _read(SRC / "styles" / "11-precision.css")
+    precision = _read(SRC / "styles" / "layers" / "11-precision.css")
     assert "--bg: #ffffff;" in precision
     assert "--bg: #0f1115;" in precision
     assert "--accent: #2563eb;" in precision

@@ -59,7 +59,7 @@ def audit_css() -> list[str]:
             if m.group(1).lower() in BANNED_COLORS:
                 line = css[: m.start()].count("\n") + 1
                 issues.append(f"{rel}:{line}: low-contrast text colour {m.group(1)}")
-    a11y_css = (STYLES / "08-a11y.css").read_text(encoding="utf-8")
+    a11y_css = (STYLES / "layers" / "08-a11y.css").read_text(encoding="utf-8")
     if ":focus-visible" not in a11y_css or "outline: 2px solid var(--accent)" not in a11y_css:
         issues.append("css: global :focus-visible ring missing in 08-a11y.css")
     return issues

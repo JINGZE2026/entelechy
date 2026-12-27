@@ -116,6 +116,7 @@ fi
 step "Architecture and test-quality ratchets"
 "$PYTHON_BIN" "$ROOT/scripts/architecture_guard.py"
 "$PYTHON_BIN" "$ROOT/scripts/test_quality_audit.py" --check
+"$PYTHON_BIN" "$ROOT/scripts/bundle_styles.py" --check
 
 # The VSIX is packaged before pytest: tests/test_w13c asserts the versioned
 # VSIX exists, so it must be built right after the version bump.

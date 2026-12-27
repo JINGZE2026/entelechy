@@ -86,7 +86,7 @@ class TestDesignA11yBaseline:
         assert offline == [], offline
 
     def test_global_focus_visible_ring_exists(self):
-        css = (ROOT / "client/src/styles/08-a11y.css").read_text(encoding="utf-8")
+        css = (ROOT / "client/src/styles/layers/08-a11y.css").read_text(encoding="utf-8")
         assert ":focus-visible" in css
         assert "outline: 2px solid var(--accent)" in css
 

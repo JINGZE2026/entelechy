@@ -103,7 +103,7 @@ class TestTerminalFrontend:
         assert "<TerminalTab folder={folder} />" in status
 
     def test_terminal_css(self):
-        css = _read(SRC / "styles" / "09-workbench.css")
+        css = _read(SRC / "styles" / "layers" / "09-workbench.css")
         for sel in (".wbt-log", ".wbt-entry", ".wbt-stdout", ".wbt-stderr", ".wbt-input", ".wbt-hint"):
             assert sel in css, sel
 
@@ -127,7 +127,7 @@ class TestPanelFamilyUnification:
     def test_settings_uses_unified_header_icon_and_tokens(self):
         settings = _read(SRC / "components" / "SettingsPanel.tsx")
         assert '<Icon name="settings" size={16} /> {t("settings.title")}' in settings
-        css = _read(SRC / "styles" / "09-workbench.css")
+        css = _read(SRC / "styles" / "layers" / "09-workbench.css")
         for sel in (
             "html[data-theme] .panel-head",
             "html[data-theme] .settings-tabs button.active",

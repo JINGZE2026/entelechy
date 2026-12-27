@@ -161,7 +161,7 @@ class TestFrontendAndCapability:
         assert "api.terminalCancel(activeExecId)" in tab
         assert 't("terminal.cancelled")' in tab and 't("terminal.stop")' in tab
         assert "crypto.randomUUID" in tab
-        css = _read(SRC / "styles" / "09-workbench.css")
+        css = _read(SRC / "styles" / "layers" / "09-workbench.css")
         assert ".wbt-cancel" in css
 
     def test_tauri_capability_is_minimal(self):

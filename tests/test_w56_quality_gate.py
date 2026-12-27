@@ -50,9 +50,9 @@ def test_sidebar_buttons_accessible_name_matches_visible_text():
 
 
 def test_contrast_tokens_pass_axe():
-    css = _read(SRC / "styles" / "10-paper.css")
+    css = _read(SRC / "styles" / "layers" / "10-paper.css")
     assert "html[data-theme] .side-empty__s { opacity: 1; }" in css
-    precision = _read(SRC / "styles" / "11-precision.css")
+    precision = _read(SRC / "styles" / "layers" / "11-precision.css")
     assert "--primary-btn-muted: #a8a29a;" in precision
     assert "--primary-btn-muted: #4b5563;" in precision
     assert "--primary-btn-muted: #6f5d38;" not in precision

@@ -1,29 +1,14 @@
-/* Styles are split by concern; imports keep the original cascade order.
-   01–10 为历史层（legacy fallback）：为尚未被新层覆盖的组件提供兜底样式，
-   新视觉一律通过后面的累计层覆盖，不再往旧层追加规则。
-   11–14 为 Pure White Precision 累计层：底座 → 高频界面 → 次级面板 → 收口。 */
-@import "./styles/01-tokens.css";
-@import "./styles/02-base.css";
-@import "./styles/03-chat.css";
-@import "./styles/04-components.css";
-@import "./styles/05-views.css";
-@import "./styles/06-panels.css";
-@import "./styles/07-themes.css";
-@import "./styles/08-a11y.css";
-@import "./styles/09-workbench.css";
-@import "./styles/10-paper.css";
-@import "./styles/11-precision.css";
-@import "./styles/12-screens.css";
-@import "./styles/13-panels.css";
-@import "./styles/14-polish.css";
-@import "./styles/15-taskflow.css";
-@import "./styles/16-realtime.css";
-@import "./styles/17-detail.css";
-@import "./styles/18-trae-align.css";
-@import "./styles/19-workspace-tabs.css";
-@import "./styles/20-welcome.css";
-@import "./styles/21-preview-align.css";
-@import "./styles/22-doubao-align.css";
-@import "./styles/23-collapsed.css";
-@import "./styles/24-browser.css";
-@import "./styles/25-capability.css";
+/* Entelechy stylesheet entry.
+   Cascade order is significant: 9 semantic bundles are assembled from the 25
+   source layer fragments in ./styles/layers/ by scripts/bundle_styles.py.
+   Edit the layer fragments, run `python scripts/bundle_styles.py`, never edit
+   the generated bundles by hand. */
+@import "./styles/01-foundation.css";
+@import "./styles/02-chat-components.css";
+@import "./styles/03-views-panels.css";
+@import "./styles/04-themes-a11y.css";
+@import "./styles/05-workbench-paper.css";
+@import "./styles/06-precision-polish.css";
+@import "./styles/07-taskflow-detail.css";
+@import "./styles/08-workspace-browser.css";
+@import "./styles/09-capability.css";

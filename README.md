@@ -42,7 +42,7 @@ pytest -q
 
 ```bash
 python scripts/bump_version.py --check            # 仅校验所有版本同步点一致（CI 也会运行）
-scripts/release.sh --version 1.25.1               # 升版本 → 测试 → 构建 → 冒烟 → 安装
+scripts/release.sh --version 1.27.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
 scripts/release.sh --dry-run                      # 只打印发布计划
 scripts/release.sh --skip-smoke --skip-install    # 只构建产物
 ```

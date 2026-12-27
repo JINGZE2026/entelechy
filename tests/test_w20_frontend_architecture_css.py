@@ -102,7 +102,7 @@ class TestCssTokenDedupe:
 
     def test_token_dedupe_structure(self):
         # Token-only earlier blocks that were fully overridden are gone.
-        views = _read(SRC / "styles" / "05-views.css")
+        views = _read(SRC / "styles" / "layers" / "05-views.css")
         assert views.count("--surface-glass:") == 1
         assert views.count("--gold-hairline:") == 1
         # Media-scoped layout tokens remain intact.
@@ -118,7 +118,7 @@ class TestCiAndFonts:
         assert "npm ci" in ci
 
     def test_cross_platform_cjk_font_fallback(self):
-        tokens = _read(SRC / "styles" / "01-tokens.css")
+        tokens = _read(SRC / "styles" / "layers" / "01-tokens.css")
         assert '"Noto Sans CJK SC"' in tokens
         assert '"Source Han Sans SC"' in tokens
         assert '"Noto Sans Mono CJK SC"' in tokens

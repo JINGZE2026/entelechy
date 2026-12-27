@@ -64,6 +64,9 @@ jobs:
       - name: Test quality composition ratchet
         run: python scripts/test_quality_audit.py --check
 
+      - name: CSS bundles up to date
+        run: python scripts/bundle_styles.py --check
+
       - name: Ruff blocking gate (syntax + undefined names)
         run: |
           ruff check --select E9,F63,F7,F82 entelechy/ scripts/

@@ -24,4 +24,4 @@
 
 ## 项目背景
 - Entelechy：自进化认知智能体框架。Python 后端（`entelechy/`，FastAPI api_server）+ Tauri v2 Mac 客户端（`client/`）。
-- 测试：`tests/` 下 170+ 个测试文件，提交前应保证 `pytest -q` 全量通过。
+- 测试：`tests/` 下 150+ 个测试文件，提交前应保证 `pytest -q` 全量通过；前端 `npm test`。

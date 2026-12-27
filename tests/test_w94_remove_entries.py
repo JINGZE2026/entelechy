@@ -151,7 +151,7 @@ def test_new_file_opens_as_local_text_preview():
     app = _read(SRC / "App.tsx")
     hook = _read(SRC / "hooks" / "useWorkspaceTabs.ts")
     preview = _read(SRC / "components" / "ArtifactPreview.tsx")
-    css = _read(SRC / "styles" / "07-themes.css")
+    css = _read(SRC / "styles" / "layers" / "07-themes.css")
     assert "openArtifactTab(name, path)" in app
     assert "fsPath={wsActiveTab.fsPath}" in app
     assert "fsPath?: string" in hook

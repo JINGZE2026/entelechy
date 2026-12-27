@@ -2,6 +2,15 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.27.0] - 2026-12-27
+### Phase 2：架构偿还（巨型模块拆分、契约补齐、CSS 合并与测试瘦身）
+- **`api_server.py` 按域拆分**：6009 行 → 2287 行，路由按域抽到 13 个 `api_*_routes.py` 模块（memory/evolution、sessions/history、config/LLM、fs/terminal、capabilities、runs/goals、task/permissions/index、browser/media/remote、gateway、code agent、automations/research、session persistence），在 `create_app` 原位置注册以保持 FastAPI 路由顺序；运行时辅助函数/状态在调用时注入，loopback 守卫保持运行时动态解析。
+- **`tools/__init__.py` 按域拆分**：3579 行 → 177 行，10 个 `builtin_*_tools.py` 模块保持 116 个注册块顺序；新增 `tools/contract.py` 为全部 87 个内置工具补齐 `output_schema`、按 schema 自动推导 `path_fields`（显式覆盖优先）、`cancelable` 与只读工具并发安全谓词。
+- **legacy 依赖收敛第一步**：新增唯一兼容入口 `entelechy/legacy/compat.py`，CLI/web_ui/subagent/container_agent/agent_pool/swarm/eval 不再直接 import `legacy.agent`；`architecture_guard.py` 改为 AST 精确禁止新的直接依赖（仅在 `__init__` 导出与 compat 门面放行）。
+- **前端 CSS 合并**：25 层源片段迁至 `client/src/styles/layers/`，新增 `scripts/bundle_styles.py` 按原始 cascade 顺序生成并校验 9 个加载模块（`01-foundation.css` … `09-capability.css`）；`client/src/styles.css` 仅导入 9 个语义包，`--check` 接入 CI 与本地发布门禁；`a11y_audit.py` 与相关测试同步迁移。
+- **静态守卫测试瘦身**：移除 24 个已由 CSS 打包校验、架构门禁与前端行为测试覆盖的历史纯静态文件；纯静态守卫文件 33 → 9，静态守卫文件 72 → 48，行为测试文件 143 → 144；新增 `tests/test_architecture_contracts.py` 断言 CSS 打包与门禁。前端 vitest 31 文件 / 147 项全绿。
+- 说明：ReActAgent 运行时本体仍通过 `legacy/compat.py` 兼容门面保留，替换为 NativeAgentRunner 的逐调用方迁移留待后续阶段。
+
 ## [1.26.0] - 2026-12-27
 ### Phase 1：运行时统一、安全收尾与数据迁移
 - **DNS rebinding 防护（连接固定）**（`security/network_policy.py`）：

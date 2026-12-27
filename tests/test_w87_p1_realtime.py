@@ -201,9 +201,10 @@ def test_backend_and_frontend_realtime_wiring():
     assert 'className="act-row__timer"' in stream
     assert 'tf("act.row.runningFor", { seconds })' in stream
 
-    entry = _read(SRC / "styles.css")
-    assert entry.index('@import "./styles/16-realtime.css";') > entry.index('@import "./styles/15-taskflow.css";')
-    css = _read(SRC / "styles" / "16-realtime.css")
+    from css_layout import assert_layer_order
+
+    assert_layer_order("15-taskflow.css", "16-realtime.css")
+    css = _read(SRC / "styles" / "layers" / "16-realtime.css")
     assert "P1 实时感" in css
     assert "!important" not in css
     assert "html[data-theme][data-theme] .act-row__timer {" in css

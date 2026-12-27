@@ -117,4 +117,4 @@ class TestCssCleanup:
             p.read_text(encoding="utf-8") for p in (ROOT / "client/src/styles").glob("*.css")
         )
         assert not re.search(r"outline\s*:\s*none", css, re.I)
-        assert ":focus-visible" in (ROOT / "client/src/styles/08-a11y.css").read_text(encoding="utf-8")
+        assert ":focus-visible" in (ROOT / "client/src/styles/layers/08-a11y.css").read_text(encoding="utf-8")
