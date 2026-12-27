@@ -37,6 +37,7 @@ npm run tauri dev
 
 - 产品定位、首批 ICP 与 3 个 15 分钟可验收工作流见 [`docs/POSITIONING.md`](docs/POSITIONING.md)。
 - 跨域评测（30 任务 / 10 holdout、失败分类、成本延迟报表）见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)。
+- Harness v2（DeepSeek Flash 接入、按任务工具包 1.3k–2.2k schema tokens、领域工作流指导与冒烟结果）见 [`docs/HARNESS_V2.md`](docs/HARNESS_V2.md)。
 - 快速演示卡片：`python scripts/demo_hero_workflows.py --list`；执行：`python scripts/demo_hero_workflows.py --workflow sales --execute`。
 
 ## 核心能力
@@ -59,7 +60,7 @@ pytest -q
 
 ```bash
 python scripts/bump_version.py --check            # 仅校验所有版本同步点一致（CI 也会运行）
-scripts/release.sh --version 1.30.1               # 升版本 → 测试 → 构建 → 冒烟 → 安装
+scripts/release.sh --version 1.31.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
 scripts/release.sh --dry-run                      # 只打印发布计划
 scripts/release.sh --skip-smoke --skip-install    # 只构建产物
 ```

@@ -302,6 +302,7 @@ class AdapterModelGateway:
         content_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         finish_reason: str | None = None
+        chunk_usage: dict[str, Any] = {}
         try:
             async for chunk in stream:
                 text = getattr(chunk, "text", "") or ""
@@ -314,6 +315,9 @@ class AdapterModelGateway:
                 chunk_finish = getattr(chunk, "finish_reason", None)
                 if chunk_finish:
                     finish_reason = chunk_finish
+                usage = getattr(chunk, "usage", None)
+                if isinstance(usage, dict) and usage:
+                    chunk_usage = dict(usage)
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
             retryable = isinstance(exc, (TimeoutError, ConnectionError))
@@ -323,7 +327,7 @@ class AdapterModelGateway:
         normalized = ModelResponse(
             content=content,
             tool_calls=tool_calls,
-            usage={},
+            usage=chunk_usage,
             model=getattr(cfg, "model", None),
             finish_reason=finish_reason,
             attempt=self.attempts,

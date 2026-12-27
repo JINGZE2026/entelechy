@@ -221,6 +221,7 @@ class ReactStreamChunk:
 
     text: str = ""
     tool_calls: list[ToolCall] | None = None
+    usage: dict | None = None
     finish_reason: str | None = None
 
 
@@ -265,9 +266,11 @@ class LLMAdapter:
         "claude-haiku-4-5": 200_000,  # verified (Claude Haiku 4.5 = 200K context, 2026)
         # Kimi (Moonshot)
         "kimi-k3": 1_000_000,
-        # DeepSeek (V4)
-        "deepseek-v4-pro": 1_000_000,
-        "deepseek-v4-flash": 1_000_000,
+        # DeepSeek (V4 / V4.1) — verified via GET /v1/models context_window
+        "deepseek-flash": 1_048_576,
+        "deepseek-chat": 128_000,
+        "deepseek-v4-pro": 1_048_576,
+        "deepseek-v4-flash": 1_048_576,
         # Qwen (3.5 / 3.6 / 3.7 / 3.8 series + long + coder)
         "qwen3.7-max": 1_000_000,
         "qwen3.7-plus": 1_000_000,
@@ -687,9 +690,9 @@ class LLMAdapter:
                         ToolCall(id=acc["id"], name=acc["name"], arguments=acc["arguments"])
                         for _, acc in sorted(tool_acc.items())
                     ]
-                    yield ReactStreamChunk(text="", tool_calls=collected, finish_reason=finish_reason)
+                    yield ReactStreamChunk(text="", tool_calls=collected, finish_reason=finish_reason, usage=usage)
                 else:
-                    yield ReactStreamChunk(text="", tool_calls=None, finish_reason=finish_reason)
+                    yield ReactStreamChunk(text="", tool_calls=None, finish_reason=finish_reason, usage=usage)
                 return
             except Exception as exc:
                 if yielded_any:

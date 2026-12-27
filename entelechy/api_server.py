@@ -1283,6 +1283,7 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
         except Exception:  # noqa: BLE001
             pass
     from entelechy.core.runner_prompt import build_runner_system_prompt
+    from entelechy.tools.task_packs import apply_runner_v2
 
     resolved_profile = policy.tool_profile or getattr(tools_cfg, "default_profile", "core") or "core"
     runtime_facts: dict[str, Any] = {"workspace_trusted": bool(trusted)}
@@ -1297,17 +1298,16 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
         )
     except Exception:  # noqa: BLE001
         logger.debug("runner runtime facts unavailable", exc_info=True)
+    context, system_prompt = apply_runner_v2(
+        task_text, context, build_runner_system_prompt(workspace=str(workspace), tool_profile=str(resolved_profile), task_text=task_text, runtime_facts=runtime_facts)
+    )
     runner_kwargs: dict[str, Any] = {
         "store": store,
         "gateway": gateway,
         "executor": agent.executor,
         "policy": policy,
         "worker_id": f"api-worker-{run_id[-6:]}-{os.getpid()}",
-        "system_prompt": build_runner_system_prompt(
-            workspace=str(workspace), tool_profile=str(resolved_profile),
-            task_text=task_text,
-            runtime_facts=runtime_facts,
-        ),
+        "system_prompt": system_prompt,
         "tool_profile": resolved_profile,
         "context": context,
     }

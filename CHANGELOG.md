@@ -2,6 +2,14 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.31.0] - 2026-12-28
+### Harness v2 第一批：DeepSeek Flash 接入、按任务工具包、工作流指导与 usage 修复
+- **模型接入与路由**：本地接入 `deepseek-flash`（DeepSeek-V4.1-Flash，1,048,576 上下文 / 393,216 最大输出），API key 存本机钥匙串（不写仓库/配置）；主模型 `max_tokens` 提升至 32768；`deepseek-flash`/`deepseek-chat` 加入上下文窗口表（修复被误判为 8K 窗口截断的问题）；配置 `deepseek-chat` 作为规划/摘要轻模型 profile。
+- **按任务动态工具包（Harness v2）**：新增 `entelechy/tools/task_packs.py`，按 data/ppt/document/paper/research/coding/app/general 仅暴露 6–12 个核心工具并压缩 schema（约 15.4k → 1.3k–2.2k tokens），保留 MCP/插件/自定义工具；`api_server` 主运行路径、`capability_bench.py` 与 `quality_eval` 自动启用，并追加领域工作流指导（PPT 版式/字数、数据对账、论文引用、编码测试闭环）。
+- **流式 usage 修复**：`ReactStreamChunk.usage` 与 `AdapterModelGateway.complete_stream` 透传 usage，benchmark 正确记录 token；新增 `tests/test_harness_v2.py`。
+- **真实模型冒烟**：DeepSeek Flash + v2 在 data/coding/ppt/document/data-holdout/research 6 个任务全部 1.0 通过；例如 data_sales 107.2s（旧 dots 基线 252.6s/0.833）、coding 46.1s、ppt 100.3s（12 页含 chart/table）、doc 128.1s、inventory holdout 35.8s、research 160.9s。详见 `docs/HARNESS_V2.md`。
+- 说明：完整 30 任务基线、PPT 渲染级视觉 QA 与 PTC 代码模式留待下一批。
+
 ## [1.30.1] - 2026-12-28
 ### CI 三平台发布修复
 - 修复 `AutomationsPanel` 模板折叠测试在 Linux CI 并发/异步渲染下的不稳定断言：点击后使用 `waitFor` 重新查询 toggle 与模板网格，等待 React 状态落定。

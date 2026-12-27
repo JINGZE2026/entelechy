@@ -391,17 +391,25 @@ class NativeAgentRunner:
     def _tool_schemas(self) -> list[dict[str, Any]] | None:
         if self.registry is None:
             return None
-        profile = None if self.tool_profile in ("admin", "all") else self.tool_profile
         schemas: list[dict[str, Any]] | None = None
-        try:
-            schemas = self.registry.to_openai_functions(profile=profile)
-        except TypeError:
+        if self.context.get("v2_task_pack"):
             try:
-                schemas = self.registry.to_openai_functions()
+                from entelechy.tools.task_packs import pack_schemas
+
+                schemas = pack_schemas(self.context.get("task_type"), self.registry)
+            except Exception:
+                schemas = None
+        if schemas is None:
+            profile = None if self.tool_profile in ("admin", "all") else self.tool_profile
+            try:
+                schemas = self.registry.to_openai_functions(profile=profile)
+            except TypeError:
+                try:
+                    schemas = self.registry.to_openai_functions()
+                except Exception:
+                    return None
             except Exception:
                 return None
-        except Exception:
-            return None
         # C1: 有计划时才暴露 plan_update 内部工具（Runner 拦截，不走 executor）。
         if schemas is not None and self._plan is not None:
             schemas = [*schemas, PLAN_UPDATE_TOOL_SCHEMA]

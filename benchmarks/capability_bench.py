@@ -264,14 +264,23 @@ async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
     store = RunStore(str(root / "runs.db"))
     events: list[dict] = []
     session_id = f"capbench_{label}_{task['id']}_{int(time.time())}"
+    from entelechy.tools.task_packs import apply_v2_pack
+
+    task_type = str(task.get("domain") or "general")
+    base_prompt = build_runner_system_prompt(workspace=str(ws), tool_profile="core")
+    run_context, system_prompt = apply_v2_pack(
+        task_type,
+        {"workspace": str(ws), "workspace_trusted": True, "session_id": session_id},
+        base_prompt,
+    )
     runner = NativeAgentRunner(
         store=store,
         gateway=create_adapter(config),
         executor=executor,
         policy=policy,
-        system_prompt=build_runner_system_prompt(workspace=str(ws), tool_profile="all"),
-        tool_profile="all",
-        context={"workspace": str(ws), "workspace_trusted": True, "session_id": session_id},
+        system_prompt=system_prompt,
+        tool_profile="core",
+        context=run_context,
         on_event=lambda ev: events.append(ev),
     )
 

@@ -65,7 +65,7 @@ PROVIDER_PRESETS: dict[str, dict] = {
         "emoji": "🔥",
         "name": "DeepSeek",
         "base_url": "https://api.deepseek.com/v1",
-        "models": ["deepseek-v4-pro", "deepseek-v4-flash"],
+        "models": ["deepseek-flash", "deepseek-chat", "deepseek-v4-pro", "deepseek-v4-flash"],
         "default_model": "deepseek-v4-flash",
         "env_key": "DEEPSEEK_API_KEY",
     },
