@@ -5,12 +5,37 @@ developer's real ``~/.config/entelechy``, ``~/.entelechy`` or keychain.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def ensure_event_loop_for_py39():
+    """Python 3.9 asyncio primitives need a current loop at construction time.
+
+    pytest-asyncio clears/closes the loop between async tests; on 3.9 sync
+    tests that create asyncio.Queue/Semaphore/Feishu/WeChat gateways then hit
+    "There is no current event loop". Python 3.10+ creates loops lazily so this
+    shim is a no-op there.
+    """
+    if sys.version_info >= (3, 10):
+        yield
+        return
+    loop = None
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        pass
+    if loop is None or loop.is_closed():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    yield
 
 
 @pytest.fixture(scope="session", autouse=True)
