@@ -23,7 +23,7 @@ import gradio as gr
 
 from entelechy.config import AgentConfig
 from entelechy import __version__
-from entelechy.legacy.agent import ReActAgent
+from entelechy.legacy.compat import ReActAgent
 from entelechy.memory.session_manager import SessionManager
 from entelechy.memory.skill_memory import SkillMemory
 

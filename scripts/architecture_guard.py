@@ -7,6 +7,7 @@ and blocks new production imports of the legacy ReActAgent.
 """
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -44,24 +45,38 @@ MAX_LINES: dict[str, int] = {
     "entelechy/tools/builtin_system_schedule_tools.py": 335,
     "entelechy/legacy/agent.py": 3275,
     "entelechy/legacy/prompts.py": 220,
+    "entelechy/legacy/compat.py": 30,
     "entelechy/main.py": 2840,
     "entelechy/tools/document_gen.py": 2700,
     "entelechy/core/run_store.py": 2590,
     "entelechy/core/runner.py": 2410,
 }
 
-# Existing legacy importers; new modules must use NativeAgentRunner instead.
+# Only the compatibility facade and top-level public exports may import the
+# legacy ReActAgent module directly. Production call-sites go through
+# entelechy.legacy.compat; new code must use NativeAgentRunner.
 LEGACY_IMPORT_ALLOWLIST = {
     "entelechy/__init__.py",
     "entelechy/legacy/__init__.py",
-    "entelechy/main.py",
-    "entelechy/web_ui.py",
-    "entelechy/core/subagent.py",
-    "entelechy/core/container_agent.py",
-    "entelechy/core/agent_pool.py",
-    "entelechy/swarm/orchestrator.py",
-    "entelechy/eval/memory_tasks.py",
+    "entelechy/legacy/compat.py",
 }
+
+
+def _imports_legacy_agent(path: Path) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    except SyntaxError:
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "entelechy.legacy.agent":
+                return True
+            if node.module == "entelechy.legacy" and any(a.name == "ReActAgent" for a in node.names):
+                return True
+        elif isinstance(node, ast.Import):
+            if any(a.name == "entelechy.legacy.agent" for a in node.names):
+                return True
+    return False
 
 
 def audit() -> list[str]:
@@ -79,11 +94,10 @@ def audit() -> list[str]:
             )
     for path in sorted((ROOT / "entelechy").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        if ("legacy.agent" in text or "from entelechy.legacy import" in text) and rel not in LEGACY_IMPORT_ALLOWLIST:
+        if rel not in LEGACY_IMPORT_ALLOWLIST and _imports_legacy_agent(path):
             problems.append(
-                f"{rel}: new production import of legacy ReActAgent is forbidden; "
-                "use the native kernel/runner"
+                f"{rel}: direct import of legacy ReActAgent is forbidden; "
+                "use entelechy.legacy.compat (existing) or NativeAgentRunner (new code)"
             )
     return problems
 

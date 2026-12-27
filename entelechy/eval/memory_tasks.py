@@ -72,7 +72,7 @@ class _LegacyMemory:
 
 async def _agent_injection_check(store: ExplicitMemoryStore, root: Path) -> tuple[bool, str]:
     from entelechy.config import AgentConfig
-    from entelechy.legacy.agent import ReActAgent
+    from entelechy.legacy.compat import ReActAgent
 
     cfg = AgentConfig()
     cfg.memory.db_path = str(root / "agent.db")

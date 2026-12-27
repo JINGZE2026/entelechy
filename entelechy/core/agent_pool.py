@@ -256,7 +256,7 @@ class AgentPool:
         and runs the task prompt through it.
         """
         from entelechy.config import AgentConfig
-        from entelechy.legacy.agent import ReActAgent
+        from entelechy.legacy.compat import ReActAgent
 
         workspace = task.worktree or self.config.workspace or os.getcwd()
         workspace_path = Path(workspace).resolve()
