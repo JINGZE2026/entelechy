@@ -2165,6 +2165,10 @@ export const listExplicitMemories = (options?: { project?: string; kind?: string
       options?.includeExpired ? "include_expired=true" : "",
     ].filter(Boolean).join("&")}`,
   );
+export const createExplicitMemory = (payload: { kind: string; content: string; project?: string; expires_at?: number | null }) =>
+  postJSON<ExplicitMemoryItem>("/memory/explicit", payload);
+export const updateExplicitMemory = (id: string, payload: { kind?: string; content?: string; project?: string; expires_at?: number | null }) =>
+  postJSON<{ memory: ExplicitMemoryItem; versions: unknown[] }>(`/memory/explicit/${encodeURIComponent(id)}`, payload);
 export const deleteExplicitMemory = async (id: string, hard = false): Promise<{ ok: boolean; hard?: boolean; purged?: boolean }> => {
   const res = await apiFetch(`${getApiBase()}/memory/explicit/${encodeURIComponent(id)}${hard ? "?hard=true" : ""}`, { method: "DELETE" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

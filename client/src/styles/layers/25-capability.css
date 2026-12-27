@@ -703,3 +703,24 @@ html[data-theme][data-theme] .view-host .capability-hub .capability-market__sear
   html[data-theme][data-theme] .capability-hub .capability-market__scale { display: none; }
 }
 
+
+/* ---- P3 explicit memory pane ---- */
+.memory-center__subtabs { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); margin-bottom: 12px; }
+.memory-center__subtabs button { height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
+.memory-center__subtabs button.active { background: var(--surface-0); color: var(--text); font-weight: 600; box-shadow: var(--shadow-xs); }
+.explicit-pane { display: flex; flex-direction: column; gap: 10px; }
+.explicit-pane__toolbar, .explicit-pane__policy, .explicit-pane__access { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.explicit-pane__input { min-width: 220px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text); font-size: 12.5px; }
+.explicit-pane__toolbar select, .explicit-pane__policy input { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text); font-size: 12.5px; }
+.explicit-pane__policy input { width: 90px; }
+.explicit-pane__check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-2); }
+.explicit-pane__policy { padding: 8px 10px; border: 1px dashed var(--border); border-radius: 10px; font-size: 12.5px; color: var(--text-2); }
+.explicit-pane__access { padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); }
+.explicit-pane__hint { font-size: 12px; color: var(--text-3); }
+.explicit-pane__error { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); font-size: 12.5px; }
+.explicit-pane__count { font-size: 12px; color: var(--text-3); }
+.explicit-pane__list { display: flex; flex-direction: column; gap: 10px; }
+.explicit-card { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-0); box-shadow: var(--shadow-xs); }
+.explicit-card.is-deleted { opacity: 0.72; border-style: dashed; }
+.explicit-card__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.explicit-card__content { font-size: 13px; color: var(--text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }

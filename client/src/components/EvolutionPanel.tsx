@@ -10,6 +10,7 @@ import { t, tf, localeTag, useLocale } from "../i18n/strings";
 import { useEscape, useFocusTrap } from "../lib/focus";
 import * as api from "../api";
 import ConfirmDialog from "./ConfirmDialog";
+import ExplicitMemoryPane from "./ExplicitMemoryPane";
 import type {
   EvolutionEpisode,
   EvolutionOverview,
@@ -131,6 +132,7 @@ export default function EvolutionPanel({ onClose }: Props) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [memoryLimit, setMemoryLimit] = useState(MEMORY_PAGE);
+  const [memorySubTab, setMemorySubTab] = useState<"episodes" | "explicit">("episodes");
   const [pins, setPins] = useState<Pins>(readPins);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{
@@ -548,6 +550,14 @@ export default function EvolutionPanel({ onClose }: Props) {
 
               {tab === "memory" && (
                 <div className="memory-center">
+                  <div className="memory-center__subtabs" role="tablist" aria-label={t("evo.tab.memory")}>
+                    <button type="button" role="tab" aria-selected={memorySubTab === "episodes"} className={memorySubTab === "episodes" ? "active" : ""} onClick={() => setMemorySubTab("episodes")}>{t("evo.memory.subtab.episodes")}</button>
+                    <button type="button" role="tab" aria-selected={memorySubTab === "explicit"} className={memorySubTab === "explicit" ? "active" : ""} onClick={() => setMemorySubTab("explicit")}>{t("evo.memory.subtab.explicit")}</button>
+                  </div>
+                  {memorySubTab === "explicit" ? (
+                    <ExplicitMemoryPane onToast={(ok, text) => setToast({ ok, text })} />
+                  ) : (
+                  <>
                   <div className="memory-center__search">
                     <Icon name="search" size={14} />
                     <input value={memoryQuery} onChange={(e) => setMemoryQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void searchMemory(memoryQuery); }} placeholder={t("evo.memory.searchPlaceholder")} />
@@ -593,6 +603,8 @@ export default function EvolutionPanel({ onClose }: Props) {
                       </div>
                     )}
                   </div>
+                  </>
+                  )}
                 </div>
               )}
             </>

@@ -41,6 +41,21 @@ vi.mock("../api", () => ({
   deleteEvolutionReflection: vi.fn().mockResolvedValue(undefined),
   updateEvolutionSkill: vi.fn().mockResolvedValue({ ok: true, name: "s" }),
   deleteEvolutionSkill: vi.fn().mockResolvedValue(undefined),
+  listExplicitMemories: vi.fn().mockResolvedValue({
+    memories: [{
+      id: "mem-1", kind: "preference", content: "显式偏好内容", project: "/tmp/proj",
+      source: "user", status: "active", version: 1, expires_at: null,
+      created_at: 1766700000, updated_at: 1766703600, deleted_at: null,
+    }],
+    count: 1,
+  }),
+  createExplicitMemory: vi.fn().mockResolvedValue({}),
+  updateExplicitMemory: vi.fn().mockResolvedValue({ memory: {}, versions: [] }),
+  deleteExplicitMemory: vi.fn().mockResolvedValue({ ok: true }),
+  getMemoryRetentionPolicy: vi.fn().mockResolvedValue({ explicit_retention_days: 90, policy: "p" }),
+  cleanupMemoryRetention: vi.fn().mockResolvedValue({ ok: true, purged: 0, tombstones: 0, expired: 0, retention_days: 90 }),
+  getMemoryProjectAccess: vi.fn().mockResolvedValue({ project: "/tmp/proj", allowed: true, disabled: false }),
+  setMemoryProjectAccess: vi.fn().mockResolvedValue({ project: "/tmp/proj", allowed: false, disabled: true }),
 }));
 
 afterEach(() => {
@@ -84,5 +99,15 @@ describe("EvolutionPanel", () => {
     expect(await screen.findByText("记忆问题")).toBeInTheDocument();
     expect(screen.getByText("记忆回答")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
+  });
+
+  it("switches to the explicit memory sub-tab with retention and access controls", async () => {
+    render(<EvolutionPanel onClose={() => {}} />);
+    await screen.findByText("task-1");
+    fireEvent.click(screen.getByRole("button", { name: /记忆/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "显式记忆" }));
+    expect(await screen.findByText("显式偏好内容")).toBeInTheDocument();
+    expect(screen.getByText(/保留策略/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新增记忆" })).toBeInTheDocument();
   });
 });

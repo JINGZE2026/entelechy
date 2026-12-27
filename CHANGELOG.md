@@ -2,6 +2,17 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.28.0] - 2026-12-27
+### Phase 3：任务质量推广、测试门禁升级与记忆产品化
+- **四类任务 golden 套件**：新增 `benchmarks/document_quality_suite.json`、`data_quality_suite.json`、`coding_quality_suite.json`、`research_quality_suite.json` 及 `benchmarks/fixtures/quality_v1/` fixtures（项目 brief、销售数据 ground truth、可修复 coding_calc 小仓库）；连同既有 PPT 套件共 5 suites / 11 tasks。
+- **质量套件门禁**：新增 `benchmarks/quality_suites.py`（域覆盖、任务 ID 全局唯一、checks 键合法性、fixtures 存在性校验），`benchmarks/eval_gate.py --check-quality-suites` 接入 CI agent-eval 与 `scripts/release.sh`；`benchmarks/capability_bench.py` 支持 `fixtures_dir`/目录 fixtures，并新增 document（docx 章节/字数/表格）与 coding（required_files、pytest 退出码、python probe）确定性评分。
+- **测试/安全门禁**：修复全部 19 个 bandit high 发现（非安全哈希显式 `usedforsecurity=False`、tar 解压 `filter="data"` 与校验、pycryptodome 误报 nosec），CI 新增 blocking `bandit -r entelechy/ -lll`；覆盖率 `fail_under` 由 65 提升到 66（实测 66.70%）。
+- **记忆产品化**：
+  - `MemoryConfig.explicit_retention_days`（默认 90 天）；`ExplicitMemoryStore.purge_expired()` 彻底清理超过保留期的 tombstone 与过期记忆及版本记录。
+  - 新端点：`DELETE /memory/explicit/{id}?hard=true`、`GET /memory/retention/policy`、`POST /memory/retention/cleanup`、`GET/POST /memory/projects/access`。
+  - 前端新增 `ExplicitMemoryPane` 并接入记忆中心二级标签（经验记忆 / 显式记忆）：列表筛选、新增/编辑、删除与不可恢复的彻底删除二次确认、保留策略与立即清理、项目访问授权开关；配套 i18n 双语文案、CSS 与 API client。
+- 测试：后端全量 **2224 passed / 2 skipped**（覆盖率 66.70%）；前端 **32 文件 / 150 项通过**；新增 `tests/test_quality_suites.py`、`tests/test_memory_product.py`、`client/src/components/ExplicitMemoryPane.test.tsx`。
+
 ## [1.27.1] - 2026-12-27
 ### Phase 2 收尾：legacy 深层调用方完成迁移
 - 新增 `entelechy/core/native_agent.py`（NativeAgent）：以 RunStore + Executor + NativeAgentRunner 实现 CLI / Web UI / 子代理 / 网关所需的兼容接口（`run`、`run_with_tools`、`chat_stream`、`run_stream`、`_needs_tools`、planner、permissions、sandbox、tracer、gateway_registry、会话历史与检查点字段）。
