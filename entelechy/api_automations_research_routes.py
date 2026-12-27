@@ -236,10 +236,12 @@ def register_automations_research_routes(app: FastAPI, *, StreamingResponse, Aut
         depends_on = payload.get("depends_on") or []
         if not isinstance(depends_on, list):
             raise HTTPException(status_code=400, detail="depends_on 必须是任务 ID 数组")
+        parent_task_id = payload.get("parent_task_id")
         manager = _api_state["background_tasks"]
         try:
             task = manager.spawn(session_id=session_id, prompt=prompt, title=title, depth=depth,
-                                 priority=priority, max_retries=max_retries, depends_on=depends_on)
+                                 priority=priority, max_retries=max_retries, depends_on=depends_on,
+                                 parent_task_id=parent_task_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return {"task": task.to_dict()}

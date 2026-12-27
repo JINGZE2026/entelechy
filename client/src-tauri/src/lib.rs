@@ -18,6 +18,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_updater::UpdaterExt;
 
 const BACKEND_PORT: &str = "18755";
 
@@ -41,6 +42,41 @@ fn get_backend_url(state: tauri::State<AppState>) -> String {
 #[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[derive(serde::Serialize)]
+struct NativeUpdateInfo {
+    version: String,
+    current_version: String,
+    body: Option<String>,
+    date: Option<String>,
+}
+
+/// Check the signed Tauri updater channel (latest.json attached to releases).
+#[tauri::command]
+async fn check_native_update(app: tauri::AppHandle) -> Result<Option<NativeUpdateInfo>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| NativeUpdateInfo {
+        version: u.version,
+        current_version: u.current_version,
+        body: u.body,
+        date: u.date.map(|d| d.to_string()),
+    }))
+}
+
+/// Download, verify the signature, install the update and relaunch.
+#[tauri::command]
+async fn install_native_update(app: tauri::AppHandle) -> Result<bool, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    update
+        .download_and_install(|_chunk_len, _content_len| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 #[tauri::command]
@@ -650,6 +686,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Single-instance: launching the app a second time (Dock click, `open`,
         // Finder double-click) focuses the existing window instead of spawning a
         // duplicate instance — which used to show a second tray icon.
@@ -681,6 +718,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_backend_url,
             get_app_version,
+            check_native_update,
+            install_native_update,
             set_tray_status,
             open_browser,
             set_browser_bounds,

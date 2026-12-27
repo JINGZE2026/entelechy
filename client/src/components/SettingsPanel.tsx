@@ -20,6 +20,9 @@ interface Props {
   latestVersion: string | null;
   checkingUpdate?: boolean;
   onCheckUpdate: () => void;
+  updateInfo?: { version: string; current_version: string; body?: string | null; date?: string | null } | null;
+  installingUpdate?: boolean;
+  onInstallUpdate?: () => void;
 }
 
 const SHORTCUTS: { keys: string; descKey: StringKey }[] = [
@@ -50,6 +53,59 @@ export default function SettingsPanel(p: Props) {
   const [daemon, setDaemon] = useState<api.DaemonStatus | null>(null);
   const [daemonBusy, setDaemonBusy] = useState(false);
   const [daemonMsg, setDaemonMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [telemetry, setTelemetry] = useState<api.TelemetrySettings | null>(null);
+  const [telemetryEvents, setTelemetryEvents] = useState<api.TelemetryEvent[]>([]);
+  const [telemetryBusy, setTelemetryBusy] = useState(false);
+  const [telemetryMsg, setTelemetryMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const refreshTelemetry = async (withEvents = false) => {
+    try {
+      if (withEvents) {
+        const res = await api.listTelemetryEvents(20);
+        setTelemetry(res.settings);
+        setTelemetryEvents(res.events);
+      } else {
+        setTelemetry(await api.getTelemetrySettings());
+      }
+    } catch {
+      /* 后端未就绪时保持静默 */
+    }
+  };
+
+  const toggleTelemetry = async () => {
+    if (!telemetry) return;
+    setTelemetryBusy(true);
+    setTelemetryMsg(null);
+    try {
+      const next = await api.setTelemetryEnabled(!telemetry.enabled);
+      setTelemetry(next);
+      if (!next.enabled) setTelemetryEvents([]);
+      else await refreshTelemetry(true);
+      setTelemetryMsg({
+        ok: true,
+        msg: next.enabled ? t("settings.telemetry.enabledMsg") : t("settings.telemetry.disabledMsg"),
+      });
+    } catch (e: any) {
+      setTelemetryMsg({ ok: false, msg: e?.message || t("settings.telemetry.failed") });
+    } finally {
+      setTelemetryBusy(false);
+    }
+  };
+
+  const clearTelemetry = async () => {
+    setTelemetryBusy(true);
+    setTelemetryMsg(null);
+    try {
+      const res = await api.clearTelemetryEvents();
+      setTelemetryEvents([]);
+      setTelemetry((prev) => (prev ? { ...prev, event_count: 0 } : prev));
+      setTelemetryMsg({ ok: true, msg: tf("settings.telemetry.clearedMsg", { count: String(res.removed) }) });
+    } catch (e: any) {
+      setTelemetryMsg({ ok: false, msg: e?.message || t("settings.telemetry.failed") });
+    } finally {
+      setTelemetryBusy(false);
+    }
+  };
 
   const refreshDaemon = async () => {
     try {
@@ -105,6 +161,7 @@ export default function SettingsPanel(p: Props) {
     api.getLLMConfig().then(setLlm).catch(() => {});
     refreshProxy();
     refreshDaemon();
+    refreshTelemetry(true);
   }, [p.config]);
 
   // Esc closes the settings sheet (consistent with the command palette).
@@ -518,6 +575,62 @@ export default function SettingsPanel(p: Props) {
             </div>
           </section>
 
+          <section className="settings-card" hidden={group === "core"}>
+            <div className="settings-card-head">
+              <h3>{t("settings.section.telemetry")}</h3>
+              {telemetry?.enabled && <span className="tag">{t("settings.telemetry.enabledTag")}</span>}
+            </div>
+            <p className="hint">{t("settings.telemetry.hint")}</p>
+            <div className="kv-row">
+              <span>{t("settings.telemetry.enabled")}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!telemetry?.enabled}
+                aria-label={t("settings.telemetry.toggleAria")}
+                className={`btn ${telemetry?.enabled ? "danger" : "primary"}`}
+                onClick={() => void toggleTelemetry()}
+                disabled={telemetryBusy || !telemetry}
+              >
+                {telemetry?.enabled ? t("settings.telemetry.on") : t("settings.telemetry.off")}
+              </button>
+            </div>
+            {telemetry?.enabled && (
+              <div className="kv-row">
+                <span>{t("settings.telemetry.anonymousId")}</span>
+                <code className="muted">{telemetry.anonymous_id}</code>
+              </div>
+            )}
+            <div className="kv-row">
+              <span>{t("settings.telemetry.buffered")}</span>
+              <code className="muted">{telemetry?.event_count ?? 0} / {telemetry?.buffer_limit ?? 200}</code>
+            </div>
+            {telemetryEvents.length > 0 && (
+              <div className="telemetry-events" aria-label={t("settings.telemetry.buffered")}>
+                {telemetryEvents.slice(0, 5).map((event, index) => (
+                  <div className="telemetry-events__row" key={`${event.ts}-${index}`}>
+                    <span>{event.kind === "crash" ? t("settings.telemetry.kindCrash") : t("settings.telemetry.kindQuality")}</span>
+                    <em>{event.kind === "crash" ? `${event.error_type || "Error"} · ${event.message || ""}` : `${event.metric || "metric"} = ${event.value ?? 0}${event.unit || ""}`}</em>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="settings-actions">
+              <button type="button" className="btn" onClick={() => void refreshTelemetry(true)} disabled={telemetryBusy}>
+                {t("settings.telemetry.refresh")}
+              </button>
+              <button type="button" className="btn" onClick={() => void clearTelemetry()} disabled={telemetryBusy || !telemetry?.event_count}>
+                {t("settings.telemetry.clear")}
+              </button>
+            </div>
+            {telemetryMsg && (
+              <div className={`test-result ${telemetryMsg.ok ? "ok" : "err"}`}>
+                <Icon name={telemetryMsg.ok ? "check" : "alert"} size={14} />
+                {telemetryMsg.msg}
+              </div>
+            )}
+          </section>
+
           <section className="settings-card" hidden={group === "service"}>
             <h3>{t("settings.section.about")}</h3>
             <div className="kv-row">
@@ -529,13 +642,23 @@ export default function SettingsPanel(p: Props) {
               <code className="muted">{p.latestVersion ? `v${p.latestVersion}` : t("settings.about.unknown")}</code>
             </div>
             <div className="settings-actions">
-              <button type="button" className="btn" onClick={p.onCheckUpdate} disabled={p.checkingUpdate}>
+              <button type="button" className="btn" onClick={p.onCheckUpdate} disabled={p.checkingUpdate || p.installingUpdate}>
                 {p.checkingUpdate ? t("settings.about.checking") : t("settings.about.check")}
               </button>
+              {p.updateInfo && p.onInstallUpdate && (
+                <button type="button" className="btn primary" onClick={p.onInstallUpdate} disabled={p.installingUpdate}>
+                  {p.installingUpdate ? t("settings.about.installing") : t("settings.about.install")}
+                </button>
+              )}
             </div>
             {hasUpdate && (
-              <p className="hint update">{tf("settings.about.updateAvailable", { version: p.latestVersion || "" })}</p>
+              <p className="hint update">
+                {p.updateInfo
+                  ? tf("settings.about.updateReady", { version: p.latestVersion || "" })
+                  : tf("settings.about.updateAvailable", { version: p.latestVersion || "" })}
+              </p>
             )}
+            {p.updateInfo?.body && <p className="hint settings-update-notes">{p.updateInfo.body}</p>}
           </section>
         </div>
       </div>

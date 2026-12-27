@@ -137,13 +137,15 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signing is intentionally not wired while the project ships ad-hoc /
-          # unsigned local builds: passing unset signing secrets as empty env
-          # vars makes Tauri try to import an empty keychain certificate and
-          # fail the macOS bundle step.
+          # Tauri updater signing (separate from Apple Developer/OS code signing,
+          # which remains ad-hoc/unsigned by decision). Required so the build
+          # emits signed .app.tar.gz/.nsis.zip/.AppImage.tar.gz + latest.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: client
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          includeUpdaterJson: true
           tagName: ${{ github.ref_name }}
           releaseName: 'Entelechy ${{ github.ref_name }}'
           releaseBody: |
@@ -153,8 +155,12 @@ jobs:
 
             - macOS (Apple Silicon): `*_aarch64.dmg`
             - macOS (Intel): `*_x64.dmg`
-            - Windows: `*-setup.exe`
-            - Linux: `*.deb`
+            - Windows (GA): `*-setup.exe` (NSIS installer) / `*.msi`
+            - Linux (GA): `*.deb` (Debian/Ubuntu; see docs/PLATFORMS.md for runtime deps)
+            - Auto-update: signed `latest.json` is generated for v1.29.0+; publish
+              this draft release so installed clients can discover it.
+
+            详见 `docs/PLATFORMS.md` 与 `docs/UPDATER.md`。
           releaseDraft: true
           prerelease: false
 
@@ -184,3 +190,8 @@ jobs:
             client/src-tauri/target/**/release/bundle/msi/*.msi
             client/src-tauri/target/**/release/bundle/deb/*.deb
             client/src-tauri/target/**/release/bundle/appimage/*.AppImage
+            client/src-tauri/target/**/release/bundle/macos/*.sig
+            client/src-tauri/target/**/release/bundle/macos/*.tar.gz
+            client/src-tauri/target/**/release/bundle/nsis/*.sig
+            client/src-tauri/target/**/release/bundle/msi/*.sig
+            client/src-tauri/target/**/release/latest.json

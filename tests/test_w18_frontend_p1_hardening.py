@@ -87,7 +87,7 @@ class TestSmallFixes:
         assert 'from "./hooks/useUpdateCheck"' in app
         panel = _read(SRC / "components" / "SettingsPanel.tsx")
         assert "checkingUpdate?: boolean" in panel
-        assert "disabled={p.checkingUpdate}" in panel
+        assert "disabled={p.checkingUpdate || p.installingUpdate}" in panel
         chat = _read(SRC / "components" / "ChatPanel.tsx")
         assert "await ctx.close();" in chat
         audio_fn = chat.split("async function mediaBlobToWav", 1)[1].split("function audioBufferToWav", 1)[0]

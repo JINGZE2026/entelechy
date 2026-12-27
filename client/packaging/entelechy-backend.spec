@@ -41,6 +41,12 @@ browser_worker = PROJECT_ROOT / "entelechy" / "browser" / "worker.py"
 if browser_worker.is_file():
     datas.append((str(browser_worker), "entelechy/browser"))
 
+# Standalone stdlib-only worker for sandboxed local plugins (P4). It must be a
+# real file on disk because the sandboxed subprocess runs outside PyInstaller.
+plugin_worker = PROJECT_ROOT / "entelechy" / "core" / "plugin_worker.py"
+if plugin_worker.is_file():
+    datas.append((str(plugin_worker), "entelechy/core"))
+
 # python-pptx loads its notes/theme XML templates via
 #   os.path.join(os.path.dirname(__file__), "..", "templates", "<name>.xml")
 # where dirname(__file__) is "<bundle>/pptx/oxml". PyInstaller collects the

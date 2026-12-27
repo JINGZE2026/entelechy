@@ -1,4 +1,5 @@
 import React from "react";
+import * as api from "../api";
 import { t } from "../i18n/strings";
 
 interface Props {
@@ -23,6 +24,19 @@ export default class ErrorBoundary extends React.Component<Props, State> {
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error("[ErrorBoundary]", error, info.componentStack);
+    // Privacy-gated: only send the sanitised crash record after explicit opt-in.
+    api.getTelemetrySettings()
+      .then((settings) => {
+        if (!settings.enabled) return;
+        return api.reportTelemetryCrash({
+          error_type: error.name || "Error",
+          message: error.message || String(error),
+          stack: error.stack || info.componentStack || "",
+          source: "frontend",
+          component: "ErrorBoundary",
+        });
+      })
+      .catch(() => {});
   }
 
   private retry = () => {

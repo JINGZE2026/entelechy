@@ -145,12 +145,25 @@ export function McpActionCard({ notify, onMutated }: ActionProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [oauthStatus, setOauthStatus] = useState<Record<string, api.McpOAuthStatus>>({});
+  const [authUrls, setAuthUrls] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setServers(await api.getMcpServers());
+      const list = await api.getMcpServers();
+      setServers(list);
+      const statuses: Record<string, api.McpOAuthStatus> = {};
+      await Promise.all(list.map(async (srv) => {
+        try {
+          const status = await api.getMcpOAuthStatus(srv.name);
+          if (status.oauth_configured) statuses[srv.name] = status;
+        } catch {
+          /* server without OAuth config */
+        }
+      }));
+      setOauthStatus(statuses);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -182,6 +195,57 @@ export function McpActionCard({ notify, onMutated }: ActionProps) {
       setBusy(null);
     }
   }, [name, url, busy, load, notify, onMutated]);
+
+  const startOAuth = useCallback(async (server: string) => {
+    if (busy) return;
+    setBusy(server);
+    setError(null);
+    try {
+      const flow = await api.startMcpOAuth(server);
+      setAuthUrls((prev) => ({ ...prev, [server]: flow.authorization_url }));
+      if (api.isTauri()) {
+        await api.tauriInvoke("open_external_url", { url: flow.authorization_url }).catch(() => {
+          window.open(flow.authorization_url, "_blank", "noopener,noreferrer");
+        });
+      } else {
+        window.open(flow.authorization_url, "_blank", "noopener,noreferrer");
+      }
+      notify({ ok: true, text: t("cap.act.mcp.oauth.opened") });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, notify]);
+
+  const refreshOAuth = useCallback(async (server: string, mode: "status" | "token" = "status") => {
+    if (busy) return;
+    setBusy(server);
+    setError(null);
+    try {
+      const status = mode === "token" ? await api.refreshMcpOAuth(server) : await api.getMcpOAuthStatus(server);
+      setOauthStatus((prev) => ({ ...prev, [server]: status }));
+      if (status.authorized && !status.expired) {
+        setAuthUrls((prev) => {
+          const next = { ...prev };
+          delete next[server];
+          return next;
+        });
+        notify({
+          ok: true,
+          text: tf(mode === "token" ? "cap.act.mcp.oauth.tokenRefreshed" : "cap.act.mcp.oauth.authorizedMsg", { name: server }),
+        });
+        await load();
+        onMutated?.();
+      } else {
+        notify({ ok: true, text: t("cap.act.mcp.oauth.pending") });
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, load, notify, onMutated]);
 
   const refresh = useCallback(async (server: string) => {
     if (busy) return;
@@ -242,42 +306,98 @@ export function McpActionCard({ notify, onMutated }: ActionProps) {
       )}
       {servers.length > 0 && (
         <ul className="capability-act__list">
-          {servers.map((server) => (
-            <li className="capability-act__item" key={server.name}>
-              <div className="capability-act__item-main">
-                <strong>{server.name}</strong>
-                <span className={`capability-badge ${server.connected ? "ok" : "err"}`}>
-                  {server.connected ? t("cap.act.mcp.connected") : t("cap.act.mcp.disconnected")}
-                </span>
-                <span className="capability-act__item-url">{server.url || server.transport}</span>
-                <span className="capability-act__item-meta">
-                  {tf("cap.mcp.toolCount", { count: server.tool_count })}
-                </span>
-              </div>
-              <div className="capability-act__item-actions">
-                <button
-                  type="button"
-                  className="capability-add"
-                  onClick={() => void refresh(server.name)}
-                  disabled={busy === server.name}
-                  title={t("cap.act.mcp.refresh")}
-                  aria-label={`${t("cap.act.mcp.refresh")} ${server.name}`}
-                >
-                  <Icon name="refresh" size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="capability-more"
-                  onClick={() => setRemoveTarget(server.name)}
-                  disabled={busy === server.name}
-                  title={t("cap.act.mcp.remove")}
-                  aria-label={`${t("cap.act.mcp.remove")} ${server.name}`}
-                >
-                  <Icon name="trash" size={13} />
-                </button>
-              </div>
-            </li>
-          ))}
+          {servers.map((server) => {
+            const oauth = oauthStatus[server.name];
+            const authUrl = authUrls[server.name];
+            const oauthReady = Boolean(oauth?.oauth_configured && oauth.authorized && !oauth.expired);
+            return (
+              <li className="capability-act__item" key={server.name}>
+                <div className="capability-act__item-main">
+                  <strong>{server.name}</strong>
+                  <span className={`capability-badge ${server.connected ? "ok" : "err"}`}>
+                    {server.connected ? t("cap.act.mcp.connected") : t("cap.act.mcp.disconnected")}
+                  </span>
+                  {oauth?.oauth_configured && (
+                    <span className={`capability-badge ${oauthReady ? "ok" : "err"}`}>
+                      {oauthReady ? t("cap.act.mcp.oauth.authorized") : t("cap.act.mcp.oauth.unauthorized")}
+                    </span>
+                  )}
+                  <span className="capability-act__item-url">{server.url || server.transport}</span>
+                  <span className="capability-act__item-meta">
+                    {tf("cap.mcp.toolCount", { count: server.tool_count })}
+                  </span>
+                </div>
+                <div className="capability-act__item-actions">
+                  {oauth?.oauth_configured && !oauthReady && (
+                    <button
+                      type="button"
+                      className="capability-add"
+                      onClick={() => void startOAuth(server.name)}
+                      disabled={busy === server.name}
+                      title={t("cap.act.mcp.oauth.authorize")}
+                      aria-label={`${t("cap.act.mcp.oauth.authorize")} ${server.name}`}
+                    >
+                      {t("cap.act.mcp.oauth.authorize")}
+                    </button>
+                  )}
+                  {(authUrl || (oauth?.oauth_configured && !oauthReady)) && (
+                    <button
+                      type="button"
+                      className="capability-add"
+                      onClick={() => void refreshOAuth(server.name, "status")}
+                      disabled={busy === server.name}
+                      title={t("cap.act.mcp.oauth.refreshStatus")}
+                      aria-label={`${t("cap.act.mcp.oauth.refreshStatus")} ${server.name}`}
+                    >
+                      {t("cap.act.mcp.oauth.refreshStatus")}
+                    </button>
+                  )}
+                  {oauth?.has_refresh_token && (
+                    <button
+                      type="button"
+                      className="capability-add"
+                      onClick={() => void refreshOAuth(server.name, "token")}
+                      disabled={busy === server.name}
+                      title={t("cap.act.mcp.oauth.refreshToken")}
+                      aria-label={`${t("cap.act.mcp.oauth.refreshToken")} ${server.name}`}
+                    >
+                      {t("cap.act.mcp.oauth.refreshToken")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="capability-add"
+                    onClick={() => void refresh(server.name)}
+                    disabled={busy === server.name}
+                    title={t("cap.act.mcp.refresh")}
+                    aria-label={`${t("cap.act.mcp.refresh")} ${server.name}`}
+                  >
+                    <Icon name="refresh" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="capability-more"
+                    onClick={() => setRemoveTarget(server.name)}
+                    disabled={busy === server.name}
+                    title={t("cap.act.mcp.remove")}
+                    aria-label={`${t("cap.act.mcp.remove")} ${server.name}`}
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </div>
+                {authUrl && (
+                  <div className="capability-act__oauth">
+                    <input
+                      readOnly
+                      value={authUrl}
+                      aria-label={t("cap.act.mcp.oauth.authUrl")}
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {addOpen ? (

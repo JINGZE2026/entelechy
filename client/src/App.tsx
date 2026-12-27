@@ -291,7 +291,15 @@ function Shell() {
   }, [browserRequest, openTab]);
   // Keep the visible release label sourced from the native package metadata;
   // update checks run through the shared hook with timeout and re-entry guard.
-  const { currentVersion, latestVersion, checkingUpdate, checkUpdate } = useUpdateCheck(toast);
+  const {
+    currentVersion,
+    latestVersion,
+    updateInfo,
+    checkingUpdate,
+    installingUpdate,
+    checkUpdate,
+    installUpdate,
+  } = useUpdateCheck(toast);
 
   // A fresh launch always opens the primary task surface. Navigation state is
   // intentionally session-local so a low-frequency view cannot trap the user
@@ -1553,6 +1561,9 @@ function Shell() {
             latestVersion={latestVersion}
             checkingUpdate={checkingUpdate}
             onCheckUpdate={checkUpdate}
+            updateInfo={updateInfo}
+            installingUpdate={installingUpdate}
+            onInstallUpdate={installUpdate}
           />
         </Suspense>
       )}

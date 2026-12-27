@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import httpx
 
+from entelechy.tools import mcp_oauth
 from entelechy.tools.registry import ToolRegistry, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class MCPServerConfig:
     args: list[str] = field(default_factory=list)  # For stdio
     env: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
+    oauth: dict[str, Any] | None = None
     timeout: float = 30.0
     max_retries: int = 3
     retry_delay: float = 5.0
@@ -220,6 +222,18 @@ class MCPManager:
             state.last_failure = time.time()
             return False
 
+    async def _headers_for(
+        self, state: MCPServerState, extra: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        headers = dict(state.config.headers)
+        if state.config.oauth:
+            headers = await mcp_oauth.auth_headers(
+                state.config.name, headers, state.config.oauth
+            )
+        if extra:
+            headers.update(extra)
+        return headers
+
     async def _connect_http(self, state: MCPServerState) -> bool:
         """Connect via HTTP JSON-RPC."""
         if not state.config.url:
@@ -227,7 +241,7 @@ class MCPManager:
         state.client = httpx.AsyncClient(
             base_url=state.config.url,
             timeout=state.config.timeout,
-            headers=state.config.headers,
+            headers=await self._headers_for(state),
         )
         result = await self._jsonrpc_call(state, "initialize", {
             "protocolVersion": "2024-11-05",
@@ -254,7 +268,7 @@ class MCPManager:
         state.client = httpx.AsyncClient(
             base_url=state.config.url,
             timeout=state.config.timeout,
-            headers={**state.config.headers, "Accept": "text/event-stream"},
+            headers=await self._headers_for(state, {"Accept": "text/event-stream"}),
         )
         result = await self._jsonrpc_call(state, "initialize", {
             "protocolVersion": "2024-11-05",
@@ -500,6 +514,15 @@ class MCPManager:
             reconnected = await self._try_reconnect(state)
             if not reconnected:
                 raise ConnectionError(f"MCP server '{server_name}' not connected")
+
+        # Refresh OAuth headers (auto-refresh near expiry) before each call.
+        if state.config.oauth and state.client is not None:
+            try:
+                state.client.headers.update(await self._headers_for(state))
+            except mcp_oauth.MCPOAuthError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("MCP OAuth header refresh failed for '%s': %s", server_name, exc)
 
         # Strip prefix to get original tool name
         original_name = tool_name.removeprefix(f"mcp_{server_name}_")

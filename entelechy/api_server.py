@@ -432,8 +432,7 @@ _LOCAL_ONLY_MUTATION_PREFIXES = (
     "/voice/install",
     "/skills/market/install",
     "/skills/market/uninstall",
-    "/llm/proxy/activate",
-    "/llm/proxy/deactivate",
+    "/llm/proxy/activate", "/llm/proxy/deactivate", "/telemetry/",
 )
 
 
@@ -1506,6 +1505,8 @@ def create_app():
         it covers every non-streaming route.
         """
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        from entelechy.api_telemetry_routes import record_api_crash
+        record_api_crash(request.method, request.url.path, exc)
         detail = friendly_gateway_error(exc)
         if detail == str(exc):
             # Genuine internal failure: name the type, not the internals.
@@ -1663,10 +1664,14 @@ def create_app():
         return FileResponse(target, headers=headers or None)
 
     from entelechy.api_artifacts import register_artifact_routes
+    from entelechy.api_mcp_oauth_routes import register_mcp_oauth_routes
     from entelechy.api_memory_product_routes import register_memory_product_routes
     from entelechy.api_security import register_security_routes
 
     register_security_routes(app)
+    register_mcp_oauth_routes(app, is_loopback_client=lambda request: _is_loopback_client(request))
+    from entelechy.api_telemetry_routes import register_telemetry_routes
+    register_telemetry_routes(app, is_loopback_client=lambda request: _is_loopback_client(request))
     register_memory_product_routes(
         app,
         api_state=_api_state,

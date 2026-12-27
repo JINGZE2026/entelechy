@@ -86,6 +86,8 @@ class BackgroundTask:
     title: str
     prompt: str
     depth: int = 0
+    parent_task_id: str | None = None
+    root_task_id: str | None = None
     state: str = "queued"  # queued|running|paused|succeeded|failed|cancelled
     created_at: float = field(default_factory=time.time)
     finished_at: float | None = None
@@ -109,6 +111,8 @@ class BackgroundTask:
             "prompt": self.prompt,
             "state": self.state,
             "depth": self.depth,
+            "parent_task_id": self.parent_task_id,
+            "root_task_id": self.root_task_id or self.id,
             "created_at": self.created_at,
             "finished_at": self.finished_at,
             "result": self.result,
@@ -250,6 +254,8 @@ class BackgroundTaskManager:
                     id=str(raw["id"]), session_id=str(raw.get("session_id", "default")),
                     title=str(raw.get("title", "后台任务")), prompt=str(raw.get("prompt", "")),
                     depth=int(raw.get("depth", 0)), state=state,
+                    parent_task_id=raw.get("parent_task_id"),
+                    root_task_id=raw.get("root_task_id"),
                     created_at=float(raw.get("created_at", time.time())),
                     finished_at=raw.get("finished_at"), result=raw.get("result"),
                     error=raw.get("error"), attempts=int(raw.get("attempts", 0)),
@@ -280,6 +286,8 @@ class BackgroundTaskManager:
             title=str(payload.get("title", "后台任务")),
             prompt=str(payload.get("prompt", "")),
             depth=int(payload.get("depth", 0)),
+            parent_task_id=payload.get("parent_task_id"),
+            root_task_id=payload.get("root_task_id") or meta.get("root_task_id"),
             state=state,
             created_at=float(raw.get("created_at") or time.time()),
             finished_at=raw.get("finished_at"),
@@ -305,6 +313,8 @@ class BackgroundTaskManager:
                 "title": task.title,
                 "prompt": task.prompt,
                 "depth": task.depth,
+                "parent_task_id": task.parent_task_id,
+                "root_task_id": task.root_task_id or task.id,
             },
             "status": task.state,
             "attempts": task.attempts,
@@ -416,6 +426,8 @@ class BackgroundTaskManager:
         priority: int = 0,
         max_retries: int = 1,
         depends_on: list[str] | None = None,
+        parent_task_id: str | None = None,
+        root_task_id: str | None = None,
     ) -> BackgroundTask:
         if depth > MAX_SPAWN_DEPTH:
             raise ValueError(f"子代理嵌套深度超过上限（{MAX_SPAWN_DEPTH} 层）")
@@ -429,16 +441,28 @@ class BackgroundTaskManager:
         unknown = [dep for dep in dependencies if dep not in self._tasks]
         if unknown:
             raise ValueError(f"前置任务不存在: {unknown[0]}")
+        parent: BackgroundTask | None = None
+        if parent_task_id:
+            parent = self._tasks.get(parent_task_id)
+            if parent is None:
+                raise ValueError(f"父任务不存在: {parent_task_id}")
+        resolved_root = (
+            root_task_id
+            or (parent.root_task_id if parent is not None and parent.root_task_id else None)
+            or (parent.id if parent is not None else None)
+        )
         task = BackgroundTask(
             id=f"bgtask_{int(time.time())}_{next(self._counter)}",
             session_id=session_id,
             title=title,
             prompt=prompt,
             depth=depth,
+            parent_task_id=parent.id if parent is not None else None,
             priority=priority,
             max_retries=max_retries,
             depends_on=dependencies,
         )
+        task.root_task_id = resolved_root or task.id
         self._tasks[task.id] = task
         self._history[task.id] = deque(maxlen=REPLAY_BUFFER_SIZE)
         self._publish(task.id, {"type": "status", "state": "queued", "task_id": task.id})
@@ -846,6 +870,7 @@ class BackgroundTaskManager:
             raise RuntimeError("BackgroundTaskManager has no agent factory configured")
         agent = await self._agent_factory()
         agent.depth = task.depth
+        agent.background_task_id = task.id
         # Nested background tasks must write back to and inherit the same
         # conversation session as their parent task.
         agent.session_id = task.session_id
@@ -909,6 +934,7 @@ def register_spawn_tool(agent: Any, depth: int) -> None:
             prompt=prompt,
             title=title or "后台任务",
             depth=child_depth,
+            parent_task_id=getattr(agent, "background_task_id", None),
         )
         return {
             "success": True,

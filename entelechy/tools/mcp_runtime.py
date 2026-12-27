@@ -63,6 +63,7 @@ def config_from_dict(raw: dict[str, Any]) -> MCPServerConfig:
         args=[str(a) for a in (raw.get("args") or [])],
         env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
         headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
+        oauth=(raw.get("oauth") if isinstance(raw.get("oauth"), dict) else None),
         timeout=float(raw.get("timeout") or 30.0),
     )
 
@@ -79,6 +80,8 @@ def config_to_dict(cfg: MCPServerConfig) -> dict[str, Any]:
         data["headers"] = dict(cfg.headers)
     if cfg.env:
         data["env"] = dict(cfg.env)
+    if cfg.oauth:
+        data["oauth"] = dict(cfg.oauth)
     if cfg.timeout and cfg.timeout != 30.0:
         data["timeout"] = cfg.timeout
     return data
@@ -167,6 +170,65 @@ class MCPRuntime:
             await mgr.remove_server(name)
             return True
         return False
+
+    async def start_oauth(self, server: str, *, redirect_uri: str = "") -> dict[str, Any]:
+        from entelechy.tools import mcp_oauth
+
+        raw = next((s for s in load_configs() if s.get("name") == server), None)
+        if raw is None:
+            raise KeyError(f"MCP server '{server}' not configured")
+        oauth = raw.get("oauth") if isinstance(raw.get("oauth"), dict) else None
+        return mcp_oauth.start_flow(server, oauth or {}, redirect_uri=redirect_uri)
+
+    async def oauth_status(self, server: str) -> dict[str, Any]:
+        from entelechy.tools import mcp_oauth
+
+        raw = next((s for s in load_configs() if s.get("name") == server), None)
+        return {
+            **mcp_oauth.oauth_status(server),
+            "configured": raw is not None,
+            "oauth_configured": bool(raw and isinstance(raw.get("oauth"), dict)),
+        }
+
+    async def complete_oauth(self, server: str, code: str, state: str) -> dict[str, Any]:
+        from entelechy.tools import mcp_oauth
+
+        stored = await mcp_oauth.exchange_code(server, code, state)
+        raw = next((s for s in load_configs() if s.get("name") == server), None)
+        connected = False
+        if raw is not None:
+            mgr = await self._ensure_loaded()
+            if server in mgr.servers:
+                await mgr.remove_server(server)
+            try:
+                connected = await mgr.add_server(config_from_dict(raw), lazy=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("MCP server '%s' reconnect after OAuth failed: %s", server, exc)
+        return {
+            "ok": True,
+            "server": server,
+            "connected": connected,
+            "expires_at": stored.get("expires_at"),
+            **mcp_oauth.oauth_status(server),
+        }
+
+    async def refresh_oauth(self, server: str) -> dict[str, Any]:
+        from entelechy.tools import mcp_oauth
+
+        raw = next((s for s in load_configs() if s.get("name") == server), None)
+        if raw is None:
+            raise KeyError(f"MCP server '{server}' not configured")
+        oauth = raw.get("oauth") if isinstance(raw.get("oauth"), dict) else None
+        stored = await mcp_oauth.refresh_access_token(server, oauth)
+        mgr = await self._ensure_loaded()
+        state = mgr.servers.get(server)
+        if state is not None and state.config.oauth:
+            state.config.oauth = dict(oauth or {})
+            if state.client is not None:
+                state.client.headers.update(
+                    await mgr._headers_for(state)
+                )
+        return {"ok": True, "server": server, "expires_at": stored.get("expires_at"), **mcp_oauth.oauth_status(server)}
 
     async def refresh(self, server: str = "") -> int:
         mgr = await self._ensure_loaded()

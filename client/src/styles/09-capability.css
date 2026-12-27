@@ -728,3 +728,22 @@ html[data-theme][data-theme] .view-host .capability-hub .capability-market__sear
 .explicit-card.is-deleted { opacity: 0.72; border-style: dashed; }
 .explicit-card__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .explicit-card__content { font-size: 13px; color: var(--text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+
+/* P4: subagent orchestration tree in task center */
+.task-row--nested { margin-left: calc(var(--task-depth, 0) * 20px); border-left: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.task-row__branch { flex: none; width: 12px; color: var(--text-3); font-size: 12px; line-height: 1; user-select: none; }
+.task-row__detail-meta .task-row__parent { color: var(--accent); }
+@media (max-width: 720px) {
+  .task-row--nested { margin-left: calc(var(--task-depth, 0) * 10px); }
+}
+
+/* P4: privacy telemetry local event list */
+.telemetry-events { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; background: var(--surface-2); }
+.telemetry-events__row { display: flex; gap: 8px; align-items: baseline; font-size: 12px; min-width: 0; }
+.telemetry-events__row span { flex: none; color: var(--text-3); text-transform: uppercase; font-size: 12px; letter-spacing: .04em; }
+.telemetry-events__row em { font-style: normal; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* P4: MCP interactive OAuth controls */
+.capability-act__item { flex-wrap: wrap; }
+.capability-act__oauth { flex-basis: 100%; margin-top: 6px; }
+.capability-act__oauth input { width: 100%; box-sizing: border-box; font-size: 12px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); }

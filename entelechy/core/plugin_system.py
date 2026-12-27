@@ -83,6 +83,7 @@ class PluginManifest:
     engines: dict[str, str] = field(default_factory=dict)
     tools: list[str] = field(default_factory=list)
     permissions: list[str] = field(default_factory=list)
+    sandbox: bool = True
     enabled: bool = True
     source_path: str = ""
     installed_at: float = 0.0
@@ -98,6 +99,7 @@ class PluginManifest:
             "engines": dict(self.engines),
             "tools": list(self.tools),
             "permissions": list(self.permissions),
+            "sandbox": self.sandbox,
             "enabled": self.enabled,
             "source_path": self.source_path,
             "installed_at": self.installed_at,
@@ -147,6 +149,7 @@ class PluginManager:
             engines={str(k): str(v) for k, v in engines.items()},
             tools=[str(t) for t in (raw.get("tools") or [])],
             permissions=[str(p) for p in (raw.get("permissions") or [])],
+            sandbox=bool(raw.get("sandbox", True)),
             enabled=bool(raw.get("enabled", True)),
             source_path=str(folder),
             installed_at=float(raw.get("installed_at") or folder.stat().st_mtime),
@@ -213,8 +216,86 @@ class PluginManager:
                 return set()
         return set()
 
+    @staticmethod
+    def _sandbox_enabled(entry: dict[str, Any]) -> bool:
+        if os.environ.get("ENTELECHY_PLUGIN_SANDBOX", "").strip().lower() in {"0", "false", "off"}:
+            return False
+        return bool(entry.get("sandbox", True))
+
+    @staticmethod
+    def _run_sync(coro: Any) -> Any:
+        import asyncio
+        import threading
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        result: dict[str, Any] = {}
+
+        def _runner() -> None:
+            try:
+                result["value"] = asyncio.run(coro)
+            except BaseException as exc:  # noqa: BLE001
+                result["error"] = exc
+
+        thread = threading.Thread(target=_runner, daemon=True)
+        thread.start()
+        thread.join()
+        if "error" in result:
+            raise result["error"]
+        return result.get("value")
+
+    def _load_sandboxed(self, name: str, folder: Path, entry_name: str, permissions: list[str], registry: Any) -> list[str]:
+        from entelechy.core.plugin_sandbox import inspect_plugin
+        from entelechy.core.plugin_sandbox import call_plugin_tool
+        from entelechy.tools.contract import derive_path_fields
+        from entelechy.tools.registry import ToolSpec
+
+        tools = self._run_sync(inspect_plugin(str(folder), entry_name))
+        allow_network = "network:access" in permissions
+        added: list[str] = []
+        for meta in tools:
+            tool_name = str(meta.get("name") or "").strip()
+            if not tool_name:
+                continue
+
+            async def _handler(_folder=str(folder), _entry=entry_name, _tool=tool_name, _allow_net=allow_network, **kwargs: Any):
+                ctx = kwargs.pop("context", None) or {}
+                workspace = str(ctx.get("workspace") or "") or None
+                return await call_plugin_tool(
+                    _folder, _entry, _tool, kwargs,
+                    workspace=workspace, allow_network=_allow_net,
+                )
+
+            parameters = meta.get("parameters") if isinstance(meta.get("parameters"), dict) else {"type": "object", "properties": {}}
+            read_only = bool(meta.get("read_only", False))
+            scope = str(meta.get("side_effect_scope") or ("read" if read_only else "process"))
+            spec = ToolSpec(
+                name=tool_name,
+                description=str(meta.get("description") or ""),
+                parameters=parameters,
+                handler=_handler,
+                requires_confirm=bool(meta.get("requires_confirm", False)),
+                category=str(meta.get("category") or "plugin"),
+                source=f"plugin:{name}",
+                read_only=read_only,
+                side_effect_scope=scope,
+                retry_policy="manual",
+                idempotency_support=read_only,
+                sandbox_requirement="sandbox" if scope in {"process", "desktop"} else ("workspace" if scope == "workspace_write" else "none"),
+                profiles=["all"],
+                metadata_complete=True,
+                output_schema={"type": "object"},
+                path_fields=derive_path_fields(parameters),
+            )
+            registry.register_spec(spec)
+            added.append(tool_name)
+        return added
+
     def load_into(self, registry: Any, *, only_enabled: bool = True) -> dict[str, Any]:
         loaded: list[str] = []
+        sandboxed: list[str] = []
         errors: dict[str, str] = {}
         tool_names: list[str] = []
         for entry in self.discover():
@@ -230,6 +311,14 @@ class PluginManager:
                 errors[name] = f"entry not found: {entry['entry']}"
                 continue
             try:
+                if self._sandbox_enabled(entry):
+                    new_tools = self._load_sandboxed(
+                        name, folder, str(entry["entry"]), list(entry.get("permissions") or []), registry
+                    )
+                    loaded.append(name)
+                    sandboxed.append(name)
+                    tool_names.extend(new_tools)
+                    continue
                 spec = importlib.util.spec_from_file_location(f"entelechy_plugin_{name.replace('-', '_')}", entry_path)
                 if spec is None or spec.loader is None:
                     raise RuntimeError("unable to create module spec")
@@ -251,4 +340,4 @@ class PluginManager:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("plugin %s load failed: %s", name, exc)
                 errors[name] = f"{type(exc).__name__}: {exc}"
-        return {"loaded": loaded, "errors": errors, "tools": sorted(set(tool_names))}
+        return {"loaded": loaded, "sandboxed": sandboxed, "errors": errors, "tools": sorted(set(tool_names))}

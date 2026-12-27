@@ -25,6 +25,8 @@ MAX_LINES: dict[str, int] = {
     "entelechy/api_fs_terminal_routes.py": 545,
     "entelechy/api_gateway_routes.py": 120,
     "entelechy/api_memory_evolution_routes.py": 650,
+    "entelechy/api_mcp_oauth_routes.py": 140,
+    "entelechy/api_telemetry_routes.py": 120,
     "entelechy/api_memory_product_routes.py": 100,
     "entelechy/api_runs_goals_routes.py": 455,
     "entelechy/api_security.py": 30,

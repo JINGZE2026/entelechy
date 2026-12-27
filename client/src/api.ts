@@ -1302,7 +1302,7 @@ export type McpServerInfo = {
 };
 export const getMcpServers = async (): Promise<McpServerInfo[]> =>
   (await getJSON<{ servers: McpServerInfo[] }>("/mcp/servers")).servers || [];
-export const addMcpServer = (payload: { name: string; transport?: string; url?: string; command?: string; args?: string[] }) =>
+export const addMcpServer = (payload: { name: string; transport?: string; url?: string; command?: string; args?: string[]; oauth?: Record<string, unknown> }) =>
   postJSON<{ name: string; connected: boolean; server: McpServerInfo | null }>("/mcp/servers", payload);
 export const removeMcpServer = async (name: string): Promise<{ ok: boolean; removed: boolean }> => {
   const path = `/mcp/servers/${encodeURIComponent(name)}`;
@@ -1312,6 +1312,34 @@ export const removeMcpServer = async (name: string): Promise<{ ok: boolean; remo
 };
 export const callMcpTool = (server: string, tool: string, args: Record<string, unknown> = {}) =>
   postJSON<{ ok: boolean; result: unknown }>("/mcp/call", { server, tool, arguments: args });
+
+export interface McpOAuthStatus {
+  server: string;
+  authorized: boolean;
+  expires_at: number | null;
+  expired: boolean;
+  has_refresh_token?: boolean;
+  scope?: string;
+  configured?: boolean;
+  oauth_configured?: boolean;
+}
+export interface McpOAuthStart {
+  authorization_url: string;
+  state: string;
+  redirect_uri: string;
+  expires_in: number;
+}
+export const getMcpOAuthStatus = (name: string) =>
+  getJSON<McpOAuthStatus>(`/mcp/servers/${encodeURIComponent(name)}/oauth/status`);
+export const startMcpOAuth = (name: string, redirectUri = "") =>
+  postJSON<McpOAuthStart>(`/mcp/servers/${encodeURIComponent(name)}/oauth/start`, redirectUri ? { redirect_uri: redirectUri } : {});
+export const completeMcpOAuth = (name: string, code: string, state: string) =>
+  postJSON<McpOAuthStatus & { ok: boolean; connected: boolean }>(
+    `/mcp/servers/${encodeURIComponent(name)}/oauth/callback`,
+    { code, state },
+  );
+export const refreshMcpOAuth = (name: string) =>
+  postJSON<McpOAuthStatus & { ok: boolean }>(`/mcp/servers/${encodeURIComponent(name)}/oauth/refresh`, {});
 
 export const getGatewayStatus = async (): Promise<GatewayStatus> =>
   normalizeGatewayStatus(await getJSON<Partial<GatewayStatus>>("/gateway/status"));
@@ -2187,6 +2215,51 @@ export const getMemoryProjectAccess = (project: string) =>
   );
 export const setMemoryProjectAccess = (project: string, allowed: boolean) =>
   postJSON<{ project: string; allowed: boolean; disabled: boolean }>("/memory/projects/access", { project, allowed });
+
+export interface TelemetrySettings {
+  enabled: boolean;
+  anonymous_id: string | null;
+  local_only: boolean;
+  buffer_limit: number;
+  event_count: number;
+  updated_at: number | null;
+  app_version: string;
+}
+
+export interface TelemetryEvent {
+  kind: "crash" | "quality";
+  ts: number;
+  app_version: string;
+  os: string;
+  anonymous_id?: string | null;
+  source?: string;
+  error_type?: string;
+  message?: string;
+  component?: string;
+  operation?: string;
+  metric?: string;
+  value?: number;
+  unit?: string;
+}
+
+export const getTelemetrySettings = () => getJSON<TelemetrySettings>("/telemetry/settings");
+export const setTelemetryEnabled = (enabled: boolean) =>
+  postJSON<TelemetrySettings>("/telemetry/settings", { enabled });
+export const listTelemetryEvents = (limit = 50) =>
+  getJSON<{ events: TelemetryEvent[]; settings: TelemetrySettings }>(`/telemetry/events?limit=${limit}`);
+export const clearTelemetryEvents = async (): Promise<{ ok: boolean; removed: number }> => {
+  const res = await apiFetch(`${getApiBase()}/telemetry/events`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; removed: number };
+};
+export const reportTelemetryCrash = (payload: {
+  error_type: string;
+  message: string;
+  stack?: string;
+  source?: string;
+  component?: string;
+  operation?: string;
+}) => postJSON<{ recorded: boolean }>("/telemetry/crash", payload);
 export const updateEvolutionReflection = async (id: number, payload: { failure_point?: string; root_cause?: string; strategy?: string }) => {
   const res = await apiFetch(`${getApiBase()}/evolution/reflections/${id}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),

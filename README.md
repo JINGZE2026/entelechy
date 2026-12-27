@@ -22,6 +22,17 @@ npm run tauri dev
 
 客户端发布构建需要 Node 18+、Rust、Xcode Command Line Tools，以及独立的 PyInstaller 环境。完整的 sidecar、签名、公证和 CI 流程见 [`client/BUILD_AND_DISTRIBUTE.md`](client/BUILD_AND_DISTRIBUTE.md)。
 
+### 下载与平台支持
+
+- **macOS**（arm64 / x64）：`.dmg`（ad-hoc 签名，首次打开需右键 → 打开）
+- **Windows 10/11 x64（GA）**：NSIS `*-setup.exe` / `.msi`
+- **Linux x64（GA）**：`.deb`（Debian / Ubuntu 22.04+）
+- 平台细节与依赖见 [`docs/PLATFORMS.md`](docs/PLATFORMS.md)；应用内自动更新通道见 [`docs/UPDATER.md`](docs/UPDATER.md)。
+
+### 隐私与诊断
+
+崩溃与匿名质量遥测**默认关闭**，不会上传任何数据。可在 设置 → 服务与高级 → 隐私与诊断 中显式开启：仅在本机 `~/.config/entelechy/telemetry_events.jsonl`（权限 `0600`，最多 200 条）记录脱敏后的崩溃/质量事件；关闭开关会立即清空本地记录并重置匿名标识。
+
 ## 核心能力
 
 - 流式 ReAct 对话、工具调用、会话和记忆
@@ -42,7 +53,7 @@ pytest -q
 
 ```bash
 python scripts/bump_version.py --check            # 仅校验所有版本同步点一致（CI 也会运行）
-scripts/release.sh --version 1.28.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
+scripts/release.sh --version 1.29.0               # 升版本 → 测试 → 构建 → 冒烟 → 安装
 scripts/release.sh --dry-run                      # 只打印发布计划
 scripts/release.sh --skip-smoke --skip-install    # 只构建产物
 ```

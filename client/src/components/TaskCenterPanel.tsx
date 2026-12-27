@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Icon } from "../lib/icons";
 import { t, tf, localeTag, useLocale } from "../i18n/strings";
 import * as api from "../api";
@@ -23,10 +23,67 @@ function normalizeTask(task: BackgroundTask): BackgroundTask {
   return {
     ...task,
     depends_on: task.depends_on || [],
+    parent_task_id: task.parent_task_id ?? null,
+    root_task_id: task.root_task_id ?? null,
     attempts: task.attempts || 0,
     max_retries: task.max_retries ?? 0,
     event_seq: task.event_seq || 0,
   };
+}
+
+interface TaskTreeRow {
+  task: BackgroundTask;
+  level: number;
+  childCount: number;
+  rootId: string;
+}
+
+/** Flatten tasks into a depth-first orchestration tree, keeping only rows
+ * that match the active filter/query plus their ancestor chain. */
+export function buildTaskTree(tasks: BackgroundTask[], matches: (task: BackgroundTask) => boolean): TaskTreeRow[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const children = new Map<string, BackgroundTask[]>();
+  const roots: BackgroundTask[] = [];
+  for (const task of tasks) {
+    const parentId = task.parent_task_id;
+    if (parentId && parentId !== task.id && byId.has(parentId)) {
+      const list = children.get(parentId) || [];
+      list.push(task);
+      children.set(parentId, list);
+    } else {
+      roots.push(task);
+    }
+  }
+  const included = new Set<string>();
+  for (const task of tasks) {
+    if (!matches(task)) continue;
+    let cursor: BackgroundTask | undefined = task;
+    let guard = 0;
+    while (cursor && guard < 64) {
+      if (included.has(cursor.id)) break;
+      included.add(cursor.id);
+      cursor = cursor.parent_task_id ? byId.get(cursor.parent_task_id) : undefined;
+      guard += 1;
+    }
+  }
+  const sortSiblings = (list: BackgroundTask[]) => list.filter((t) => included.has(t.id)).sort((a, b) => b.updated_at - a.updated_at);
+  const orderedRoots = sortSiblings(roots);
+  const out: TaskTreeRow[] = [];
+  const visited = new Set<string>();
+  const walk = (task: BackgroundTask, level: number, rootId: string) => {
+    if (visited.has(task.id)) return;
+    visited.add(task.id);
+    const kids = sortSiblings(children.get(task.id) || []);
+    out.push({ task, level, childCount: kids.length, rootId });
+    for (const child of kids) walk(child, level + 1, rootId);
+  };
+  for (const root of orderedRoots) walk(root, 0, root.id);
+  // Cycle-safe fallback: a task whose parent chain loops never appears in roots.
+  for (const task of tasks) {
+    if (!included.has(task.id) || visited.has(task.id)) continue;
+    walk(task, 0, task.id);
+  }
+  return out;
 }
 
 function timeLabel(ts: number | string): string {
@@ -77,10 +134,12 @@ export default function TaskCenterPanel({ onClose, sessions, onOpenSession }: { 
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return tasks
-      .filter((task) => filter === "all" || (filter === "active" ? task.state === "queued" || task.state === "running" : task.state === filter))
-      .filter((task) => !needle || `${task.title} ${task.prompt} ${task.id}`.toLowerCase().includes(needle))
-      .sort((a, b) => b.updated_at - a.updated_at);
+    const matches = (task: BackgroundTask) => {
+      const stateOk = filter === "all" || (filter === "active" ? task.state === "queued" || task.state === "running" : task.state === filter);
+      if (!stateOk) return false;
+      return !needle || `${task.title} ${task.prompt} ${task.id}`.toLowerCase().includes(needle);
+    };
+    return buildTaskTree(tasks, matches);
   }, [tasks, filter, query]);
 
   const stats = useMemo(() => ({
@@ -220,14 +279,22 @@ export default function TaskCenterPanel({ onClose, sessions, onOpenSession }: { 
             <div className="task-center__empty-hint">{t("tasks.empty.hint")}</div>
           </div>
         )}
-        {visible.map((task) => {
+        {visible.map(({ task, level, childCount, rootId }) => {
           const isBusy = busy.has(task.id);
           const isExpanded = expanded.has(task.id);
           const progress = task.progress == null ? null : Math.max(0, Math.min(100, task.progress));
           const label = stateLabel(task.state);
+          const depth = Math.min(level, 8);
           return (
-            <article className={`task-row task-row--${task.state}`} key={task.id}>
+            <article
+              className={`task-row task-row--${task.state}${depth > 0 ? " task-row--nested" : ""}${level > 0 && rootId !== task.id ? " task-row--branch" : ""}`}
+              key={task.id}
+              data-depth={depth}
+              data-root-task={rootId}
+              style={depth > 0 ? ({ "--task-depth": depth } as CSSProperties) : undefined}
+            >
               <div className="task-row__main">
+                {level > 0 && <span className="task-row__branch" aria-hidden="true">{level > 1 ? "└" : "├"}</span>}
                 <input type="checkbox" checked={selected.has(task.id)} onChange={() => toggleSelected(task.id)} aria-label={tf("tasks.selectAria", { title: task.title })} />
                 <button type="button" className="task-row__toggle" onClick={() => void toggleDetails(task)} aria-label={isExpanded ? t("tasks.collapse") : t("tasks.expand")}><Icon name={isExpanded ? "chevronDown" : "chevronRight"} size={15} /></button>
                 <span className="task-row__icon"><Icon name={STATE_ICON[task.state]} size={16} /></span>
@@ -235,7 +302,8 @@ export default function TaskCenterPanel({ onClose, sessions, onOpenSession }: { 
                   <strong>{task.title}</strong>
                   <span>{task.prompt}</span>
                   <small>
-                    {timeLabel(task.updated_at)} · {tf("tasks.meta.attempts", { attempts: String(task.attempts), total: String(task.max_retries + 1) })}
+                    {level > 0 ? `${tf("tasks.meta.depth", { depth: String(level) })} · ` : ""}{timeLabel(task.updated_at)} · {tf("tasks.meta.attempts", { attempts: String(task.attempts), total: String(task.max_retries + 1) })}
+                    {childCount > 0 ? ` · ${tf("tasks.meta.children", { count: String(childCount) })}` : ""}
                     {task.depends_on.length ? ` · ${tf("tasks.meta.depends", { count: String(task.depends_on.length) })}` : ""}
                   </small>
                 </div>
@@ -258,7 +326,8 @@ export default function TaskCenterPanel({ onClose, sessions, onOpenSession }: { 
                 <div className="task-row__details">
                   <div className="task-row__detail-meta">
                     <code>{task.id}</code>
-                    {task.depends_on.length > 0 && <span>{tf("tasks.detail.depends", { ids: task.depends_on.join(", ") })}</span>}
+                    {task.parent_task_id && <span className="task-row__parent">{tf("tasks.detail.parent", { id: task.parent_task_id })}</span>}
+                    {task.depends_on.length > 0 && <span className="task-row__deps">{tf("tasks.detail.depends", { ids: task.depends_on.join(", ") })}</span>}
                   </div>
                   {task.error && <div className="task-row__detail-error">{task.error}</div>}
                   <div className="task-row__events">

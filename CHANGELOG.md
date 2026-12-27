@@ -2,6 +2,28 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.29.0] - 2026-12-27
+### Phase 4：MCP 交互授权、插件沙箱、编排可视化、自动更新与隐私遥测
+- **MCP 交互式 OAuth 2.1（PKCE）**：
+  - 新增 `entelechy/tools/mcp_oauth.py`：S256 PKCE、state 绑定 10 分钟待处理流、授权码交换、refresh_token 自动续期、token 存储 `~/.config/entelechy/mcp_oauth_tokens.json`（权限 `0600`）；`MCPManager` 连接/调用前自动注入并刷新 Bearer 头。
+  - 新增 `entelechy/api_mcp_oauth_routes.py`：`GET /mcp/servers/{name}/oauth/status`、`POST .../oauth/start|callback|refresh`，以及浏览器重定向目标 `GET /mcp/oauth/callback`（自动用 state 定位服务器、交换 token 并返回本地确认页）；全部变更端点仅限本机回环。
+  - 前端能力配置 MCP 服务器卡片新增 OAuth 状态徽标、发起授权（外部浏览器打开）、授权链接展示、刷新授权状态与刷新令牌；配套中英文案与样式。
+- **本地插件沙箱子进程化**：
+  - 新增 `entelechy/core/plugin_worker.py`（纯标准库独立 worker，隔离 stdout，JSON 协议）与 `entelechy/core/plugin_sandbox.py`（最小环境变量白名单、工作区 cwd、超时、Seatbelt/bwrap OS 沙箱、按 `network:access` 权限放行网络）。
+  - `PluginManager` 默认以沙箱 worker 加载插件（manifest `sandbox: false` 或环境变量 `ENTELECHY_PLUGIN_SANDBOX=0` 可显式关闭），保持 `ToolSpec` 契约（source、output_schema、path_fields、scopes）；PyInstaller spec 将 worker 作为数据文件打入冻结 sidecar，并支持冻结运行时路径解析。
+- **子代理编排可视化**：
+  - `BackgroundTask` 新增 `parent_task_id` / `root_task_id`，持久化到队列 payload 与 SQLite store，重启后保留；`spawn()` 校验父任务存在并自动推导根任务；`register_spawn_tool` 通过 `agent.background_task_id` 自动串联父子任务。
+  - 任务中心按树形缩进渲染子任务，展示层级/子任务数/前置依赖，展开详情显示父任务与依赖；搜索时保留匹配节点的祖先链，并对循环引用做防御。
+- **Tauri 自动更新通道**：
+  - 接入 `tauri-plugin-updater`：Rust 新增 `check_native_update` / `install_native_update`（验签下载、安装并重启），`tauri.conf.json` 配置 GitHub `latest.json` 端点与 Minisign 公钥；设置→关于新增“立即更新”，原生通道不可用时回退到 GitHub Release 查询（仓库地址修正为 `JINGZE2026/entelechy`）。
+  - `scripts/release.sh` 自动使用本地 `~/.config/entelechy/updater.key` 签名更新产物；GitHub 发布工作流启用 `includeUpdaterJson` 并上传 `.sig` 更新产物；签名私钥仅保存在本机与 Actions Secret（未入库）。新增 `docs/UPDATER.md`。
+- **隐私门控崩溃/匿名质量遥测**：
+  - 新增 `entelechy/core/telemetry.py` 与 `entelechy/api_telemetry_routes.py`：默认关闭、无网络上传、仅本地 `telemetry_events.jsonl`（`0600`，环形上限 200 条）；显式开启后生成匿名 UUID；崩溃/质量事件在入库前脱敏主目录、邮箱、Authorization/Token/API Key 等敏感内容；关闭开关立即清空缓冲并重置匿名标识。
+  - API 未捕获异常处理器接入遥测钩子；前端 `ErrorBoundary` 仅在用户显式开启后上报脱敏崩溃；设置→服务与高级新增“隐私与诊断”卡片：开关、匿名标识、本地缓冲计数、最近事件、刷新与清空。`/telemetry/` 变更端点纳入本机回环白名单。
+- **Windows / Linux 桌面 GA**：
+  - 新增 `docs/PLATFORMS.md`（Windows NSIS/MSI、Linux `.deb` 支持矩阵、运行依赖、沙箱差异、已知限制与本地构建命令），发布工作流/README 同步说明；更新产物覆盖 macOS/Windows/Linux 并在 Draft Release 中附带更新说明。
+- 测试与门禁：后端全量 **2238 passed / 2 skipped**；前端 **36 文件 / 158 项通过**（typecheck / lint / build 全绿）；新增 `tests/test_mcp_oauth.py`、`tests/test_plugin_sandbox.py`、`tests/test_task_orchestration.py`、`tests/test_telemetry.py` 及前端 `TaskCenterPanel` / `SettingsPanel` / `useUpdateCheck` / `McpActionCard` OAuth / `ErrorBoundary` 测试；`architecture_guard`、`test_quality_audit`、CSS bundle、`a11y_audit`、`eval_gate`、`bandit -lll` 全部通过，`cargo check` 通过。
+
 ## [1.28.0] - 2026-12-27
 ### Phase 3：任务质量推广、测试门禁升级与记忆产品化
 - **四类任务 golden 套件**：新增 `benchmarks/document_quality_suite.json`、`data_quality_suite.json`、`coding_quality_suite.json`、`research_quality_suite.json` 及 `benchmarks/fixtures/quality_v1/` fixtures（项目 brief、销售数据 ground truth、可修复 coding_calc 小仓库）；连同既有 PPT 套件共 5 suites / 11 tasks。

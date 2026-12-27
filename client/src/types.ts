@@ -378,6 +378,8 @@ export interface BackgroundTask {
   prompt?: string;
   state: BackgroundTaskState;
   depth: number;
+  parent_task_id?: string | null;
+  root_task_id?: string | null;
   created_at: number;
   finished_at: number | null;
   result: string | null;
