@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AutomationsPanel from "./AutomationsPanel";
 
 vi.mock("../api", () => ({
@@ -38,6 +38,7 @@ vi.mock("../api", () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   localStorage.clear();
 });
 
@@ -69,10 +70,14 @@ describe("AutomationsPanel", () => {
   });
 
   it("keeps templates behind a toggle when tasks already exist", async () => {
-    render(<AutomationsPanel onClose={() => {}} />);
+    const { container } = render(<AutomationsPanel onClose={() => {}} />);
     await screen.findByText("每日简报");
-    expect(screen.queryByText("工作周报")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /展开模板/ }));
+    const toggle = screen.getByRole("button", { name: /展开模板/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".auto-recommend-grid")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelector(".auto-recommend-grid")).not.toBeNull();
     expect(screen.getByText("工作周报")).toBeInTheDocument();
   });
 });
