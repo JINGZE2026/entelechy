@@ -72,14 +72,16 @@ describe("AutomationsPanel", () => {
   it("keeps templates behind a toggle when tasks already exist", async () => {
     const { container } = render(<AutomationsPanel onClose={() => {}} />);
     await screen.findByText("每日简报");
-    const toggle = container.querySelector(".auto-templates-toggle") as HTMLButtonElement;
-    expect(toggle).toBeTruthy();
-    const initial = toggle.getAttribute("aria-expanded") === "true";
-    expect(container.querySelector(".auto-recommend-grid") !== null).toBe(initial);
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", String(!initial));
-    expect(container.querySelector(".auto-recommend-grid") !== null).toBe(!initial);
-    if (!initial) {
+    await waitFor(() => expect(container.querySelector(".auto-templates-toggle")).toBeTruthy());
+    const gridOpen = () => container.querySelector(".auto-recommend-grid") !== null;
+    const initialOpen = gridOpen();
+    fireEvent.click(container.querySelector(".auto-templates-toggle") as HTMLButtonElement);
+    await waitFor(() => {
+      const toggleNow = container.querySelector(".auto-templates-toggle") as HTMLButtonElement;
+      expect(gridOpen()).toBe(!initialOpen);
+      expect(toggleNow.getAttribute("aria-expanded")).toBe(String(!initialOpen));
+    });
+    if (!initialOpen) {
       expect(screen.getByText("工作周报")).toBeInTheDocument();
     }
   });

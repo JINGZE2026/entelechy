@@ -2,6 +2,11 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.30.1] - 2026-12-28
+### CI 三平台发布修复
+- 修复 `AutomationsPanel` 模板折叠测试在 Linux CI 并发/异步渲染下的不稳定断言：点击后使用 `waitFor` 重新查询 toggle 与模板网格，等待 React 状态落定。
+- 通过 `v1.30.0` 实测确认：Agent Eval Gate（`--mock` 离线桩）、后端 3.9–3.12 全量测试、前端 typecheck/test/lint/build 与 PyPI 构建均通过；Linux 桌面发布仅因此前端测试失败，修复后重新验证三平台安装包与签名更新产物。
+
 ## [1.30.0] - 2026-12-28
 ### 执行对标行动方案（P0/P1 第一批）：定位、30 任务评测基线、可观测闭环与可靠性
 - **定位与 Hero Workflow（行动 1）**：新增 `docs/POSITIONING.md`（首批 ICP、核心楔子、Anti-scope、商业化假设与验证指标）；新增 `scripts/demo_hero_workflows.py` 与 3 个 15 分钟可验收工作流（本地经营数据复盘、本地代码修复测试闭环、本地资料研究与方案），映射到真实 benchmark 任务并支持 `--execute` 调用评测。
