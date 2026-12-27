@@ -227,7 +227,7 @@ def _revision(cfg: AgentConfig) -> str:
         sort_keys=True,
         ensure_ascii=False,
     )
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(blob.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
 
 
 def get_capabilities_config(cfg: AgentConfig) -> dict[str, Any]:

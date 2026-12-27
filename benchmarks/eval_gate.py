@@ -171,6 +171,7 @@ def evaluate_gate(
     min_overall: float | None = None,
     max_overall_drop: float = 0.05,
     max_task_drop: float = 0.2,
+    check_quality_suites: bool = False,
 ) -> dict[str, Any]:
     """Run the full gate and return a JSON-serializable report."""
     if baseline_path and candidate_path:
@@ -202,6 +203,21 @@ def evaluate_gate(
             failures.append(f"min_overall: {actual} < {min_overall}")
         else:
             checks.append(f"min_overall: {actual} >= {min_overall} OK")
+    quality_report: dict[str, Any] | None = None
+    if check_quality_suites:
+        try:
+            from benchmarks.quality_suites import validate_quality_suites
+        except ImportError:  # direct script execution: benchmarks/ is on sys.path
+            from quality_suites import validate_quality_suites
+
+        quality_report = validate_quality_suites()
+        if quality_report["passed"]:
+            checks.append(
+                f"quality_suites: {quality_report['suites']} suites / "
+                f"{quality_report['tasks']} tasks / domains={','.join(quality_report['domains'])} OK"
+            )
+        else:
+            failures.extend(f"quality_suites: {item}" for item in quality_report["failures"])
     return {
         "passed": not failures,
         "checks": checks,
@@ -210,6 +226,7 @@ def evaluate_gate(
         "candidate": candidate["label"],
         "baseline": baseline["label"] if baseline is not None else None,
         "comparison": comparison,
+        "quality_suites": quality_report,
         "scorecards": [
             {"label": c["label"], "version": c["version"], "overall_score": c["overall_score"]}
             for c in cards
@@ -226,6 +243,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-overall", type=float, default=None)
     parser.add_argument("--max-overall-drop", type=float, default=0.05)
     parser.add_argument("--max-task-drop", type=float, default=0.2)
+    parser.add_argument(
+        "--check-quality-suites",
+        action="store_true",
+        help="also validate the golden quality suites (document/data/coding/research/ppt)",
+    )
     parser.add_argument("--json", action="store_true", help="print JSON report only")
     args = parser.parse_args(argv)
     try:
@@ -236,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             min_overall=args.min_overall,
             max_overall_drop=args.max_overall_drop,
             max_task_drop=args.max_task_drop,
+            check_quality_suites=args.check_quality_suites,
         )
     except ScorecardError as exc:
         if args.json:

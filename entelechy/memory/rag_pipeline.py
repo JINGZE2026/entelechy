@@ -59,7 +59,7 @@ class DocumentChunker:
             chunk_text = text[start:end]
             if len(chunk_text) >= self.min_chunk_size:
                 chunk_id = hashlib.md5(
-                    f"{source}:{idx}:{chunk_text[:50]}".encode()
+                    f"{source}:{idx}:{chunk_text[:50]}".encode(), usedforsecurity=False
                 ).hexdigest()[:12]
                 chunks.append(Chunk(
                     text=chunk_text,
@@ -84,7 +84,7 @@ class DocumentChunker:
             # If section fits in one chunk, keep it whole
             if len(section) <= self.chunk_size:
                 chunk_id = hashlib.md5(
-                    f"{source}:{idx}:{section[:50]}".encode()
+                    f"{source}:{idx}:{section[:50]}".encode(), usedforsecurity=False
                 ).hexdigest()[:12]
                 chunks.append(Chunk(
                     text=section,
@@ -124,7 +124,7 @@ class DocumentChunker:
             else:
                 if current_chunk and len(current_chunk) >= self.min_chunk_size:
                     chunk_id = hashlib.md5(
-                        f"{source}:{idx}:{current_chunk[:50]}".encode()
+                        f"{source}:{idx}:{current_chunk[:50]}".encode(), usedforsecurity=False
                     ).hexdigest()[:12]
                     chunks.append(Chunk(
                         text=current_chunk.strip(),
@@ -138,7 +138,7 @@ class DocumentChunker:
         # Last chunk
         if current_chunk and len(current_chunk) >= self.min_chunk_size:
             chunk_id = hashlib.md5(
-                f"{source}:{idx}:{current_chunk[:50]}".encode()
+                f"{source}:{idx}:{current_chunk[:50]}".encode(), usedforsecurity=False
             ).hexdigest()[:12]
             chunks.append(Chunk(
                 text=current_chunk.strip(),

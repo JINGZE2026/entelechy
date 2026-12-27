@@ -141,8 +141,8 @@ if [[ $SKIP_TESTS -eq 0 ]]; then
   step "Backend test suite (pytest)"
   "$PYTHON_BIN" -m pytest -q
 
-  step "Benchmark scorecard regression gate"
-  "$PYTHON_BIN" "$ROOT/benchmarks/eval_gate.py" --check
+  step "Benchmark scorecard regression gate + golden quality suites"
+  "$PYTHON_BIN" "$ROOT/benchmarks/eval_gate.py" --check --check-quality-suites
 
   step "Frontend typecheck / vitest / lint"
   (

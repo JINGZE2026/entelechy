@@ -479,7 +479,7 @@ class EpisodicStore:
         text_lower = text.lower()
         for i in range(len(text_lower) - 2):
             trigram = text_lower[i:i + 3]
-            idx = int(hashlib.md5(trigram.encode()).hexdigest(), 16) % dim
+            idx = int(hashlib.md5(trigram.encode(), usedforsecurity=False).hexdigest(), 16) % dim
             vec[idx] += 1.0
         # Normalize
         magnitude = math.sqrt(sum(v * v for v in vec))

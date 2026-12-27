@@ -54,7 +54,8 @@ _ILINK_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c"
 def _encrypt_aes_ecb(plaintext: bytes, key_hex: str) -> bytes:
     """Encrypt iLink media with AES-128-ECB and PKCS7 padding."""
     try:
-        from Crypto.Cipher import AES
+        # pycryptodome (not legacy pycrypto): bandit B413 false positive
+        from Crypto.Cipher import AES  # nosec B413
 
         key = bytes.fromhex(key_hex)
         cipher = AES.new(key, AES.MODE_ECB)
@@ -406,7 +407,7 @@ class WeChatGateway(GatewayHandler):
         rawsize = len(plaintext)
 
         # Calculate MD5 of the file
-        rawfilemd5 = hashlib.md5(plaintext).hexdigest()
+        rawfilemd5 = hashlib.md5(plaintext, usedforsecurity=False).hexdigest()
 
         # AES-128-ECB + PKCS7 padding ciphertext size
         filesize = math.ceil((rawsize + 1) / 16) * 16

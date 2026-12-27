@@ -1,0 +1,35 @@
+{
+  "suite": "research-quality-v1",
+  "domain": "research",
+  "frozen_at": "2026-12-27",
+  "fixtures_dir": "benchmarks/fixtures/quality_v1",
+  "note": "Deep-research golden tasks. Reports are Markdown with [n] citation markers and verifiable reference links.",
+  "tasks": [
+    {
+      "id": "research_rag_landscape",
+      "domain": "research",
+      "task": "深度调研 2024–2026 年检索增强生成（RAG）技术进展，输出中文 Markdown 研究报告：包含技术演进、代表性方法、评测基准、开放问题四个章节，不少于 1200 字，关键论断带 [n] 引用，文末参考文献不少于 5 条可核验来源链接。",
+      "fixtures": [],
+      "checks": {
+        "deliverable_ext": [".md"],
+        "min_chars": 1200,
+        "min_citation_markers": 5,
+        "min_sections": 4,
+        "min_reference_links": 5
+      }
+    },
+    {
+      "id": "research_agent_adoption",
+      "domain": "research",
+      "task": "调研 2026 年企业级 AI Agent 落地进展，输出中文 Markdown 报告：包含市场现状、典型场景、落地挑战、趋势建议四个章节，不少于 1000 字，关键论断带 [n] 引用，文末不少于 4 条可核验来源链接。",
+      "fixtures": [],
+      "checks": {
+        "deliverable_ext": [".md"],
+        "min_chars": 1000,
+        "min_citation_markers": 4,
+        "min_sections": 4,
+        "min_reference_links": 4
+      }
+    }
+  ]
+}

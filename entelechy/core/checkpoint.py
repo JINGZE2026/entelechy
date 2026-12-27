@@ -119,7 +119,7 @@ class CheckpointManager:
         """
         import hashlib
         timestamp = str(time.time()).encode()
-        checkpoint_id = hashlib.md5(timestamp).hexdigest()[:12]
+        checkpoint_id = hashlib.md5(timestamp, usedforsecurity=False).hexdigest()[:12]
 
         state = {
             "version": 1,

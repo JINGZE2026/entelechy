@@ -351,7 +351,8 @@ def _render_chart_png(chart: dict[str, Any], accent: tuple[int, int, int], out_d
                 ax.legend([name_a, name_b], fontsize=9, frameon=False)
             fig.tight_layout()
         key = hashlib.md5(
-            (ctype + title + "|".join(labels) + str(values) + str(values2)).encode("utf-8")
+            (ctype + title + "|".join(labels) + str(values) + str(values2)).encode("utf-8"),
+            usedforsecurity=False,
         ).hexdigest()[:10]
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / f"_artifact_chart_{key}.png"

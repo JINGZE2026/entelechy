@@ -694,7 +694,8 @@ class FileProcessor:
                         [(i.filename, i.file_size, stat.S_ISLNK(i.external_attr >> 16)) for i in infos],
                         extract_dir,
                     )
-                    archive.extractall(extract_dir)
+                    # entries validated by _validate_archive_entries above
+                    archive.extractall(extract_dir)  # nosec B202
             elif ext == ".tar" or file_path.endswith(".tar.gz") or file_path.endswith(".tgz"):
                 with tarfile.open(file_path) as archive:
                     members = archive.getmembers()
@@ -702,7 +703,10 @@ class FileProcessor:
                         [(m.name, m.size, m.issym() or m.islnk() or m.isdev()) for m in members],
                         extract_dir,
                     )
-                    archive.extractall(extract_dir, members=members)
+                    try:
+                        archive.extractall(extract_dir, members=members, filter="data")
+                    except TypeError:  # Python without tarfile filter backport; entries pre-validated
+                        archive.extractall(extract_dir, members=members)  # nosec B202
             elif ext == ".7z":
                 try:
                     import py7zr
@@ -711,7 +715,8 @@ class FileProcessor:
                         for info in z.list():
                             entries.append((info.filename, int(getattr(info, "uncompressed", 0) or 0), bool(getattr(info, "is_symlink", False))))
                         self._validate_archive_entries(entries, extract_dir)
-                        z.extractall(extract_dir)
+                        # entries validated by _validate_archive_entries above
+                        z.extractall(extract_dir)  # nosec B202
                 except ImportError:
                     raise ImportError("py7zr not installed. Install with: pip install py7zr")
             elif ext == ".rar":
@@ -723,7 +728,8 @@ class FileProcessor:
                             [(i.filename, i.file_size, bool(i.is_symlink())) for i in infos],
                             extract_dir,
                         )
-                        z.extractall(extract_dir)
+                        # entries validated by _validate_archive_entries above
+                        z.extractall(extract_dir)  # nosec B202
                 except ImportError:
                     raise ImportError("rarfile not installed. Install with: pip install rarfile")
             else:

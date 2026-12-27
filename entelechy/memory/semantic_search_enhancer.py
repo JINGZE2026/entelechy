@@ -210,7 +210,7 @@ class SemanticSearchEnhancer:
         for result in results:
             # Use first 50 chars hash as dedup key
             content_key = result.content[:50].strip().lower()
-            content_hash = hashlib.md5(content_key.encode()).hexdigest()[:8]
+            content_hash = hashlib.md5(content_key.encode(), usedforsecurity=False).hexdigest()[:8]
 
             # Also check sentence-level similarity (shingling)
             words = result.content.lower().split()[:10]

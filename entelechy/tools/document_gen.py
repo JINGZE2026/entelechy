@@ -607,7 +607,7 @@ async def make_pptx(
                 if values2:
                     ax.legend([name_a, name_b], fontsize=9, frameon=False)
                 fig.tight_layout()
-            key = hashlib.md5((ctitle + "|" + "|".join(labels) + "|" + str(values) + "|" + str(values2)).encode("utf-8")).hexdigest()[:10]
+            key = hashlib.md5((ctitle + "|" + "|".join(labels) + "|" + str(values) + "|" + str(values2)).encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
             out_png = get_generated_dir() / f"_chart_{key}.png"
             fig.savefig(out_png, bbox_inches="tight", facecolor="white")
             plt.close(fig)

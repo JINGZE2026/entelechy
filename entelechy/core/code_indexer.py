@@ -206,7 +206,7 @@ class CodeIndexer:
         """Compute hash of file contents for change detection."""
         try:
             content = Path(path).read_bytes()
-            return hashlib.md5(content).hexdigest()
+            return hashlib.md5(content, usedforsecurity=False).hexdigest()
         except OSError:
             return ""
 
@@ -467,7 +467,7 @@ class CodeIndexer:
             symbols=symbols,
             imports=imports,
             exports=exports,
-            file_hash=hashlib.md5(content.encode()).hexdigest(),
+            file_hash=hashlib.md5(content.encode(), usedforsecurity=False).hexdigest(),
             last_indexed=time.time(),
             line_count=len(content.splitlines()),
             language=language,

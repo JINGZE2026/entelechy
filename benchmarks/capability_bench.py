@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,9 +126,11 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
     if exts or checks.get("deliverable_name"):
         add("deliverable_exists", bool(candidates),
             "; ".join(str(p.relative_to(ws)) for p in candidates[:5]))
-    if not candidates:
+        if not candidates:
+            return results
+    main = max(candidates, key=lambda p: p.stat().st_size) if candidates else None
+    if main is None and task["domain"] not in {"coding"}:
         return results
-    main = max(candidates, key=lambda p: p.stat().st_size)
 
     if task["domain"] == "research":
         text = main.read_text(encoding="utf-8", errors="replace")
@@ -147,6 +150,8 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
             add("png_exists", bool(pngs), "; ".join(p.name for p in pngs[:3]))
         for kw in checks.get("must_mention", []):
             add(f"mention:{kw}", kw in text)
+        if checks.get("min_chars"):
+            add("min_chars", _cjk_len(text) >= checks.get("min_chars", 0), f"chars={_cjk_len(text)}")
         gt_path = FIXTURE_DIR / checks.get("ground_truth", "")
         if gt_path.is_file():
             gt = json.loads(gt_path.read_text(encoding="utf-8"))
@@ -181,6 +186,41 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
         if checks.get("require_chart_or_table"):
             add("chart_or_table", stats["has_chart"] or stats["has_table"] or stats["has_picture"],
                 f"chart={stats['has_chart']} table={stats['has_table']} picture={stats['has_picture']}")
+    elif task["domain"] == "document":
+        text, n_tables = _docx_text(main)
+        for sec in checks.get("docx_sections", []):
+            add(f"section:{sec}", sec in text)
+        if checks.get("min_chars"):
+            add("min_chars", _cjk_len(text) >= checks.get("min_chars", 0), f"chars={_cjk_len(text)}")
+        if checks.get("min_tables"):
+            add("min_tables", n_tables >= checks.get("min_tables", 1), f"tables={n_tables}")
+        for kw in checks.get("must_mention", []):
+            add(f"mention:{kw}", kw in text)
+    elif task["domain"] == "coding":
+        for rel in checks.get("required_files", []):
+            add(f"file:{rel}", (ws / rel).is_file())
+        py_text = "\n".join(
+            p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted(ws.rglob("*.py"))
+            if "__pycache__" not in p.parts and ".venv" not in p.parts
+        )
+        for token in checks.get("must_contain", []):
+            add(f"contain:{token}", token in py_text)
+        for key in ("test_command", "probe_command"):
+            cmd = checks.get(key)
+            if not cmd:
+                continue
+            cmd = str(cmd).replace("{python}", sys.executable)
+            argv = shlex.split(cmd)
+            if argv and argv[0] == "python":
+                argv[0] = sys.executable
+            try:
+                proc = subprocess.run(
+                    argv, cwd=str(ws), capture_output=True, text=True, timeout=180, check=False,
+                )
+                add(key, proc.returncode == 0, (proc.stdout + "\n" + proc.stderr)[-220:])
+            except Exception as exc:  # noqa: BLE001
+                add(key, False, f"{type(exc).__name__}: {exc}")
     return results
 
 
@@ -194,7 +234,12 @@ async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
     ws.mkdir()
     fixtures = set(task.get("fixtures") or [])
     for name in fixtures:
-        shutil.copy2(FIXTURE_DIR / name, ws / name)
+        src = FIXTURE_DIR / name
+        dst = ws / name
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
 
     config = AgentConfig.load_default()
     config.workspace = str(ws)
@@ -298,6 +343,11 @@ async def main() -> None:
     args = parser.parse_args()
 
     suite = json.loads(Path(args.suite).read_text(encoding="utf-8"))
+    global FIXTURE_DIR
+    fixtures_rel = suite.get("fixtures_dir")
+    if fixtures_rel:
+        fixtures_path = Path(fixtures_rel)
+        FIXTURE_DIR = (fixtures_path if fixtures_path.is_absolute() else REPO_ROOT / fixtures_path).resolve()
     wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
     tasks = [t for t in suite["tasks"] if not wanted or t["id"] in wanted]
 

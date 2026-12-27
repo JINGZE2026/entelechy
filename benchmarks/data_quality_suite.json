@@ -1,0 +1,34 @@
+{
+  "suite": "data-quality-v1",
+  "domain": "data",
+  "frozen_at": "2026-12-27",
+  "fixtures_dir": "benchmarks/fixtures/quality_v1",
+  "note": "Data-analysis golden tasks. Reports are Markdown; charts must be real PNG files.",
+  "tasks": [
+    {
+      "id": "data_sales_report",
+      "domain": "data",
+      "task": "分析工作区 sales.csv（列：month,region,product,revenue,units），输出至少一张 PNG 图表和一份中文 Markdown 报告（不少于 400 字）：总结趋势、区域/产品差异、异常点及所在月份与区域，关键总额必须与数据一致。",
+      "fixtures": ["sales.csv"],
+      "checks": {
+        "deliverable_ext": [".md"],
+        "require_png": true,
+        "ground_truth": "sales_ground_truth.json",
+        "must_mention": ["2025-07", "华南", "华东"],
+        "total_revenue_tolerance": 0.02,
+        "min_chars": 400
+      }
+    },
+    {
+      "id": "data_anomaly_report",
+      "domain": "data",
+      "task": "分析工作区 sales.csv，找出异常月份与区域，输出 anomaly_report.md（不少于 300 字），说明异常判定依据与环比变化，报告需明确提到异常与华南。",
+      "fixtures": ["sales.csv"],
+      "checks": {
+        "deliverable_ext": [".md"],
+        "min_chars": 300,
+        "must_mention": ["异常", "华南"]
+      }
+    }
+  ]
+}

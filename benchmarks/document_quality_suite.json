@@ -1,0 +1,34 @@
+{
+  "suite": "document-quality-v1",
+  "domain": "document",
+  "frozen_at": "2026-12-27",
+  "fixtures_dir": "benchmarks/fixtures/quality_v1",
+  "note": "Document golden tasks (DOCX). Deterministic checks run via benchmarks/capability_bench.py --suite.",
+  "tasks": [
+    {
+      "id": "doc_project_plan",
+      "domain": "document",
+      "task": "根据工作区 project_brief.md 写一份项目实施方案文档（docx）：包含项目背景、项目目标、实施计划、里程碑、风险与应对、预算、附录章节；不少于 1200 字，至少包含 2 个表格，关键数字（3 个阶段、120 万元、6 名工程师）必须来自材料。",
+      "fixtures": ["project_brief.md"],
+      "checks": {
+        "deliverable_ext": [".docx"],
+        "docx_sections": ["项目背景", "项目目标", "实施计划", "里程碑", "风险与应对", "预算", "附录"],
+        "min_chars": 1200,
+        "min_tables": 2,
+        "must_mention": ["120", "6"]
+      }
+    },
+    {
+      "id": "doc_quarterly_summary",
+      "domain": "document",
+      "task": "写一份季度工作总结文档（docx），包含工作概览、关键成果、问题与改进、下季度计划四个章节，不少于 800 字，至少包含 1 个表格。",
+      "fixtures": [],
+      "checks": {
+        "deliverable_ext": [".docx"],
+        "docx_sections": ["工作概览", "关键成果", "问题与改进", "下季度计划"],
+        "min_chars": 800,
+        "min_tables": 1
+      }
+    }
+  ]
+}

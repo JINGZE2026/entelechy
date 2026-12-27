@@ -405,6 +405,11 @@ class MemoryConfig(BaseModel):
         default=168.0,  # 7 days
         description="Half-life for memory time decay in hours",
     )
+    explicit_retention_days: int = Field(
+        default=90,
+        ge=1,
+        description="Days to keep deleted tombstones / expired explicit memories before purge",
+    )
 
     @field_validator("db_path", mode="before")
     @classmethod

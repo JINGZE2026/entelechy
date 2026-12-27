@@ -160,7 +160,7 @@ async def get_file_info(
 
         if include_hash and path.is_file():
             import hashlib
-            md5 = hashlib.md5()
+            md5 = hashlib.md5(usedforsecurity=False)
             sha256 = hashlib.sha256()
             with open(path, "rb") as f:
                 for chunk in iter(lambda: f.read(4096), b""):

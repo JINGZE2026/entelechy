@@ -2141,6 +2141,48 @@ export const deleteMemoryEpisode = async (id: number): Promise<void> => {
   const res = await apiFetch(`${getApiBase()}/memory/episodes/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 };
+
+// --- P3 explicit memory productization (retention / hard delete / project access) ---
+export interface ExplicitMemoryItem {
+  id: string;
+  kind: "preference" | "correction" | "project_context" | string;
+  content: string;
+  project: string;
+  source: string;
+  status: string;
+  version: number;
+  expires_at?: number | null;
+  created_at?: number;
+  updated_at?: number;
+  deleted_at?: number | null;
+}
+export const listExplicitMemories = (options?: { project?: string; kind?: string; includeDeleted?: boolean; includeExpired?: boolean }) =>
+  getJSON<{ memories: ExplicitMemoryItem[]; count: number }>(
+    `/memory/explicit?${[
+      options?.project ? `project=${encodeURIComponent(options.project)}` : "",
+      options?.kind ? `kind=${encodeURIComponent(options.kind)}` : "",
+      options?.includeDeleted ? "include_deleted=true" : "",
+      options?.includeExpired ? "include_expired=true" : "",
+    ].filter(Boolean).join("&")}`,
+  );
+export const deleteExplicitMemory = async (id: string, hard = false): Promise<{ ok: boolean; hard?: boolean; purged?: boolean }> => {
+  const res = await apiFetch(`${getApiBase()}/memory/explicit/${encodeURIComponent(id)}${hard ? "?hard=true" : ""}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; hard?: boolean; purged?: boolean };
+};
+export const getMemoryRetentionPolicy = () =>
+  getJSON<{ explicit_retention_days: number; policy: string }>("/memory/retention/policy");
+export const cleanupMemoryRetention = (days?: number) =>
+  postJSON<{ ok: boolean; purged: number; tombstones: number; expired: number; retention_days: number }>(
+    "/memory/retention/cleanup",
+    days === undefined ? {} : { days },
+  );
+export const getMemoryProjectAccess = (project: string) =>
+  getJSON<{ project: string; allowed: boolean; disabled: boolean }>(
+    `/memory/projects/access?project=${encodeURIComponent(project)}`,
+  );
+export const setMemoryProjectAccess = (project: string, allowed: boolean) =>
+  postJSON<{ project: string; allowed: boolean; disabled: boolean }>("/memory/projects/access", { project, allowed });
 export const updateEvolutionReflection = async (id: number, payload: { failure_point?: string; root_cause?: string; strategy?: string }) => {
   const res = await apiFetch(`${getApiBase()}/evolution/reflections/${id}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),

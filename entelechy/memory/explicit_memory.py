@@ -365,6 +365,49 @@ class ExplicitMemoryStore:
             finally:
                 conn.close()
 
+    def purge_expired(self, retention_days: int = 90) -> dict[str, Any]:
+        """Purge tombstones and expired memories older than retention_days."""
+        days = max(1, int(retention_days or 90))
+        cutoff = time.time() - days * 86400
+        with self._lock:
+            conn = self._connect()
+            try:
+                tombstone_ids = [
+                    r["id"] for r in conn.execute(
+                        "SELECT id FROM explicit_memories WHERE status = 'deleted' "
+                        "AND COALESCE(deleted_at, updated_at, created_at) <= ?",
+                        (cutoff,),
+                    ).fetchall()
+                ]
+                expired_ids = [
+                    r["id"] for r in conn.execute(
+                        "SELECT id FROM explicit_memories WHERE status = 'active' "
+                        "AND expires_at IS NOT NULL AND expires_at <= ?",
+                        (cutoff,),
+                    ).fetchall()
+                ]
+                ids = list(dict.fromkeys(tombstone_ids + expired_ids))
+                removed_versions = 0
+                removed_rows = 0
+                for memory_id in ids:
+                    removed_versions += conn.execute(
+                        "DELETE FROM explicit_memory_versions WHERE memory_id = ?", (memory_id,)
+                    ).rowcount
+                    removed_rows += conn.execute(
+                        "DELETE FROM explicit_memories WHERE id = ?", (memory_id,)
+                    ).rowcount
+                conn.commit()
+                return {
+                    "purged": len(ids),
+                    "tombstones": len(tombstone_ids),
+                    "expired": len(expired_ids),
+                    "versions_removed": removed_versions,
+                    "rows_removed": removed_rows,
+                    "retention_days": days,
+                }
+            finally:
+                conn.close()
+
     def versions(self, memory_id: str) -> list[dict[str, Any]]:
         conn = self._connect()
         try:

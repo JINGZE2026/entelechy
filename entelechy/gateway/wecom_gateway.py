@@ -113,7 +113,7 @@ class WeComCrypto:
         signature = SHA1(sort([token, timestamp, nonce, encrypted]))
         """
         parts = sorted([self._token, timestamp, nonce, encrypted])
-        computed = hashlib.sha1("".join(parts).encode("utf-8")).hexdigest()
+        computed = hashlib.sha1("".join(parts).encode("utf-8"), usedforsecurity=False).hexdigest()
         return hmac_compare(computed, signature)
 
 

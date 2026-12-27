@@ -574,10 +574,15 @@ def register_memory_evolution_routes(app: FastAPI, *, AgentConfig, Any, HTTPExce
         return {"memory": memory, "versions": store.versions(memory_id)}
 
     @app.delete("/memory/explicit/{memory_id}")
-    async def delete_explicit_memory(memory_id: str, request: Request):
+    async def delete_explicit_memory(memory_id: str, request: Request, hard: bool = False):
         if not _is_loopback_client(request):
             raise HTTPException(status_code=403, detail="memory write requires a local client")
         store = _get_explicit_memory_store()
+        if hard:
+            purged = store.purge(memory_id)
+            if not purged:
+                raise HTTPException(status_code=404, detail="memory not found")
+            return {"ok": True, "memory_id": memory_id, "hard": True, "purged": True}
         try:
             tombstone = store.delete(memory_id)
         except KeyError:
