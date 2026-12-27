@@ -260,6 +260,7 @@ class TestBrowserPolicyFrontendWiring:
 
     def test_backend_single_source_of_truth(self):
         server = _read(ROOT / "entelechy" / "api_server.py")
+        server += _read(ROOT / "entelechy" / "api_browser_media_routes.py")
         assert '@app.get("/browser/policy")' in server
         assert '@app.post("/browser/policy")' in server
         assert '"/browser/policy",' in server  # local-only mutation prefix

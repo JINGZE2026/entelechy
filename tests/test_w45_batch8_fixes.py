@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class TestResearchOutline:
     def test_plan_api_and_client_wiring(self):
         api_py = (ROOT / "entelechy/api_server.py").read_text(encoding="utf-8")
+        api_py += (ROOT / "entelechy/api_automations_research_routes.py").read_text(encoding="utf-8")
         assert '@app.post("/research/plan")' in api_py
         assert "plan_facets(topic, cfg)" in api_py
         api_ts = (ROOT / "client/src/api.ts").read_text(encoding="utf-8")

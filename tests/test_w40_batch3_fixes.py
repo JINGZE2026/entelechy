@@ -53,6 +53,7 @@ class TestClaimCoverage:
 
     def test_single_facet_endpoint_registered(self):
         src = (ROOT / "entelechy/api_server.py").read_text(encoding="utf-8")
+        src += (ROOT / "entelechy/api_automations_research_routes.py").read_text(encoding="utf-8")
         assert '@app.post("/research/facet")' in src
         assert "research_facet(facet" in src
 

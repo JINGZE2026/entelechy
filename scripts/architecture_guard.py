@@ -14,8 +14,22 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # (path, maximum lines) — lower these as modules are further extracted.
 MAX_LINES: dict[str, int] = {
-    "entelechy/api_server.py": 6015,
+    "entelechy/api_server.py": 2300,
     "entelechy/api_artifacts.py": 400,
+    "entelechy/api_automations_research_routes.py": 380,
+    "entelechy/api_browser_media_routes.py": 410,
+    "entelechy/api_capabilities_routes.py": 120,
+    "entelechy/api_code_agent_routes.py": 200,
+    "entelechy/api_config_llm_routes.py": 550,
+    "entelechy/api_fs_terminal_routes.py": 545,
+    "entelechy/api_gateway_routes.py": 120,
+    "entelechy/api_memory_evolution_routes.py": 650,
+    "entelechy/api_runs_goals_routes.py": 455,
+    "entelechy/api_security.py": 30,
+    "entelechy/api_session_persistence_routes.py": 85,
+    "entelechy/api_sessions_history_routes.py": 105,
+    "entelechy/api_task_permissions_index_routes.py": 590,
+    "entelechy/core/db_migrations.py": 70,
     "entelechy/tools/__init__.py": 3590,
     "entelechy/legacy/agent.py": 3275,
     "entelechy/legacy/prompts.py": 220,

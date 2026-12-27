@@ -177,6 +177,7 @@ def test_backend_and_frontend_realtime_wiring():
     assert "self._answer_buffers[run_id] = \"\"" in events
 
     api_server = _read(ROOT / "entelechy" / "api_server.py")
+    api_server += _read(ROOT / "entelechy" / "api_runs_goals_routes.py")
     active_idx = api_server.index('@app.get("/runs/active")')
     detail_idx = api_server.index('@app.get("/runs/{run_id}")')
     assert active_idx < detail_idx, "/runs/active must be declared before /runs/{run_id}"

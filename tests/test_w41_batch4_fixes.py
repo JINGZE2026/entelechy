@@ -115,5 +115,6 @@ class TestResearchFacetApiWiring:
         root = Path(__file__).resolve().parents[1]
         text = (root / "entelechy/api_server.py").read_text(encoding="utf-8")
         text += (root / "entelechy/api_artifacts.py").read_text(encoding="utf-8")
+        text += (root / "entelechy/api_automations_research_routes.py").read_text(encoding="utf-8")
         assert "format=payload.get(\"format\")" in text
         assert '@app.post("/research/facet")' in text
