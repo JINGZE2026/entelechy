@@ -117,6 +117,16 @@ def validate_url(
         is_ip = True
     except ValueError:
         is_ip = False
+        # inet_aton accepts non-canonical IPv4 literals such as 2130706433,
+        # 0x7f000001, 0177.0.0.1 and 127.1. Treat any numeric-looking host
+        # that it accepts as an IP literal so it cannot bypass _check_ip.
+        if host and all(ch in "0123456789abcdefABCDEFxX." for ch in host):
+            try:
+                packed = socket.inet_aton(host)
+            except OSError:
+                packed = None
+            if packed is not None:
+                return _check_ip(socket.inet_ntoa(packed), allow_loopback=allow_loopback)
     if is_ip:
         return _check_ip(host, allow_loopback=allow_loopback)
     if resolve_dns:
@@ -132,6 +142,56 @@ def validate_url(
             if not decision.allowed:
                 return NetworkDecision(False, "private_network", f"Host resolves to blocked IP: {sockaddr[0]}")
     return NetworkDecision(True)
+
+
+class BlockedUrlError(ValueError):
+    """Raised when a URL (or one of its redirects) violates network policy."""
+
+    def __init__(self, decision: NetworkDecision) -> None:
+        super().__init__(f"{decision.code}: {decision.reason}")
+        self.decision = decision
+
+
+async def safe_http_get(
+    client: Any,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    max_redirects: int = 5,
+    workspace: Any = None,
+    allow_loopback: bool = False,
+) -> Any:
+    """GET a URL with per-hop SSRF validation.
+
+    The caller's httpx client must be created with ``follow_redirects=False``;
+    every Location target is re-validated (including DNS resolution) before
+    the next request is issued.
+    """
+    from urllib.parse import urljoin
+
+    current = url
+    for hop in range(max_redirects + 1):
+        decision = validate_url(
+            current,
+            allow_loopback=allow_loopback,
+            resolve_dns=True,
+            workspace=workspace,
+        )
+        if not decision.allowed:
+            raise BlockedUrlError(decision)
+        response = await client.get(current, headers=headers) if headers else await client.get(current)
+        if getattr(response, "status_code", 200) in {301, 302, 303, 307, 308}:
+            location = (getattr(response, "headers", None) or {}).get("location")
+            if not location:
+                return response
+            if hop >= max_redirects:
+                raise BlockedUrlError(
+                    NetworkDecision(False, "too_many_redirects", "Too many redirects")
+                )
+            current = urljoin(current, location)
+            continue
+        return response
+    return response
 
 
 def extract_urls(arguments: dict[str, Any] | None) -> list[str]:

@@ -34,6 +34,38 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+def _url_allowed(url: str) -> bool:
+    """Per-request SSRF guard for browser navigations and redirect hops."""
+    if not url or url.startswith(("about:", "data:")):
+        return True
+    try:
+        from entelechy.security.network_policy import validate_url
+
+        return validate_url(url, resolve_dns=True).allowed
+    except ImportError:
+        pass
+    try:
+        import ipaddress
+        import socket
+        from urllib.parse import urlparse
+
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return False
+        host = parsed.hostname.lower().rstrip(".")
+        if host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal")):
+            return False
+        for info in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM):
+            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+            if getattr(ip, "ipv4_mapped", None) is not None:
+                ip = ip.ipv4_mapped
+            if not ip.is_global or ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved:
+                return False
+        return True
+    except Exception:
+        return False
+
+
 class Worker:
     def __init__(self) -> None:
         self._pw = None
@@ -65,6 +97,11 @@ class Worker:
             request = route.request
         except Exception:
             return route.continue_()
+        if not _url_allowed(getattr(request, "url", "") or ""):
+            try:
+                return route.abort("blockedbyclient")
+            except Exception:
+                return
         if getattr(request, "resource_type", "") != "document":
             return route.continue_()
         try:
@@ -117,6 +154,9 @@ class Worker:
     def _goto(self, page, url: str) -> None:
         url = _normalize_url(url)
         if not url or url == "about:blank":
+            return
+        if not _url_allowed(url):
+            sys.stderr.write(f"[browser-worker] blocked URL by network policy: {url}\n")
             return
         try:
             page.goto(url, wait_until="domcontentloaded")

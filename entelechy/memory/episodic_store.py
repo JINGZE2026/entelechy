@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import sqlite3
-from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _fts_query(text: str) -> str:
+    """Turn a natural-language/file-name query into a safe FTS5 expression."""
+    tokens = re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]+", str(text or ""))
+    quoted = ['"' + token.replace('"', '""') + '"' for token in tokens[:24]]
+    return " OR ".join(quoted)
 
 
 @dataclass
@@ -183,18 +191,27 @@ class EpisodicStore:
             logger.exception("Failed to add episode: %s", exc)
             return -1
 
-    async def search(self, query: str, top_k: int = 5) -> list[EpisodeRecord]:
+    async def search(
+        self, query: str, top_k: int = 5, project: str | None = None
+    ) -> list[EpisodeRecord]:
         """Search episodes using FTS5 with BM25 ranking and time decay.
 
         If an embedding index is available, also performs semantic search
         and merges results using reciprocal rank fusion (RRF).
         """
-        ftf_results = self._fts_search(query, top_k * 2)
+        ftf_results = self._fts_search(query, top_k * 2, project=project)
 
         # If embedding index is available, do hybrid search
         if self._embedding_index is not None:
             try:
                 emb_results = await self._embedding_index.search(query, top_k=top_k * 2, min_similarity=0.2)
+                if project and emb_results:
+                    allowed = self._episode_ids_for_project(
+                        [ep_id for ep_id, _ in emb_results], project
+                    )
+                    emb_results = [
+                        (ep_id, score) for ep_id, score in emb_results if ep_id in allowed
+                    ]
                 if emb_results:
                     # Reciprocal Rank Fusion: merge FTS and embedding results
                     return self._reciprocal_rank_fusion(ftf_results, emb_results, top_k)
@@ -203,23 +220,44 @@ class EpisodicStore:
 
         return ftf_results[:top_k]
 
-    def _fts_search(self, query: str, top_k: int) -> list[EpisodeRecord]:
+    def _episode_ids_for_project(self, ids: list[int], project: str) -> set[int]:
+        if not ids:
+            return set()
+        placeholders = ",".join("?" for _ in ids)
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                rows = conn.execute(
+                    f"SELECT id FROM episodes WHERE project = ? AND id IN ({placeholders})",
+                    (project, *ids),
+                ).fetchall()
+            return {int(row[0]) for row in rows}
+        except sqlite3.Error:
+            return set()
+
+    def _fts_search(
+        self, query: str, top_k: int, project: str | None = None
+    ) -> list[EpisodeRecord]:
+        fts_query = _fts_query(query)
+        if not fts_query:
+            return []
         try:
             with sqlite3.connect(self.db_path) as conn:
                 # BM25 with default k=1.2 and b=0.75 (SQLite FTS5 defaults)
-                rows = conn.execute(
-                    """
+                sql = """
                     SELECT
                         e.id, e.query, e.response, e.trace_json, e.success, e.created_at,
                         bm25(episodes_fts) AS bm25_score
                     FROM episodes_fts
                     JOIN episodes e ON episodes_fts.rowid = e.id
                     WHERE episodes_fts MATCH ?
-                    ORDER BY bm25_score ASC
-                    LIMIT ?
-                    """,
-                    (query, top_k),
-                ).fetchall()
+                """
+                params: list[Any] = [fts_query]
+                if project:
+                    sql += " AND e.project = ?"
+                    params.append(project)
+                sql += " ORDER BY bm25_score ASC LIMIT ?"
+                params.append(top_k)
+                rows = conn.execute(sql, params).fetchall()
         except Exception as exc:
             logger.exception("Failed to search episodes: %s", exc)
             return []
@@ -279,21 +317,27 @@ class EpisodicStore:
         except Exception as exc:
             logger.exception("Failed to add reflection: %s", exc)
 
-    async def get_reflections(self, query: str, top_k: int = 3) -> list[ReflectionRecord]:
+    async def get_reflections(
+        self, query: str, top_k: int = 3, project: str | None = None
+    ) -> list[ReflectionRecord]:
         """Search reflections by failure_point, root_cause, or strategy keywords."""
         try:
             with sqlite3.connect(self.db_path) as conn:
                 pattern = f"%{query}%"
-                rows = conn.execute(
-                    """
-                    SELECT id, episode_id, failure_point, root_cause, strategy, linked_skill, created_at
-                    FROM reflections
-                    WHERE failure_point LIKE ? OR root_cause LIKE ? OR strategy LIKE ?
-                    ORDER BY created_at DESC
-                    LIMIT ?
-                    """,
-                    (pattern, pattern, pattern, top_k),
-                ).fetchall()
+                sql = """
+                    SELECT r.id, r.episode_id, r.failure_point, r.root_cause,
+                           r.strategy, r.linked_skill, r.created_at
+                    FROM reflections r
+                    JOIN episodes e ON e.id = r.episode_id
+                    WHERE (r.failure_point LIKE ? OR r.root_cause LIKE ? OR r.strategy LIKE ?)
+                """
+                params: list[Any] = [pattern, pattern, pattern]
+                if project:
+                    sql += " AND e.project = ?"
+                    params.append(project)
+                sql += " ORDER BY r.created_at DESC LIMIT ?"
+                params.append(top_k)
+                rows = conn.execute(sql, params).fetchall()
         except Exception as exc:
             logger.exception("Failed to get reflections: %s", exc)
             return []
@@ -591,7 +635,7 @@ class EpisodicStore:
             rrf_scores[ep.id] = rrf_scores.get(ep.id, 0) + 1.0 / (k + rank + 1)
 
         # Embedding rankings
-        for rank, (ep_id, sim_score) in enumerate(emb_results):
+        for rank, (ep_id, _sim_score) in enumerate(emb_results):
             rrf_scores[ep_id] = rrf_scores.get(ep_id, 0) + 1.0 / (k + rank + 1)
 
         # Sort by RRF score descending

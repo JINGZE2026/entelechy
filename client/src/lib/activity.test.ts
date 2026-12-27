@@ -74,10 +74,36 @@ describe("buildActivity", () => {
       ],
     });
     const labels = buildActivity(turn, false).groups.flatMap((g) => g.rows.map((r) => [r.label, r.meta]));
-    expect(labels[0]).toEqual(["读取文件 a.md", "11 字"]);
+    expect(labels[0]).toEqual(["读取文件 a.md", "已读取"]);
     expect(labels[1]).toEqual(["生成演示文稿 招生计划.pptx", "12 页"]);
     expect(labels[2]).toEqual(["执行命令 pytest -q", "已完成"]);
     expect(labels[3]).toEqual(["打开网页 www.xjufe.edu.cn", "已完成"]);
+  });
+
+  it("never shows preview char counts (500 字) — read/fetch steps use semantic 已读取", () => {
+    const long = "长".repeat(800);
+    const turn = makeTurn({
+      steps: [
+        { kind: "action", tool: "web_fetch", args: { url: "https://www.xjufe.edu.cn/xbzs.htm" }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ content: long }), phase: "executing" },
+        { kind: "action", tool: "read_file", args: { path: "/proj/a.md" }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ text: long }), phase: "executing" },
+        { kind: "action", tool: "web_search", args: { query: "新疆财经大学" }, phase: "executing" },
+        { kind: "observation", text: long, phase: "executing" },
+        { kind: "action", tool: "run_python_analysis", args: {}, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ content: long }), phase: "executing" },
+      ],
+    });
+    const metas = buildActivity(turn, false).groups.flatMap((g) => g.rows.map((r) => r.meta));
+    expect(metas.filter(Boolean)).not.toContain("500 字");
+    expect(metas.some((m) => /\d+\s*字/.test(m || ""))).toBe(false);
+    // 动作与紧随其后的观察合并为一行：web_fetch / read_file / web_search / run_python_analysis
+    expect(metas[0]).toBe("已读取");
+    expect(metas[1]).toBe("已读取");
+    // 搜索纯文本结果不再显示字数
+    expect(metas[2]).toBe("");
+    // 其它带 content 的工具给「已完成」
+    expect(metas[3]).toBe("已完成");
   });
 
   it("surfaces approvals in chronological order with specific impact copy", () => {
@@ -114,5 +140,58 @@ describe("buildActivity", () => {
     expect(rows[0].label).toBe("查看返回结果");
     expect(rows[0].meta).toBe("3 条结果");
     expect(rows[0].result).toContain("results");
+  });
+
+  it("humanizes computer use tools and groups them under 操作电脑", () => {
+    const turn = makeTurn({
+      steps: [
+        { kind: "action", tool: "screen_capture", args: {}, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ success: true, screenshot_url: "/generated/screen_1.png" }), phase: "executing" },
+        { kind: "action", tool: "ui_inspect", args: { query: "保存" }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ success: true, total_elements: 2 }), phase: "executing" },
+        { kind: "action", tool: "mouse_drag", args: { x1: 0, y1: 0, x2: 100, y2: 100 }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ success: true }), phase: "executing" },
+        { kind: "action", tool: "keyboard_hotkey", args: { spec: "cmd+s" }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ success: true }), phase: "executing" },
+        { kind: "action", tool: "app_activate", args: { app_name: "Finder" }, phase: "executing" },
+        { kind: "observation", text: JSON.stringify({ success: true }), phase: "executing" },
+      ],
+    });
+    const { groups } = buildActivity(turn, false);
+    expect(groups.map((g) => g.title)).toEqual(["操作电脑"]);
+    const rows = groups[0].rows;
+    expect(rows.map((r) => r.label)).toEqual([
+      "截取电脑屏幕",
+      "读取界面元素",
+      "拖拽屏幕元素",
+      "发送快捷键 cmd+s",
+      "激活应用 Finder",
+    ]);
+    expect(rows.every((r) => r.detailKind === "computer")).toBe(true);
+  });
+
+  it("humanizes the consolidated tool surface instead of falling back to raw tool names (P0)", () => {
+    const turn = makeTurn({
+      steps: [
+        { kind: "action", tool: "browser_interact", args: { action: "snapshot" }, phase: "executing" },
+        { kind: "action", tool: "duckdb_query", args: {}, phase: "executing" },
+        { kind: "action", tool: "delegate_task", args: {}, phase: "executing" },
+        { kind: "action", tool: "paper_build", args: {}, phase: "executing" },
+        { kind: "action", tool: "automation_create", args: {}, phase: "executing" },
+        { kind: "action", tool: "describe_image", args: {}, phase: "executing" },
+        { kind: "action", tool: "app_scaffold", args: {}, phase: "executing" },
+      ],
+    });
+    const labels = buildActivity(turn, false).groups.flatMap((g) => g.rows).map((r) => r.label);
+    expect(labels).toEqual([
+      "读取页面内容",
+      "查询数据表",
+      "委派子任务",
+      "撰写论文",
+      "设置定时任务",
+      "识别图片内容",
+      "搭建或检查应用",
+    ]);
+    expect(labels.some((l) => l.startsWith("调用工具"))).toBe(false);
   });
 });

@@ -419,25 +419,33 @@ class MCPManager:
             return
         tools = result.get("tools", [])
         state.tools = tools
-        # Register into ToolRegistry
-        if self._registry:
-            for tool_def in tools:
-                tool_name = tool_def.get("name", "")
-                if not tool_name:
-                    continue
-                prefixed_name = f"mcp_{state.config.name}_{tool_name}"
-                spec = ToolSpec(
-                    name=prefixed_name,
-                    description=tool_def.get("description", ""),
-                    parameters=tool_def.get("inputSchema", {}),
-                    source="mcp",
-                    category="mcp",
-                )
-                try:
-                    self._registry.register_spec(spec)
-                    self._tool_to_server[prefixed_name] = state.config.name
-                except Exception as e:
-                    logger.warning("Failed to register MCP tool '%s': %s", prefixed_name, e)
+        # P2-1：无论是否挂 ToolRegistry 都要维护 tool -> server 映射
+        # （mcp_call_tool 走 invoke_tool 时需要它来路由）。
+        for tool_def in tools:
+            tool_name = tool_def.get("name", "")
+            if not tool_name:
+                continue
+            prefixed_name = f"mcp_{state.config.name}_{tool_name}"
+            self._tool_to_server[prefixed_name] = state.config.name
+            if not self._registry:
+                continue
+
+            async def _handler(_tool: str = prefixed_name, **kwargs: Any) -> Any:
+                kwargs.pop("context", None)
+                return await self.invoke_tool(_tool, kwargs)
+
+            spec = ToolSpec(
+                name=prefixed_name,
+                description=tool_def.get("description", ""),
+                parameters=tool_def.get("inputSchema", {}),
+                handler=_handler,
+                source="mcp",
+                category="mcp",
+            )
+            try:
+                self._registry.register_spec(spec)
+            except Exception as e:
+                logger.warning("Failed to register MCP tool '%s': %s", prefixed_name, e)
         logger.info(
             "Discovered %d tools from '%s'",
             len(tools), state.config.name,

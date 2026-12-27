@@ -27,14 +27,15 @@ class TestStructure:
             "SettingsPanel",
             "AutomationsPanel",
             "SkillsPanel",
-            "CodePanel",
             "GatewayPanel",
-            "FileBrowser",
             "EvolutionPanel",
             "TaskCenterPanel",
         ):
             assert f'lazy(() => import("./components/{name}"))' in app, name
         assert "Suspense" in app and "view-loading" in app
+        # 1.15.0：代码工作台 / 文件浏览面板已移除
+        for gone in ("CodePanel", "FileBrowser"):
+            assert f'lazy(() => import("./components/{gone}"))' not in app, gone
 
     def test_app_version_is_injected_from_package_json(self):
         vite = _read(CLIENT / "vite.config.ts")
@@ -125,7 +126,7 @@ class TestTooling:
         scripts = pkg["scripts"]
         assert scripts["test"] == "vitest run"
         assert scripts["lint"] == "eslint src"
-        assert "e2e:smoke" in scripts
+        assert scripts["e2e:smoke"] == "python3 e2e/final_packaged_smoke.py"
         dev = pkg["devDependencies"]
         for dep in ("vitest", "jsdom", "@testing-library/react", "eslint", "typescript-eslint", "eslint-plugin-react-hooks"):
             assert dep in dev, dep

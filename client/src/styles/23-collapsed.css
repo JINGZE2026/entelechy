@@ -1,0 +1,52 @@
+/* =========================================================================
+   23 — 收起侧栏态（对标真实豆包工作）
+   收起后不再保留窄图标栏：主区域占满全宽；顶部条左侧让开 macOS 红绿灯
+   （约 x 12–76 / y 12–30），并在首页 / 任务页 / 标签工作区各保留唯一的
+   「展开侧栏」入口。展开态不受影响（侧栏自带 252px 与 48px 顶部避让）。
+   最后加载；不使用强制优先级；主题沿用 21 层的 --pv-* 变量。
+   ========================================================================= */
+
+/* ---------- 0. 壳层：收起即隐藏图标栏，主区域占满全宽 ---------- */
+html[data-theme][data-theme] .workspace.sidebar-collapsed > .rail { display: none; }
+html[data-theme][data-theme] .main { position: relative; }
+html[data-theme][data-theme] .workspace.sidebar-collapsed > .main {
+  flex: 1 1 auto; width: 100%; min-width: 0;
+}
+
+/* ---------- A. 顶部条让开红绿灯：仅收起态左侧留 92px ---------- */
+html[data-theme][data-theme] .workspace.sidebar-collapsed .chat__head { padding-left: 92px; }
+html[data-theme][data-theme] .workspace.sidebar-collapsed .ws-tabbar { padding-left: 92px; }
+html[data-theme][data-theme] .workspace.sidebar-collapsed .view-host > .panel > .panel-head,
+html[data-theme][data-theme] .workspace.sidebar-collapsed .view-host .settings-head {
+  padding-left: max(92px, calc((100% - var(--panel-content-max-w)) / 2));
+}
+
+/* ---------- B. 任务页：聊天头左侧独占的展开按钮（仅收起态渲染） ---------- */
+html[data-theme][data-theme] .chat__head-left { flex: none; display: flex; align-items: center; gap: 2px; }
+html[data-theme][data-theme] .chat__head-toggle svg { width: 17px; height: 17px; }
+
+/* ---------- C. 标签工作区：收起态展开按钮移到左侧第一位 ---------- */
+html[data-theme][data-theme] .ws-tabbar__toggle { margin-right: 2px; color: var(--pv-2); }
+html[data-theme][data-theme] .ws-tabbar__toggle svg { width: 17px; height: 17px; }
+
+/* ---------- D. 首页收起态顶行：左上展开 + 右上快捷操作 ---------- */
+html[data-theme][data-theme] .home-collapsed-bar {
+  position: absolute; top: 10px; left: 92px; right: 14px; z-index: 30;
+  display: flex; align-items: center; justify-content: space-between;
+  pointer-events: none;
+}
+html[data-theme][data-theme] .home-collapsed-quick {
+  margin-left: auto; display: flex; align-items: center; gap: 2px;
+}
+html[data-theme][data-theme] .home-collapsed-btn {
+  width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 10px; background: transparent; color: var(--pv-2);
+  cursor: pointer; pointer-events: auto; -webkit-app-region: no-drag;
+}
+html[data-theme][data-theme] .home-collapsed-btn:hover { background: var(--pv-hover); color: var(--pv-ink); }
+html[data-theme][data-theme] .home-collapsed-btn svg { width: 18px; height: 18px; }
+
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .workspace.sidebar-collapsed .chat__head { padding-left: 92px; }
+  html[data-theme][data-theme] .workspace.sidebar-collapsed .ws-tabbar { padding-left: 92px; }
+}

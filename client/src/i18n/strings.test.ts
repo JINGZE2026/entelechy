@@ -30,9 +30,14 @@ describe("zh-CN strings", () => {
     expect(t("settings.tab.service")).toBe("服务与高级");
     expect(t("topbar.conn.offline")).toBe("后端未连接");
     expect(t("sidebar.newTask")).toBe("新建任务");
+    expect(t("sidebar.nav.tasks")).toBe("工作台");
     expect(t("sidebar.nav2.automations")).toBe("定时任务");
     expect(t("sidebar.nav2.capabilities")).toBe("能力中心");
     expect(t("sidebar.nav2.library")).toBe("记忆中心");
+    expect(t("sidebar.history.recent")).toBe("最近");
+    expect(t("sidebar.account.signIn")).toBe("登录 / 注册");
+    expect(t("sidebar.account.local")).toBe("本地模式 · 隐私优先");
+    expect(t("chat.aiDisclaimer")).toBe("AI 生成可能有误 请核实");
     expect(t("splash.starting")).toBe("正在启动本地智能体服务…");
     expect(Object.keys(zhCN).length).toBeGreaterThanOrEqual(250);
   });

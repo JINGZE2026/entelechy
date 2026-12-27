@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Awaitable
 
 from entelechy.config import AgentConfig
+from entelechy.core.execution_policy import PolicyResolver
 from entelechy.core.permissions import ActionType, PermissionManager
 from entelechy.tools.registry import ToolRegistry
 
@@ -39,6 +40,7 @@ class Executor:
         from entelechy.core.hard_harness import HardHarness
 
         self.hard_harness = HardHarness()
+        self.policy_resolver = PolicyResolver(self.registry, self.config, self.hard_harness)
 
     def set_permission_manager(self, manager: PermissionManager) -> None:
         """Apply the same permission policy to every tool execution path."""
@@ -136,22 +138,10 @@ class Executor:
             )
 
     @staticmethod
-    def _permission_target(tool_name: str, arguments: dict) -> tuple[ActionType, str]:
-        if tool_name in {"file_read", "file_list", "read_file", "process_document", "analyze_spreadsheet", "describe_image"}:
-            return ActionType.FILE_READ, str(arguments.get("path") or arguments.get("file_path") or "")
-        if tool_name in {"file_write", "file_generate", "document_generate", "extract_archive"}:
-            return ActionType.FILE_WRITE, str(arguments.get("path") or arguments.get("output_path") or arguments.get("file_path") or "")
-        if tool_name in {"file_delete"}:
-            return ActionType.FILE_DELETE, str(arguments.get("path") or "")
-        if tool_name == "shell_execute":
-            return ActionType.COMMAND_EXEC, str(arguments.get("command") or "")
-        if tool_name == "code_execute":
-            return ActionType.CODE_EXEC, str(arguments.get("code") or "")
-        if tool_name in {"web_search", "web_search_enhanced"}:
-            return ActionType.WEB_SEARCH, str(arguments.get("query") or "")
-        if tool_name in {"web_fetch", "browser_navigate", "browser_extract"}:
-            return ActionType.WEB_FETCH, str(arguments.get("url") or "")
-        return ActionType.TOOL_CALL, tool_name
+    def _permission_target(
+        tool_name: str, arguments: dict, spec: Any = None
+    ) -> tuple[ActionType, str]:
+        return PolicyResolver.permission_target(tool_name, arguments, spec)
 
     def _with_runtime_context(self, context: dict | None) -> dict:
         """Attach the configured workspace without mutating caller state."""
@@ -170,73 +160,9 @@ class Executor:
         Returns ``allowed``, ``requires_confirmation``, ``code``, ``reason`` and
         ``source`` (``hard_harness`` / ``permission`` / ``ok``).
         """
-        try:
-            spec = self.registry.get(tool_name)
-        except KeyError:
-            return {
-                "allowed": False,
-                "requires_confirmation": False,
-                "code": "tool_not_found",
-                "reason": f"Tool '{tool_name}' not found in registry",
-                "source": "registry",
-            }
-        context_data = self._with_runtime_context(context)
-        workspace = context_data.get("workspace") or getattr(self.config, "workspace", None)
-        workspace_trusted = context_data.get("workspace_trusted")
-        # Trust can be granted mid-session (user clicks "信任工作区" after a
-        # denial).  A stale False in context must never permanently disable
-        # code/shell tools: re-read the trust store on every call in that case.
-        if not workspace_trusted:
-            try:
-                from entelechy.core.workspace_trust import WorkspaceTrustStore
-
-                status = WorkspaceTrustStore().status(workspace) if workspace else "unknown"
-                # W07: unknown projects start in restricted mode; only an
-                # explicit trusted decision allows process/desktop execution.
-                workspace_trusted = status == "trusted"
-            except Exception:
-                workspace_trusted = bool(workspace_trusted)
-        hard_decision = self.hard_harness.check(
-            tool_name,
-            arguments,
-            spec,
-            workspace=workspace,
-            workspace_trusted=bool(workspace_trusted),
-            untrusted_content=bool(context_data.get("untrusted_content")),
-        )
-        if not hard_decision.allowed:
-            return {
-                "allowed": False,
-                "requires_confirmation": False,
-                "code": hard_decision.code,
-                "reason": hard_decision.reason,
-                "source": "hard_harness",
-            }
-        requires_confirmation = bool(spec.requires_confirm) or hard_decision.requires_confirmation
-        code = hard_decision.code if hard_decision.requires_confirmation else "ok"
-        reason = hard_decision.reason
-        if self._permission_manager is not None:
-            action, target = self._permission_target(tool_name, arguments)
-            decision = self._permission_manager.check(action, target)
-            if not decision.allowed:
-                return {
-                    "allowed": False,
-                    "requires_confirmation": False,
-                    "code": "permission_denied",
-                    "reason": decision.reason,
-                    "source": "permission",
-                }
-            requires_confirmation = requires_confirmation or decision.requires_confirmation
-            if decision.requires_confirmation and code == "ok":
-                code = "permission_confirmation"
-                reason = decision.reason
-        return {
-            "allowed": True,
-            "requires_confirmation": requires_confirmation,
-            "code": code if requires_confirmation else "ok",
-            "reason": reason if requires_confirmation else "",
-            "source": "ok",
-        }
+        return self.policy_resolver.resolve(
+            tool_name, arguments, context, self._permission_manager
+        ).to_dict()
 
     async def _execute_checked(
         self,
@@ -296,11 +222,39 @@ class Executor:
                 error = recheck["reason"]
             return ExecutionResult(False, None, tool_name, error)
 
+        # Policy may change between preflight and the final dispatch.  Do not
+        # silently auto-confirm a call whose recheck now requires approval.
+        if recheck.get("requires_confirmation") and not confirmed:
+            if self._confirm_callback is None:
+                return ExecutionResult(
+                    False, None, tool_name,
+                    f"Tool '{tool_name}' requires explicit user confirmation",
+                )
+            confirmed = await self._confirm_callback(tool_name, arguments)
+            if not confirmed:
+                return ExecutionResult(False, None, tool_name, "User denied permission for this tool call")
+
+        # One-shot allow rules are consumed only here, after every preflight
+        # and confirmation step has passed and immediately before dispatch.
+        if self._permission_manager is not None:
+            try:
+                spec_for_rule = self.registry.get(tool_name)
+            except KeyError:
+                spec_for_rule = None
+            rule_action, rule_target = self._permission_target(
+                tool_name, arguments, spec_for_rule
+            )
+            self._permission_manager.consume_one_shot(rule_action, rule_target)
+
         result = await self.registry.execute(
             tool_name,
             arguments,
             context=context,
-            user_confirmed=confirmed,
+            # When policy already auto-approved (FULL_AUTO / AUTO_EDIT
+            # workspace edit / project allow), pass an explicit grant to the
+            # registry's legacy confirmation guard.  It must not re-decide
+            # policy after the authoritative preflight.
+            user_confirmed=confirmed or not bool(recheck.get("requires_confirmation")),
         )
         from entelechy.security.redaction import redact_text, redact_value
 

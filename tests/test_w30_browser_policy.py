@@ -201,6 +201,16 @@ class TestBrowserToolsEnforcement:
 
         monkeypatch.setattr(browser_tools, "_is_webbridge_available", lambda: False)
         monkeypatch.setattr(browser_tools, "_fallback_fetch", fake_fetch)
+        # 本用例只验证静态抓取回退链路，显式关闭真实浏览器引擎
+        monkeypatch.setattr(browser_tools, "_engine_ready", lambda: False)
+        import socket
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            if host == "allowed.example":
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+            raise socket.gaierror("unknown host")
+
+        monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
         import asyncio
 

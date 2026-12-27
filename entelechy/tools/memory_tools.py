@@ -1,7 +1,9 @@
 """C2: model-callable memory editing tools (self-editing explicit memory)."""
 from __future__ import annotations
 
+import contextlib
 import logging
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -14,9 +16,21 @@ def _store():
 
 
 def _project(context: dict[str, Any] | None, explicit: str = "") -> str:
-    if explicit:
-        return str(explicit)
     ws = str((context or {}).get("workspace") or "").strip()
+    if ws:
+        with contextlib.suppress(OSError):
+            ws = str(Path(ws).expanduser().resolve())
+    if explicit:
+        explicit_norm = str(explicit).strip()
+        if explicit_norm not in {"*"} and (
+            explicit_norm.startswith(("~", "/")) or "/" in explicit_norm or "\\" in explicit_norm
+        ):
+            with contextlib.suppress(OSError):
+                explicit_norm = str(Path(explicit_norm).expanduser().resolve())
+        if ws and explicit_norm not in {ws, "*"}:
+            if explicit_norm != ws:
+                raise PermissionError("project must match the current workspace")
+        return ws or explicit_norm
     if ws:
         return ws
     return "*"
@@ -58,6 +72,7 @@ async def memory_remember(
 async def memory_forget(
     memory_id: str = "",
     query: str = "",
+    hard: bool = False,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Delete an explicit memory by id (or the best match for ``query``)."""
@@ -70,6 +85,17 @@ async def memory_forget(
                 target_id = str(hits[0].get("id") or "")
         if not target_id:
             return {"success": False, "error": "未找到要删除的记忆：请提供 memory_id 或更明确的 query"}
+        current_project = _project(context)
+        item = store.get(target_id)
+        if (
+            item is not None
+            and current_project != "*"
+            and str(item.get("project") or "") not in {current_project, "*"}
+        ):
+            return {"success": False, "error": "不能删除其他项目的记忆"}
+        if hard:
+            purged = store.purge(target_id)
+            return {"success": bool(purged), "memory_id": target_id, "purged": purged}
         deleted = store.delete(target_id)
         return {"success": True, "memory_id": target_id, "deleted": deleted}
     except Exception as exc:  # noqa: BLE001

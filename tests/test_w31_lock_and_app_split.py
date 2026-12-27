@@ -72,33 +72,35 @@ class TestAppWorkbenchSplit:
     def test_app_delegates_workbench_state_to_hook(self):
         app = _read(SRC / "App.tsx")
         assert 'import { useWorkbench } from "./hooks/useWorkbench";' in app
+        assert 'import { useWorkspaceTabs } from "./hooks/useWorkspaceTabs";' in app
         assert "entelechy_workbench_tab_v1" not in app
         assert "useWorkbench({" in app
-        assert "sessionId: activeId" in app
         assert "onOpenChat: goChat" in app
-        assert "onOpenWorkbench: openInspector" in app
+        assert "useWorkspaceTabs({" in app
         assert "openBrowserInWorkbench" in app and "quoteToChat" in app
         assert "onOpenBrowser={openBrowserInWorkbench}" in app
         assert "onQuoteToChat={quoteToChat}" in app
 
-    def test_hook_owns_tabs_browser_request_and_quote(self):
+    def test_hook_owns_browser_request_and_quote(self):
         hook = _read(SRC / "hooks" / "useWorkbench.ts")
-        assert "export type WorkbenchTab" in hook
         for token in (
-            "entelechy_workbench_tab_v1",
-            "entelechy_drawer_open_v2",
             "browserRequest",
             "chatDraft",
             "openBrowserInWorkbench",
             "quoteToChat",
-            "VALID_TABS",
         ):
             assert token in hook, token
+        # 1.15.0：右侧抽屉状态（页签/展开）已移除，标签页状态交给 useWorkspaceTabs
+        assert "entelechy_drawer_open_v2" not in hook
+        assert (SRC / "hooks" / "useWorkspaceTabs.ts").is_file()
 
     def test_hook_has_component_level_tests(self):
         test = SRC / "hooks" / "useWorkbench.test.ts"
         assert test.is_file()
         src = _read(test)
         assert "renderHook" in src
-        assert "onOpenChat" in src and "onOpenWorkbench" in src
-        assert src.count("it(") >= 5
+        assert "onOpenChat" in src and "quoteToChat" in src
+        assert src.count("it(") >= 3
+        tabs_test = SRC / "hooks" / "useWorkspaceTabs.test.ts"
+        assert tabs_test.is_file()
+        assert "renderHook" in _read(tabs_test)

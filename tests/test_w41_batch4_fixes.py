@@ -112,7 +112,8 @@ class TestPdfExportFallback:
 
 class TestResearchFacetApiWiring:
     def test_api_export_passes_format_and_facet_endpoint_exists(self):
-        src = Path(__file__).resolve().parents[1] / "entelechy/api_server.py"
-        text = src.read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "entelechy/api_server.py").read_text(encoding="utf-8")
+        text += (root / "entelechy/api_artifacts.py").read_text(encoding="utf-8")
         assert "format=payload.get(\"format\")" in text
         assert '@app.post("/research/facet")' in text

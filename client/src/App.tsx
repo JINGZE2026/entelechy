@@ -4,22 +4,29 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import Sidebar from "./components/Sidebar";
 import ChatPanel from "./components/ChatPanel";
-import RunMetricsBar, { type RunMetrics } from "./components/RunMetricsBar";
-import StatusPanel from "./components/StatusPanel";
+import type { RunMetrics } from "./components/RunMetricsBar";
 import TopBar, { type ModelInfo } from "./components/TopBar";
 import CommandPalette, { type Cmd } from "./components/CommandPalette";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { ToastProvider, useToast } from "./components/Toast";
 import Splash from "./components/Splash";
 import Rail, { getRailItems, type ViewId } from "./components/Rail";
+import WorkspaceTabBar from "./components/WorkspaceTabBar";
+import NewTabPage from "./components/NewTabPage";
+import ArtifactPreview from "./components/ArtifactPreview";
+import BrowserTab from "./components/BrowserTab";
+import FilesTab from "./components/workbench/FilesTab";
+import TerminalTab from "./components/workbench/TerminalTab";
 import { t as tr, tf, useLocale } from "./i18n/strings";
 import { Icon } from "./lib/icons";
 import { uuid } from "./lib/id";
 import { turnsFromRuns } from "./lib/replay";
 import { logIgnored } from "./lib/log";
+import { setNativeBrowserHost, startNativeBrowserBridge } from "./lib/nativeBrowserBridge";
 import { narrativeFromPlan } from "./lib/activity";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkbench } from "./hooks/useWorkbench";
+import { useWorkspaceTabs } from "./hooks/useWorkspaceTabs";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
 import { useStreamBatch } from "./hooks/useStreamBatch";
 import * as api from "./api";
@@ -42,6 +49,22 @@ import type {
 // Deep-research intent: explicit phrases or the suggestion card (`research:`).
 const RESEARCH_RE = /深度研究|深度调研|调研报告|研究报告|研究一下|做个?研究|research/i;
 
+/** 网页标签标题：域名优先，搜索词等退回原文（过长截断）。 */
+function browserTabTitle(input: string): string {
+  const raw = input.trim();
+  if (!raw) return tr("ws.tab.browser");
+  if (!/\s/.test(raw) && raw.includes(".")) {
+    try {
+      const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+      const host = parsed.hostname.replace(/^www\./, "");
+      if (host) return host;
+    } catch {
+      /* 非法 URL：退回原始文本 */
+    }
+  }
+  return raw.length > 16 ? `${raw.slice(0, 15)}…` : raw;
+}
+
 function classifyFailure(err: unknown): TurnFailure {
   if (err instanceof api.ApiError) {
     if (err.kind === "auth" || err.status === 401 || err.status === 403) {
@@ -61,9 +84,7 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 const ResearchOutlineModal = lazy(() => import("./components/ResearchOutlineModal"));
 const AutomationsPanel = lazy(() => import("./components/AutomationsPanel"));
 const SkillsPanel = lazy(() => import("./components/SkillsPanel"));
-const CodePanel = lazy(() => import("./components/CodePanel"));
 const GatewayPanel = lazy(() => import("./components/GatewayPanel"));
-const FileBrowser = lazy(() => import("./components/FileBrowser"));
 const EvolutionPanel = lazy(() => import("./components/EvolutionPanel"));
 const TaskCenterPanel = lazy(() => import("./components/TaskCenterPanel"));
 const TracePanel = lazy(() => import("./components/TracePanel"));
@@ -93,7 +114,7 @@ function Shell() {
   const [projectFolders, setProjectFolders] = useState<Record<string, string>>({});
   const activeProjectFolder = projectFolders[activeProject] || "";
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
+  const [, setRunMetrics] = useState<RunMetrics | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([]);
   const [activeRuns, setActiveRuns] = useState<api.ActiveRun[]>([]);
   // 运行中继续输入的消息队列：当前任务结束后按顺序自动发送（Trae 式排队）。
@@ -105,31 +126,19 @@ function Shell() {
 
   const [config, setConfig] = useState<ConfigResp | null>(null);
   const [permission, setPermission] = useState<api.PermissionStatus | null>(null);
-  const [sandbox, setSandbox] = useState<api.SandboxStatus | null>(null);
-  const [workspaceTrust, setWorkspaceTrust] = useState<api.WorkspaceTrustStatus | null>(null);
+  // 右侧抽屉收敛为顶部标签工作区后，沙箱/信任/工具/成本不再有右侧面板消费，
+  // 这里只保留拉取，避免后续需要时重新接线。
+  const [, setSandbox] = useState<api.SandboxStatus | null>(null);
+  const [, setWorkspaceTrust] = useState<api.WorkspaceTrustStatus | null>(null);
   const [pendingPermission, setPendingPermission] = useState<api.PermissionStatus["mode"] | null>(null);
   const [setupDismissed, setSetupDismissed] = useState(false);
-  const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<SkillItem[]>([]);
-  const [cost, setCost] = useState<CostResp | null>(null);
+  const [, setCost] = useState<CostResp | null>(null);
   const [models, setModels] = useState<api.ModelProviderInfo[]>([]);
 
   const { theme, setTheme, toggleTheme } = useTheme();
-  const [inspectorW, setInspectorW] = useState(360);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
-    const saved = localStorage.getItem("entelechy_drawer_open_v2");
-    if (saved !== null) return saved === "1";
-    // 纸面工坊：欢迎首屏保持单一焦点，成果工作台默认收起；
-    // 宽屏（window.innerWidth >= 1180）过去默认展开，现由聊天头部开关、
-    // 产物/浏览器/引用事件按需打开，避免首屏出现运行配置面板。
-    return false;
-  });
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // Track whether the workbench was already auto-opened for the current run
-  // so an explicit user close is not fought by later tool events.
-  const autoOpenedRef = useRef(false);
-  const inspectorOpenRef = useRef(inspectorOpen);
-  inspectorOpenRef.current = inspectorOpen;
   // Boot is intentionally non-blocking. The top bar communicates connection
   // state while the user can already inspect the workspace and compose work.
   const [booting, setBooting] = useState(false);
@@ -145,7 +154,83 @@ function Shell() {
     return saved === null ? true : saved === "1";
   });
   const [showSettings, setShowSettings] = useState(false);
-  const goChat = useCallback(() => setView("chat"), []);
+
+  // 顶部标签工作区：进入标签前所在的页面（首页 / 任务执行页 / 其他视图）登记为
+  // origin 标签；关闭最后一个标签即退出标签工作区，回到这个原页面。
+  const originTitle = useMemo(() => {
+    if (view !== "chat") return railItems.find((item) => item.id === view)?.label ?? tr("app.view.chat");
+    return sessions.find((s) => s.id === activeId)?.title || tr("rail.chat.label");
+  }, [view, railItems, sessions, activeId]);
+  const {
+    tabs: wsTabs,
+    activeId: wsActiveId,
+    activeTab: wsActiveTab,
+    open: wsOpen,
+    canGoBack: wsCanGoBack,
+    canGoForward: wsCanGoForward,
+    openWorkspace,
+    openNewTab,
+    openTab,
+    openTabInPlace,
+    openArtifactTab,
+    activateTab: activateWorkspaceTab,
+    updateTab: updateWorkspaceTab,
+    closeTab: closeWorkspaceTab,
+    goBack: workspaceGoBack,
+    goForward: workspaceGoForward,
+    leaveWorkspace,
+  } = useWorkspaceTabs({ title: originTitle, icon: "pen" });
+
+  // P1-4 前端中继：让 Agent 的浏览器工具直接驱动桌面端 WKWebView「网页」标签。
+  const wsTabsRef = useRef({ tabs: wsTabs, activeId: wsActiveId });
+  wsTabsRef.current = { tabs: wsTabs, activeId: wsActiveId };
+  useEffect(() => {
+    const findBrowserTab = () => {
+      const { tabs, activeId } = wsTabsRef.current;
+      return tabs.find((tab) => tab.kind === "browser" && tab.id === activeId)
+        || tabs.find((tab) => tab.kind === "browser");
+    };
+    setNativeBrowserHost({
+      ensureBrowserTab: (url: string) => {
+        const existing = findBrowserTab();
+        if (existing) {
+          if (wsTabsRef.current.activeId !== existing.id) activateWorkspaceTab(existing.id);
+          return { created: false };
+        }
+        const spec = { kind: "browser" as const, title: browserTabTitle(url), icon: "globe", url };
+        const active = wsTabsRef.current.tabs.find((tab) => tab.id === wsTabsRef.current.activeId);
+        if (active?.kind === "newtab") openTabInPlace(active.id, spec);
+        else openTab(spec);
+        return { created: true };
+      },
+      activateExistingBrowserTab: () => {
+        const existing = findBrowserTab();
+        if (!existing) return false;
+        if (wsTabsRef.current.activeId !== existing.id) activateWorkspaceTab(existing.id);
+        return true;
+      },
+      closeBrowserTabs: () => {
+        const ids = wsTabsRef.current.tabs.filter((tab) => tab.kind === "browser").map((tab) => tab.id);
+        ids.forEach((id) => closeWorkspaceTab(id));
+      },
+    });
+    return () => setNativeBrowserHost(null);
+  }, [openTab, openTabInPlace, activateWorkspaceTab, closeWorkspaceTab]);
+
+  useEffect(() => {
+    if (!api.isTauri()) return;
+    return startNativeBrowserBridge();
+  }, []);
+
+  const goChat = useCallback(() => {
+    setView("chat");
+    leaveWorkspace();
+  }, [leaveWorkspace]);
+  // 侧栏 / 导航切换能力视图时退出标签工作区，避免标签与视图各说各话。
+  const openView = useCallback((next: ViewId) => {
+    leaveWorkspace();
+    setView(next);
+  }, [leaveWorkspace]);
   const startWindowDrag = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !api.isTauri()) return;
     getCurrentWindow().startDragging().catch(() => {});
@@ -162,32 +247,48 @@ function Shell() {
     setSidebarOpen(false);
     localStorage.setItem("entelechy_sidebar_open_v4", "0");
   }, []);
-  const toggleInspector = useCallback(() => {
-    setInspectorOpen((open) => {
-      const next = !open;
-      localStorage.setItem("entelechy_drawer_open_v2", next ? "1" : "0");
-      return next;
-    });
-  }, []);
 
-  const openInspector = useCallback(() => {
-    setInspectorOpen(true);
-    try { localStorage.setItem("entelechy_drawer_open_v2", "1"); } catch (err) { logIgnored("persist_drawer_open", err); }
-  }, []);
+  // 对话内产物卡：带文件名 → 以产物标签打开。
+  const handleOpenArtifacts = useCallback(
+    (name?: string) => {
+      if (name) openArtifactTab(name);
+    },
+    [openArtifactTab]
+  );
+  // 新标签页「新建文件」：在项目文件夹创建空 Markdown 文件，再以产物标签打开。
+  const createNewFile = useCallback(async () => {
+    const folder = activeProjectFolder;
+    const base = tr("ws.newFile.untitled");
+    let taken: string[] = [];
+    try {
+      const tree = await api.getFsTree(folder || "", 1);
+      taken = (tree.tree[0]?.children ?? []).map((node) => node.name);
+    } catch {
+      /* 列目录失败不阻塞创建：退回首个文件名，由写入结果决定成败 */
+    }
+    let name = `${base}.md`;
+    for (let i = 2; taken.includes(name); i += 1) name = `${base}-${i}.md`;
+    const path = folder ? `${folder.replace(/[\\/]+$/, "")}/${name}` : name;
+    try {
+      await api.writeFile(path, "");
+      openArtifactTab(name, path);
+    } catch (err: any) {
+      toast(tf("app.toast.newFileFailed", { error: String(err?.message || err) }), "err");
+    }
+  }, [activeProjectFolder, openArtifactTab, toast]);
 
   const {
-    workbenchTab,
-    changeWorkbenchTab,
     browserRequest,
     chatDraft,
     openBrowserInWorkbench,
-    openArtifactsInWorkbench,
     quoteToChat,
-  } = useWorkbench({
-    sessionId: activeId,
-    onOpenChat: goChat,
-    onOpenWorkbench: openInspector,
-  });
+  } = useWorkbench({ onOpenChat: goChat });
+
+  // 工具卡「在工作台打开」→ 以网页标签打开。
+  useEffect(() => {
+    if (!browserRequest) return;
+    openTab({ kind: "browser", title: browserTabTitle(browserRequest.url), icon: "globe", url: browserRequest.url });
+  }, [browserRequest, openTab]);
   // Keep the visible release label sourced from the native package metadata;
   // update checks run through the shared hook with timeout and re-entry guard.
   const { currentVersion, latestVersion, checkingUpdate, checkUpdate } = useUpdateCheck(toast);
@@ -201,16 +302,6 @@ function Shell() {
   }, []);
 
   const abortRef = useRef<AbortController | null>(null);
-  // C7: latest resumable goal → "继续上次任务" entry.
-  const [resumableGoal, setResumableGoal] = useState<api.GoalRecord | null>(null);
-  const refreshResumableGoal = useCallback(async () => {
-    try {
-      const res = await api.listGoals({ resumable_only: true, limit: 1 });
-      setResumableGoal(res.goals && res.goals.length ? res.goals[0] : null);
-    } catch {
-      setResumableGoal(null);
-    }
-  }, []);
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -220,12 +311,12 @@ function Shell() {
         toggleSidebar();
       } else if (event.key.toLowerCase() === "b" && event.shiftKey) {
         event.preventDefault();
-        toggleInspector();
+        openWorkspace();
       }
     };
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [toggleInspector, toggleSidebar]);
+  }, [openWorkspace, toggleSidebar]);
 
   // Tauri: adopt the bundled backend's URL once it reports ready.
   // We both listen for the event and poll the Rust state, because the
@@ -500,17 +591,6 @@ function Shell() {
     void refreshSafety();
   }, [conn, refreshSafety, busy]);
 
-  const toggleWorkspaceTrust = useCallback(async (trusted: boolean) => {
-    const target = activeProjectFolder || workspaceTrust?.workspace || "";
-    try {
-      const res = await api.setWorkspaceTrust(target, trusted);
-      setWorkspaceTrust(res);
-      toast(tr("perm.workspace.updated"), "ok");
-    } catch (err: any) {
-      toast(tf("perm.workspace.updateFailed", { error: String(err?.message || err) }), "err");
-    }
-  }, [activeProjectFolder, workspaceTrust?.workspace, toast]);
-
   const checkConn = useCallback(async () => {
     if (!apiBase) return;
     try {
@@ -553,7 +633,6 @@ function Shell() {
     checkConn();
     refreshSessions();
     refreshStatus();
-    void refreshResumableGoal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiBase]);
 
@@ -674,12 +753,6 @@ function Shell() {
             ...t,
             steps: [...t.steps, { kind: "action", tool: e.tool || "", args: e.arguments, phase: t.phase, at: new Date().toISOString() }],
           }));
-          // First real action of a run: surface the workbench so tool output,
-          // browser sessions and artifacts are visible without hunting for it.
-          if (!inspectorOpenRef.current && !autoOpenedRef.current) {
-            autoOpenedRef.current = true;
-            openInspector();
-          }
           break;
         case "observation":
           patchLast((t) => ({
@@ -802,21 +875,16 @@ function Shell() {
               .map((d) => (typeof d === "string" ? d : ((d as { name?: string }).name || "")))
               .filter(Boolean);
             if (names.length) patchLast((t) => ({ ...t, deliverables: names }));
-            if (!inspectorOpenRef.current && !autoOpenedRef.current) {
-              autoOpenedRef.current = true;
-              openInspector();
-            }
           }
           if (e.session_id) {
             setActiveId(e.session_id);
             refreshSessions();
           }
           void refreshPendingApprovals();
-          void refreshResumableGoal();
           break;
       }
     },
-    [patchLast, refreshSessions, refreshPendingApprovals, refreshResumableGoal, openInspector]
+    [patchLast, refreshSessions, refreshPendingApprovals]
   );
 
   // Coalesce high-frequency SSE events (one render per ~33ms instead of one
@@ -827,7 +895,6 @@ function Shell() {
     async (runId: string, afterSeq: number) => {
       setBusy(true);
       lastRunSeqRef.current = Math.max(lastRunSeqRef.current, afterSeq);
-      autoOpenedRef.current = false;
       const controller = new AbortController();
       abortRef.current = controller;
       setTurns((prev) => {
@@ -887,57 +954,6 @@ function Shell() {
       toast(tf("app.toast.restoreFailed", { error: String(err?.message || err) }), "err");
     }
   }, [activeRunId, followRunEvents, toast]);
-
-  const resolvePendingApproval = useCallback(
-    async (approval: PendingApproval, decision: "allowed_once" | "denied") => {
-      try {
-        const res = await api.decideApproval(approval.request_id, decision, "local-ui");
-        setPendingApprovals((prev) => prev.filter((p) => p.request_id !== approval.request_id));
-        if (approval.session_id) {
-          setActiveId(approval.session_id);
-          await loadSession(approval.session_id);
-        }
-        await refreshPermission();
-        toast(decision === "allowed_once" ? tr("app.toast.approved") : tr("app.toast.denied"), "ok");
-        if (res.run_id && res.decision !== "unavailable") {
-          await followRunEvents(res.run_id, 0);
-        } else {
-          void refreshPendingApprovals();
-        }
-      } catch (err: any) {
-        toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
-        void refreshPendingApprovals();
-      }
-    },
-    [loadSession, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
-  );
-
-  const scrollToApproval = useCallback((requestId?: string) => {
-    if (!requestId) return;
-    const findAndScroll = (attempt: number) => {
-      const el = document.querySelector(`[data-approval-id="${requestId}"]`) as HTMLElement | null;
-      if (el) {
-        const reduce = typeof window.matchMedia === "function"
-          && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
-        return;
-      }
-      if (attempt < 12) window.setTimeout(() => findAndScroll(attempt + 1), 150);
-    };
-    window.setTimeout(() => findAndScroll(0), 90);
-  }, []);
-
-  const goToApproval = useCallback(
-    async (approval: PendingApproval) => {
-      setView("chat");
-      if (approval.session_id && approval.session_id !== activeId) {
-        await loadSession(approval.session_id);
-      }
-      void refreshPendingApprovals();
-      scrollToApproval(approval.request_id);
-    },
-    [activeId, loadSession, refreshPendingApprovals, scrollToApproval]
-  );
 
   const handleApprovePermission = useCallback(
     async (
@@ -1000,37 +1016,6 @@ function Shell() {
     },
     [activeId, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
   );
-
-  const quickApprovePending = useCallback(
-    async (approval: PendingApproval) => {
-      const inline = turns
-        .flatMap((t) => (t.authorizations?.length ? t.authorizations : t.authorization ? [t.authorization] : []))
-        .find((a) => a.request_id === approval.request_id);
-      if (inline && approval.session_id && approval.session_id === activeId) {
-        await handleApprovePermission(inline, "allowed_once");
-        return;
-      }
-      await resolvePendingApproval(approval, "allowed_once");
-    },
-    [activeId, handleApprovePermission, resolvePendingApproval, turns]
-  );
-
-  // C7: resume the last unfinished goal (paused / budget_exceeded / failed).
-  const resumeLastGoal = useCallback(async () => {
-    if (!resumableGoal) return;
-    try {
-      const res = await api.resumeGoal(resumableGoal.goal_id);
-      setResumableGoal(null);
-      setView("chat");
-      setActiveId(resumableGoal.session_id);
-      await loadSession(resumableGoal.session_id);
-      toast(tr("app.toast.goalResumed"), "ok");
-      await followRunEvents(res.run_id, 0);
-    } catch (err: any) {
-      toast(tf("app.toast.restoreFailed", { error: String(err?.message || err) }), "err");
-      void refreshResumableGoal();
-    }
-  }, [resumableGoal, loadSession, followRunEvents, refreshResumableGoal, toast]);
 
   // --- Research outline editor: confirm/edit facets before running -------------
   const [researchOutline, setResearchOutline] = useState<{
@@ -1302,7 +1287,6 @@ function Shell() {
       setRunMetrics(null);
       setActiveRunId(null);
       lastRunSeqRef.current = 0;
-      autoOpenedRef.current = false;
       const now = new Date().toISOString();
       const userTurn: Turn = { id: uuid(), role: "user", content: text, steps: [], ts: now };
       const assistantTurn: Turn = {
@@ -1454,6 +1438,30 @@ function Shell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [newSession]);
 
+  // 标签页快捷键：⌘T 新建标签 · ⌘W 关闭当前标签 · ⌘1..9 切换标签。
+  useEffect(() => {
+    const onTabKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "t") {
+        e.preventDefault();
+        openNewTab();
+      } else if (key === "w") {
+        if (!wsOpen || !wsActiveId) return;
+        e.preventDefault();
+        closeWorkspaceTab(wsActiveId);
+      } else if (/^[1-9]$/.test(e.key)) {
+        if (!wsOpen) return;
+        const target = wsTabs[Number(e.key) - 1];
+        if (!target) return;
+        e.preventDefault();
+        activateWorkspaceTab(target.id);
+      }
+    };
+    window.addEventListener("keydown", onTabKey);
+    return () => window.removeEventListener("keydown", onTabKey);
+  }, [wsOpen, wsActiveId, wsTabs, openNewTab, closeWorkspaceTab, activateWorkspaceTab]);
+
   const commands: Cmd[] = useMemo(
     () => [
       { id: "new", name: tr("app.cmd.new.name"), desc: tr("app.cmd.new.desc"), icon: "plus", key: "⌘N", run: () => { newSession(); setPaletteOpen(false); } },
@@ -1461,7 +1469,7 @@ function Shell() {
       { id: "mode", name: mode === "task" ? tr("app.cmd.mode.toChat") : tr("app.cmd.mode.toTask"), desc: tr("app.cmd.mode.desc"), icon: "sliders", run: () => { setMode((m) => (m === "task" ? "chat" : "task")); setPaletteOpen(false); } },
       { id: "reconnect", name: tr("app.cmd.reconnect.name"), icon: "refresh", run: () => { checkConn(); refreshStatus(); toast(tr("app.toast.reconnected"), "info"); setPaletteOpen(false); } },
       { id: "sidebar", name: tr("app.cmd.sidebar.name"), desc: tr("app.cmd.sidebar.desc"), icon: "panelLeft", key: "⌘B", run: () => { toggleSidebar(); setPaletteOpen(false); } },
-      { id: "inspector", name: tr("app.cmd.inspector.name"), desc: tr("app.cmd.inspector.desc"), icon: "panelRight", key: "⌘⇧B", run: () => { toggleInspector(); setPaletteOpen(false); } },
+      { id: "newtab", name: tr("app.cmd.newtab.name"), desc: tr("app.cmd.newtab.desc"), icon: "panelRight", key: "⌘⇧B", run: () => { openWorkspace(); setPaletteOpen(false); } },
       // Every capability is reachable from the rail; the palette mirrors them
       // so keyboard-first users get the same set without hunting through menus.
       ...railItems.map((it) => ({
@@ -1473,27 +1481,11 @@ function Shell() {
       })),
       { id: "settings", name: tr("app.cmd.settings.name"), icon: "settings", key: "⌘,", run: () => { setShowSettings(true); setPaletteOpen(false); } },
     ],
-    [theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, toggleSidebar, toggleInspector, railItems]
+    [theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, toggleSidebar, openWorkspace, railItems]
   );
 
   const activeRail = railItems.find((r) => r.id === view);
   const isChat = view === "chat";
-  const inlinePendingIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const turn of turns) {
-      const auths = turn.authorizations?.length ? turn.authorizations : turn.authorization ? [turn.authorization] : [];
-      for (const auth of auths) {
-        if (auth.status === "pending" && auth.request_id) ids.add(auth.request_id);
-      }
-    }
-    return ids;
-  }, [turns]);
-  // 当前会话里已经有内联待确认卡片时不再用顶部横幅重复告知；横幅只兜底
-  // 首页 / 其他视图 / 其他会话的待确认。
-  const bannerApprovals = useMemo(
-    () => pendingApprovals.filter((p) => !(isChat && inlinePendingIds.has(p.request_id))),
-    [pendingApprovals, isChat, inlinePendingIds]
-  );
   const activeSession = useMemo(
     () => (activeId ? sessions.find((s) => s.id === activeId) || null : null),
     [sessions, activeId]
@@ -1503,25 +1495,7 @@ function Shell() {
     document.title = activeSession?.title ? `${activeSession.title} · Entelechy` : "Entelechy";
   }, [activeSession?.title]);
 
-  const startInspResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = inspectorW;
-    const onMove = (ev: MouseEvent) => {
-      setInspectorW(Math.min(760, Math.max(320, startW - (ev.clientX - startX))));
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.style.cursor = "";
-    };
-    document.body.style.cursor = "col-resize";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   const latestAssistant = [...turns].reverse().find((t) => t.role === "assistant");
-  const totalTools = turns.reduce((n, t) => n + t.steps.filter((s) => s.kind === "action").length, 0);
   // A run stays "active" while it is streaming OR parked at a control point
   // (waiting for approval / paused / an unresolved last action) — so the
   // composer keeps showing Stop instead of flipping back to Send.
@@ -1538,40 +1512,14 @@ function Shell() {
     ),
   );
   const chatRunning = busy || runParked;
-  const inlineApprovalIds = new Set(
-    turns
-      .flatMap((t) => (t.authorizations?.length ? t.authorizations : t.authorization ? [t.authorization] : []))
-      .map((a) => a.request_id)
-      .filter((id): id is string => Boolean(id)),
-  );
-  const orphanApprovals = pendingApprovals.filter((a) => !inlineApprovalIds.has(a.request_id));
-  const currentTask = (() => {
-    const lastUser = [...turns].reverse().find((t) => t.role === "user");
-    return (lastUser?.content || "").replace(/\s+/g, " ").trim();
-  })();
-  const runSummary = {
-    busy: chatRunning || orphanApprovals.length > 0,
-    activeRunId,
-    phase: latestAssistant?.phase,
-    turns: turns.length,
-    tools: totalTools,
-    pending: pendingApprovals.length,
-    task: currentTask,
-  };
+  // 网页标签：只要工作区里还有网页标签就保持 BrowserTab 挂载（原生 webview 跨标签存活），
+  // 切到其它类型标签时以 is-inactive 隐藏并关闭原生层。
+  const browserTab = wsOpen && wsActiveTab?.kind === "browser" ? wsActiveTab : null;
+  const hasBrowserTab = wsOpen && wsTabs.some((tab) => tab.kind === "browser");
 
   return (
     <div className="app">
       <div className="windowbar__drag-region" data-tauri-drag-region onMouseDown={startWindowDrag} aria-hidden="true" />
-      {/* Expanded sidebar owns its collapse control in the brand line; the
-          floating handle only appears once the sidebar is collapsed, so it
-          never overlaps the brand or the workbench header. */}
-      {!sidebarOpen && (
-        <div className="windowbar" aria-label={tr("app.window.nav")}>
-          <button type="button" className="windowbar__btn" onClick={toggleSidebar} title={tr("app.sidebar.expand")} aria-label={tr("app.sidebar.expand")}>
-            <Icon name="panelLeft" size={17} />
-          </button>
-        </div>
-      )}
       <TopBar
         version={currentVersion}
         conn={conn}
@@ -1627,10 +1575,10 @@ function Shell() {
         </Suspense>
       )}
 
-      <div className={`workspace${sidebarOpen ? "" : " sidebar-collapsed"}${inspectorOpen ? " drawer-open" : ""}`}>
+      <div className={`workspace${sidebarOpen ? "" : " sidebar-collapsed"}`}>
         <Rail
           view={view}
-          onView={setView}
+          onView={openView}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
           onSettings={() => setShowSettings(true)}
@@ -1647,9 +1595,9 @@ function Shell() {
             activeId={activeId}
             projects={[...new Set(sessions.map((s) => s.project || "default"))]}
             activeProject={activeProject}
-            onSelect={(id) => { void loadSession(id); closeSidebarOnNarrow(); }}
-            onNew={() => { newSession(); closeSidebarOnNarrow(); }}
-            onSelectProject={(p) => { setActiveProject(p); setActiveId(null); setTurns([]); closeSidebarOnNarrow(); }}
+            onSelect={(id) => { void loadSession(id); leaveWorkspace(); closeSidebarOnNarrow(); }}
+            onNew={() => { newSession(); leaveWorkspace(); closeSidebarOnNarrow(); }}
+            onSelectProject={(p) => { setActiveProject(p); setActiveId(null); setTurns([]); leaveWorkspace(); closeSidebarOnNarrow(); }}
             onNewProject={(name, folder) => {
               if (folder) {
                 api.authorizeWorkspace(folder).catch((e) => {
@@ -1663,7 +1611,7 @@ function Shell() {
             }}
             onDelete={deleteSession}
             view={view}
-            onView={setView}
+            onView={openView}
             onToggleSidebar={toggleSidebar}
             onSettings={() => setShowSettings(true)}
             pendingSessionIds={pendingApprovals
@@ -1673,63 +1621,72 @@ function Shell() {
               .filter((r) => r.status === "running" || r.status === "queued")
               .map((r) => r.session_id)
               .filter((id): id is string => Boolean(id))}
-            theme={theme}
-            onToggleTheme={toggleTheme}
           />
         )}
 
-        <main className="main">
-          {conn === "offline" && (
-            <div className="offline-banner" role="alert">
-              <span className="offline-banner__ic" aria-hidden="true"><Icon name="alert" size={15} /></span>
-              <span className="offline-banner__text">{tr("app.offline.title")}</span>
-              <button type="button" className="btn offline-banner__retry" onClick={() => { checkConn(); refreshStatus(); }}>
-                {tr("app.offline.retry")}
+        <main className={`main${wsOpen ? " has-wstabs" : ""}`}>
+          {/* 收起态首页：无顶栏/标签栏，主区域左上放展开侧栏，右上放原图标栏底部快捷操作。 */}
+          {!sidebarOpen && isChat && !wsOpen && turns.length === 0 && (
+            <div className="home-collapsed-bar">
+              <button
+                type="button"
+                className="home-collapsed-btn home-collapsed-toggle"
+                onClick={toggleSidebar}
+                title={tr("rail.expand")}
+                aria-label={tr("rail.expand")}
+              >
+                <Icon name="panelLeft" size={18} />
               </button>
+              <div className="home-collapsed-quick">
+                <button
+                  type="button"
+                  className="home-collapsed-btn"
+                  onClick={() => setPaletteOpen(true)}
+                  title={tr("rail.command.title")}
+                  aria-label={tr("palette.title")}
+                >
+                  <Icon name="command" size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="home-collapsed-btn"
+                  onClick={toggleTheme}
+                  title={theme === "dark" ? tr("rail.theme.toLight") : tr("rail.theme.toDark")}
+                  aria-label={tr("rail.theme.toggle")}
+                >
+                  <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="home-collapsed-btn"
+                  onClick={() => setShowSettings(true)}
+                  title={tr("rail.settings")}
+                  aria-label={tr("rail.settings")}
+                >
+                  <Icon name="settings" size={18} />
+                </button>
+              </div>
             </div>
           )}
-          {bannerApprovals.length > 0 && (
-            <div className="approval-banner" role="alert" aria-live="assertive">
-              <span className="approval-banner__ic" aria-hidden="true"><Icon name="shield" size={15} /></span>
-              <div className="approval-banner__text">
-                <strong>{tf("app.approval.bannerTitle", { count: bannerApprovals.length })}</strong>
-                <span className="approval-banner__detail">
-                  {[bannerApprovals[0].tool_name, bannerApprovals[0].task].filter(Boolean).join(" · ")}
-                  {bannerApprovals[0].task ? " · " : ""}
-                  {tr("app.approval.bannerHint")}
-                </span>
-              </div>
-              <div className="approval-banner__actions">
-                <button type="button" className="btn primary approval-banner__allow" onClick={() => void quickApprovePending(bannerApprovals[0])}>
-                  {tr("app.approval.allowOnce")}
-                </button>
-                <button type="button" className="btn approval-banner__review" onClick={() => void goToApproval(bannerApprovals[0])}>
-                  {tr("app.approval.goReview")}
-                </button>
-              </div>
-            </div>
+          {wsOpen && (
+            <WorkspaceTabBar
+              tabs={wsTabs}
+              activeId={wsActiveId}
+              canGoBack={wsCanGoBack}
+              canGoForward={wsCanGoForward}
+              onBack={workspaceGoBack}
+              onForward={workspaceGoForward}
+              onSelect={activateWorkspaceTab}
+              onClose={closeWorkspaceTab}
+              onNewTab={openNewTab}
+              onToggleSidebar={toggleSidebar}
+              sidebarOpen={sidebarOpen}
+            />
           )}
+          {(!wsOpen || wsActiveTab?.kind === "origin") && (
+            <>
           {isChat ? (
             <>
-              {resumableGoal && !busy && pendingApprovals.length === 0 && (
-                <div className="resume-goal" role="status">
-                  <span className="resume-goal__text">
-                    <b>{tr("app.resumeGoal.title")}：</b>
-                    <span className="resume-goal__goal">{resumableGoal.goal || resumableGoal.task}</span>
-                  </span>
-                  <button type="button" className="resume-goal__btn" onClick={() => void resumeLastGoal()}>
-                    {tr("app.resumeGoal.action")}
-                  </button>
-                  <button
-                    type="button"
-                    className="resume-goal__dismiss"
-                    aria-label={tr("app.resumeGoal.dismiss")}
-                    onClick={() => setResumableGoal(null)}
-                  >
-                    <Icon name="x" size={14} />
-                  </button>
-                </div>
-              )}
               <ChatPanel
               turns={turns}
               busy={chatRunning}
@@ -1749,9 +1706,11 @@ function Shell() {
               runPaused={Boolean(activeRunId) && !busy && turns[turns.length - 1]?.phase === "paused"}
               onPauseRun={pauseActiveRun}
               onResumeRun={resumeActiveRun}
-              inspectorOpen={inspectorOpen}
-              onToggleInspector={toggleInspector}
-              inspectorToggleLabel={inspectorOpen ? tr("app.inspector.hide") : tr("app.inspector.show")}
+              inspectorOpen={wsOpen && wsActiveTab?.kind === "origin"}
+              onToggleInspector={openWorkspace}
+              inspectorToggleLabel={tr("app.workspace.open")}
+              sidebarCollapsed={!sidebarOpen}
+              onToggleSidebar={toggleSidebar}
               model={model ? { provider: model.provider, model: model.model } : null}
               models={models}
               onSelectModel={selectModel}
@@ -1761,10 +1720,8 @@ function Shell() {
               onSelectProject={(p) => { setActiveProject(p); setActiveId(null); setTurns([]); }}
               sessionTitle={activeSession?.title}
               onOpenBrowser={openBrowserInWorkbench}
-              onOpenArtifacts={openArtifactsInWorkbench}
+              onOpenArtifacts={handleOpenArtifacts}
               draftRequest={chatDraft}
-              recentSessions={[...sessions].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 2)}
-              onOpenSession={(id) => { void loadSession(id); }}
               onChooseFolder={async () => {
                 try {
                   const selected = await openDialog({
@@ -1799,7 +1756,6 @@ function Shell() {
               onRetryBgTask={retryBgTask}
               onApprovePermission={handleApprovePermission}
               />
-              <RunMetricsBar metrics={runMetrics} busy={chatRunning} />
             </>
           ) : (
             // `view-host` neutralises each panel's modal chrome (see styles.css)
@@ -1812,22 +1768,58 @@ function Shell() {
                 {view === "skills" && (
                   <SkillsPanel onClose={goChat} onOpenGateway={() => setView("gateway")} onUseSkill={(n) => { setView("chat"); send(tf("app.skillUsePrompt", { name: n })); }} />
                 )}
-                {view === "code" && <CodePanel onClose={goChat} defaultFolder={activeProjectFolder} />}
-                {view === "files" && <FileBrowser onClose={goChat} rootPath={activeProjectFolder} />}
                 {view === "gateway" && <GatewayPanel onClose={goChat} />}
                 {view === "trace" && <TracePanel onClose={goChat} sessionId={activeId} />}
               </Suspense>
             </div>
           )}
+            </>
+          )}
+          {wsOpen && wsActiveTab && wsActiveTab.kind !== "origin" && wsActiveTab.kind !== "browser" && (
+            <div className={`ws-tabbody ws-tabbody--${wsActiveTab.kind}`} role="tabpanel" aria-label={wsActiveTab.title}>
+              {wsActiveTab.kind === "newtab" && (
+                <NewTabPage
+                  onOpenFolder={() => openTab({ kind: "files", title: tr("ws.tab.files"), icon: "folder" })}
+                  onNewFile={() => void createNewFile()}
+                  onOpenTerminal={() => openTab({ kind: "terminal", title: tr("ws.tab.terminal"), icon: "terminal" })}
+                  onSearch={(query) => {
+                    const spec = { kind: "browser" as const, title: browserTabTitle(query), icon: "globe", url: query };
+                    if (wsActiveTab.kind === "newtab") openTabInPlace(wsActiveTab.id, spec);
+                    else openTab(spec);
+                  }}
+                />
+              )}
+              {wsActiveTab.kind === "files" && (
+                <FilesTab folder={activeProjectFolder} toast={toast} onQuoteToChat={quoteToChat} />
+              )}
+              {wsActiveTab.kind === "terminal" && <TerminalTab folder={activeProjectFolder} />}
+              {wsActiveTab.kind === "artifact" && (
+                <ArtifactPreview
+                  name={wsActiveTab.path || wsActiveTab.title}
+                  fsPath={wsActiveTab.fsPath}
+                  onClose={() => closeWorkspaceTab(wsActiveTab.id)}
+                />
+              )}
+            </div>
+          )}
+          {hasBrowserTab && (
+            <div
+              className={`ws-tabbody ws-tabbody--browser${browserTab ? "" : " is-inactive"}`}
+              role="tabpanel"
+              aria-label={browserTab ? browserTab.title : tr("ws.tab.browser")}
+            >
+              <BrowserTab
+                tabId={browserTab ? browserTab.id : null}
+                active={Boolean(browserTab)}
+                initialUrl={browserTab?.url || ""}
+                onTabMeta={(patch) => {
+                  if (browserTab) updateWorkspaceTab(browserTab.id, patch);
+                }}
+                toast={toast}
+              />
+            </div>
+          )}
         </main>
-
-        {isChat && inspectorOpen && (
-          <>
-            <div className="drawer-scrim" onClick={toggleInspector} aria-hidden="true" />
-            <div className="insp-resizer" onMouseDown={startInspResize} />
-            <StatusPanel config={config} tools={tools} skills={skills} cost={cost} permission={permission} onPermissionModeChange={changePermissionMode} sandbox={sandbox} workspaceTrust={workspaceTrust} onSetWorkspaceTrust={toggleWorkspaceTrust} onOpenTrace={() => setView("trace")} toast={toast} onReconnect={reconnect} onClose={toggleInspector} width={inspectorW} sessionId={activeId} folder={activeProjectFolder} onOpenView={(v) => setView(v)} tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary} onQuoteToChat={quoteToChat} />
-          </>
-        )}
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />

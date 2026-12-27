@@ -29,7 +29,10 @@ class TestToolMetadataAndProfiles:
     def test_all_builtin_tools_have_complete_metadata(self):
         reg = _registry()
         tools = reg.list_tools()
-        assert len(tools) == 113
+        # P0 工具收敛：113 → 81（33 个下线 + 1 个 browser_interact 合并入口）；
+        # P2 新增 MCP 连接器 2 个工具 → 83；
+        # 1.19 computer use 升级新增 mouse_drag / window_list / ui_inspect / ui_action → 87
+        assert len(tools) == 87
         for spec in tools:
             assert spec.metadata_complete is True, spec.name
             assert spec.side_effect_scope in VALID_SIDE_EFFECT_SCOPES, spec.name
@@ -63,7 +66,7 @@ class TestToolMetadataAndProfiles:
         stats = reg.all_profile_stats()
         assert stats["core"]["count"] < stats["admin"]["count"]
         assert stats["core"]["schema_tokens"] <= cfg.tools.max_profile_schema_tokens
-        assert stats["admin"]["count"] == 113
+        assert stats["admin"]["count"] == 87
 
         core_names = {s["function"]["name"] for s in reg.to_openai_functions(profile="core")}
         assert {"file_read", "web_search", "shell_execute", "make_pptx", "git_status"} <= core_names
@@ -78,13 +81,20 @@ class TestToolMetadataAndProfiles:
         assert "mouse_click" not in core_names
 
         office = {s["function"]["name"] for s in reg.to_openai_functions(profile="office")}
-        assert "make_pptx" in office and "image_generate" in office
+        assert "make_pptx" in office
+        # 重依赖/占位工具只在 experimental 显式启用
+        assert "image_generate" not in office
         coding = {s["function"]["name"] for s in reg.to_openai_functions(profile="coding")}
-        assert "code_session_run" in coding and "git_commit" in coding
+        assert "git_commit" in coding and "code_session_run" not in coding
         web = {s["function"]["name"] for s in reg.to_openai_functions(profile="web")}
-        assert "browser_click" in web and "web_form_submit" in web
-        assert len(reg.to_openai_functions(profile="admin")) == 113
-        assert len(reg.to_openai_functions(profile="all")) == 113
+        assert "browser_click" in web and "browser_interact" in web
+        assert "web_form_submit" not in web
+        experimental = {s["function"]["name"] for s in reg.to_openai_functions(profile="experimental")}
+        assert {"image_generate", "video_generate", "run_stata_analysis"} <= experimental
+        assert len(reg.to_openai_functions(profile="admin")) == 87
+        assert len(reg.to_openai_functions(profile="all")) == 87
+        computer = {s["function"]["name"] for s in reg.to_openai_functions(profile="computer")}
+        assert {"mouse_click", "mouse_drag", "ui_inspect", "ui_action", "window_list"} <= computer
 
     def test_unknown_profile_rejected_and_custom_tools_in_core(self):
         reg = _registry()
@@ -262,6 +272,47 @@ class TestExecutorHardHarnessIntegration:
         store.trust(tmp_path)
         result = await executor.execute_tool("shell_execute", {"command": "echo hi"})
         assert result.success is True
+
+    def test_full_auto_skips_confirmations_and_project_allowlist_works(self, tmp_path):
+        from entelechy.core.permissions import PermissionManager, PermissionMode
+
+        cfg = AgentConfig()
+        cfg.workspace = str(tmp_path)
+        reg = ToolRegistry(cfg.tools)
+        register_builtin_tools(reg)
+        executor = Executor(reg, cfg)
+        WorkspaceTrustStore().trust(tmp_path)
+        ctx = {"workspace": str(tmp_path), "workspace_trusted": True, "untrusted_content": True}
+
+        # 完全自主：普通确认标记不再打断，但不可信内容/外部发送仍须显式确认，
+        # 硬性安全拒绝继续生效。
+        executor.set_permission_manager(
+            PermissionManager(mode=PermissionMode.FULL_AUTO, workspace=str(tmp_path))
+        )
+        full = executor.classify_call("file_write", {"path": str(tmp_path / "a.txt"), "content": "x"}, ctx)
+        assert full["allowed"] is True and full["requires_confirmation"] is True
+        assert full["code"] == "untrusted_content"
+        shell = executor.classify_call("shell_execute", {"command": "echo hi"}, ctx)
+        assert shell["allowed"] is True and shell["requires_confirmation"] is True
+        trusted_ctx = {**ctx, "untrusted_content": False}
+        trusted_write = executor.classify_call("file_write", {"path": str(tmp_path / "a.txt"), "content": "x"}, trusted_ctx)
+        assert trusted_write["allowed"] is True and trusted_write["requires_confirmation"] is False
+        denied = executor.classify_call("shell_execute", {"command": "rm -rf /"}, ctx)
+        assert denied["allowed"] is False
+
+        # 逐次确认模式：仍按原逻辑提示；用户「本项目总是允许」后该工具不再提示。
+        manager = PermissionManager(mode=PermissionMode.SUGGEST, workspace=str(tmp_path))
+        executor.set_permission_manager(manager)
+        suggest = executor.classify_call("file_write", {"path": str(tmp_path / "a.txt"), "content": "x"}, ctx)
+        assert suggest["requires_confirmation"] is True
+        manager.allow_tool("file_write")
+        # Project-scoped allows may bypass ordinary permission prompts, but
+        # never a hard-harness confirmation (untrusted content/external send).
+        allowed = executor.classify_call("file_write", {"path": str(tmp_path / "a.txt"), "content": "x"}, ctx)
+        assert allowed["allowed"] is True and allowed["requires_confirmation"] is True
+        ordinary_ctx = {**ctx, "untrusted_content": False}
+        ordinary = executor.classify_call("file_write", {"path": str(tmp_path / "a.txt"), "content": "x"}, ordinary_ctx)
+        assert ordinary["allowed"] is True and ordinary["requires_confirmation"] is False
 
 
 class TestWorkspaceTrust:

@@ -36,6 +36,7 @@ async def build_layered_memory(
     db_path: str | None = None,
     top_k: int = 3,
     memory_dir: str | None = None,
+    project: str | None = None,
 ) -> dict[str, Any]:
     """Return ``{"text", "explicit_chars", "episodes", "reflections", "user_memory_chars"}``."""
     query = str(task or "").strip()
@@ -64,7 +65,7 @@ async def build_layered_memory(
                 from entelechy.memory.episodic_store import EpisodicStore
 
                 store = EpisodicStore(db)
-                episodes = await store.search(query, top_k=top_k)
+                episodes = await store.search(query, top_k=top_k, project=project)
                 snippets: list[str] = []
                 for ep in episodes[:top_k]:
                     answer = str(getattr(ep, "response", "") or "").strip().replace("\n", " ")
@@ -75,7 +76,7 @@ async def build_layered_memory(
                 counts["episodes"] = len(snippets)
                 if snippets:
                     parts.append("【情景记忆（历史同类任务，可参考做法但需重新验证事实）】\n" + "\n".join(snippets))
-                reflections = await store.get_reflections(query, top_k=2)
+                reflections = await store.get_reflections(query, top_k=2, project=project)
                 notes: list[str] = []
                 for ref in reflections or []:
                     text = str(getattr(ref, "reflection", "") or getattr(ref, "content", "") or "").strip()

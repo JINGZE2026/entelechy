@@ -128,7 +128,8 @@ def test_inspector_scorecards_plugins_curate_api(tmp_path, monkeypatch):
         assert body["summary"]["quality_passed"] is True
         assert body["turns"] and body["turns"][0]["prompt"]["message_count"] >= 1
         assert any(m["role"] == "user" and "你好" in m["content_preview"] for m in body["turns"][0]["prompt"]["messages"])
-        assert body["schema"]["tool_count"] >= 100
+        # P0 工具收敛后内置工具 81 个（113 → 81）
+        assert body["schema"]["tool_count"] >= 80
         assert client.get("/runs/missing-run/inspector").status_code == 404
 
         cards = client.get("/benchmarks/scorecards")

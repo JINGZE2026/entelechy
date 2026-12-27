@@ -438,11 +438,38 @@ class SkillMarketplace:
 
     # ---- install / update / uninstall ------------------------------------
 
-    async def install(self, slug: str, source: str = "skillhub") -> OpResult:
+    async def install(
+        self, slug: str, source: str = "skillhub", meta: dict[str, Any] | None = None
+    ) -> OpResult:
         target = self.install_dir
         target.mkdir(parents=True, exist_ok=True)
+        meta = meta or {}
 
-        # Preferred: SkillHub CLI present on PATH
+        # Preferred: direct public download (works without the SkillHub CLI or any key).
+        if slug and (meta.get("namespace") or meta.get("version")):
+            try:
+                from entelechy.market.skillhub_client import download_skill_zip, extract_skill_zip
+
+                data = await asyncio.wait_for(
+                    download_skill_zip(
+                        slug,
+                        namespace=str(meta.get("namespace") or ""),
+                        version=str(meta.get("version") or ""),
+                    ),
+                    timeout=40,
+                )
+                dest = target / re.sub(r"[^A-Za-z0-9._-]+", "-", slug).strip("-") or "skill"
+                extracted = await asyncio.to_thread(extract_skill_zip, data, dest)
+                md = extracted / "SKILL.md"
+                if md.is_file():
+                    item = _parse_skill_md(md, "installed")
+                    ver = item.version or str(meta.get("version") or "") or "latest"
+                    self.registry.record(item.name, ver, source, str(item.path), slug)
+                    return OpResult(True, f"已安装 {item.name}", {"slug": slug, "name": item.name})
+            except Exception as exc:
+                logger.debug("public skill download failed: %s", exc)
+
+        # Fallback: SkillHub CLI present on PATH
         cli_ok = await self._run_skillhub_cli(slug, target)
         if cli_ok:
             item = self._find_newly_installed(slug, target)

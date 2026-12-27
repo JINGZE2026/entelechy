@@ -150,7 +150,13 @@ class ContextCompressor:
     def _split_messages(
         self, messages: list[Message]
     ) -> tuple[list[Message], list[Message], list[Message]]:
-        """Split messages into system, old, and recent groups."""
+        """Split messages into system, old, and recent groups.
+
+        Recent history is selected in complete tool-call units: an assistant
+        message with ``tool_calls`` and all following ``tool`` results are
+        never separated.  Splitting by raw message count used to leave orphan
+        tool messages after compaction, which OpenAI-compatible APIs reject.
+        """
         system_msgs = []
         conversation_msgs = []
 
@@ -160,14 +166,37 @@ class ContextCompressor:
             else:
                 conversation_msgs.append(msg)
 
-        # Keep last N turns (a turn = user + assistant)
-        keep_count = self.recent_turns_to_keep * 2
-        if len(conversation_msgs) <= keep_count:
+        units: list[list[Message]] = []
+        idx = 0
+        while idx < len(conversation_msgs):
+            msg = conversation_msgs[idx]
+            if msg.role == "assistant" and msg.tool_calls:
+                unit = [msg]
+                idx += 1
+                while idx < len(conversation_msgs) and conversation_msgs[idx].role == "tool":
+                    unit.append(conversation_msgs[idx])
+                    idx += 1
+                units.append(unit)
+            else:
+                units.append([msg])
+                idx += 1
+
+        # Keep the same approximate message budget as before, but count
+        # complete units.  Never cut a tool-call group in half.
+        keep_count = max(1, self.recent_turns_to_keep * 2)
+        if len(units) <= keep_count:
             return system_msgs, [], conversation_msgs
 
-        split_point = len(conversation_msgs) - keep_count
-        old_msgs = conversation_msgs[:split_point]
-        recent_msgs = conversation_msgs[split_point:]
+        split_at = len(units) - keep_count
+        old_units = units[:split_at]
+        recent_units = units[split_at:]
+        # Defensive: if a malformed input starts with orphan tool messages,
+        # keep them in old rather than emitting an invalid recent prefix.
+        while recent_units and recent_units[0] and recent_units[0][0].role == "tool":
+            old_units.append(recent_units.pop(0))
+
+        old_msgs = [msg for unit in old_units for msg in unit]
+        recent_msgs = [msg for unit in recent_units for msg in unit]
 
         return system_msgs, old_msgs, recent_msgs
 

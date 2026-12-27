@@ -28,11 +28,14 @@ def test_sidebar_has_compact_brand_actions_and_clean_footer():
     sidebar = _read(SRC / "components" / "Sidebar.tsx")
     brand = sidebar.split('className="sidebar__brand-actions"', 1)[1].split("</div>", 1)[0]
     assert 'className="sidebar__collapse"' in brand
-    assert 'className="sidebar__brand-btn"' in brand
+    assert "sidebar__brand-btn" in brand
+    # 预览：品牌行只保留搜索与收起侧栏，主题与设置移出品牌行
+    assert "onToggleTheme" not in brand and 'tr("sidebar.settings")' not in brand
     assert "sidebar__foot-status" not in sidebar
     footer = sidebar.split('className="sidebar__foot"', 1)[1].split("</div>", 1)[0]
-    assert "sidebar__secondary" in footer
-    assert 'className="sidebar__user"' in footer
+    assert 'className="sidebar__account"' in footer
+    assert 'tr("sidebar.account.signIn")' in footer
+    assert 'tr("sidebar.account.local")' in footer
 
     css = _read(SRC / "styles" / "12-screens.css")
     # New-task CTA is a quiet outlined card, not a dark slab.

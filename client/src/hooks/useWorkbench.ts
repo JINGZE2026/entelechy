@@ -1,68 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import { logIgnored } from "../lib/log";
-
-export type WorkbenchTab = "monitor" | "artifacts" | "browser" | "files" | "changes" | "terminal";
-
-const VALID_TABS: WorkbenchTab[] = ["monitor", "artifacts", "browser", "files", "changes", "terminal"];
-const DRAWER_KEY = "entelechy_drawer_open_v2";
+import { useCallback, useState } from "react";
 
 export interface UseWorkbenchOptions {
-  /** Active session id (or null for the default workspace view). */
-  sessionId: string | null;
   /** Switch the main region back to chat (used by "quote to chat"). */
   onOpenChat: () => void;
-  /** Open the inspector/workbench drawer if it is currently hidden. */
-  onOpenWorkbench: () => void;
 }
 
 export interface UseWorkbenchResult {
-  workbenchTab: WorkbenchTab;
-  changeWorkbenchTab: (tab: WorkbenchTab) => void;
+  /** 「在工作台打开」请求：App 收到后以网页标签打开。 */
   browserRequest: { url: string; nonce: number } | null;
+  /** 「引用到对话」草稿：注入 Composer 输入框。 */
   chatDraft: { text: string; nonce: number } | null;
   openBrowserInWorkbench: (url: string) => void;
-  /** Jump to the artifacts tab (inline deliverable cards in chat). */
-  openArtifactsInWorkbench: () => void;
   quoteToChat: (text: string) => void;
 }
 
 /**
- * Owns the result-workbench surface state: active tab (persisted per session),
- * browser navigation requests and "quote to chat" drafts.
+ * 工作台与对话之间的两处联动：引用内容回对话、把外部链接交给网页标签。
+ * 右侧抽屉在 1.15.0 收敛为顶部标签工作区后，这里不再持有抽屉/页签状态。
  */
-export function useWorkbench({ sessionId, onOpenChat, onOpenWorkbench }: UseWorkbenchOptions): UseWorkbenchResult {
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("artifacts");
+export function useWorkbench({ onOpenChat }: UseWorkbenchOptions): UseWorkbenchResult {
   const [browserRequest, setBrowserRequest] = useState<{ url: string; nonce: number } | null>(null);
   const [chatDraft, setChatDraft] = useState<{ text: string; nonce: number } | null>(null);
-
-  useEffect(() => {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(`entelechy_workbench_tab_v1:${sessionId || "default"}`);
-    } catch (err) {
-      logIgnored("read_workbench_tab", err);
-    }
-    setWorkbenchTab(saved && VALID_TABS.includes(saved as WorkbenchTab) ? (saved as WorkbenchTab) : "artifacts");
-  }, [sessionId]);
-
-  const persistTab = useCallback(
-    (tab: WorkbenchTab) => {
-      try {
-        localStorage.setItem(`entelechy_workbench_tab_v1:${sessionId || "default"}`, tab);
-      } catch (err) {
-        logIgnored("persist_workbench_tab", err);
-      }
-    },
-    [sessionId]
-  );
-
-  const changeWorkbenchTab = useCallback(
-    (tab: WorkbenchTab) => {
-      setWorkbenchTab(tab);
-      persistTab(tab);
-    },
-    [persistTab]
-  );
 
   const quoteToChat = useCallback(
     (text: string) => {
@@ -72,39 +30,9 @@ export function useWorkbench({ sessionId, onOpenChat, onOpenWorkbench }: UseWork
     [onOpenChat]
   );
 
-  const openBrowserInWorkbench = useCallback(
-    (url: string) => {
-      setWorkbenchTab("browser");
-      persistTab("browser");
-      onOpenWorkbench();
-      try {
-        localStorage.setItem(DRAWER_KEY, "1");
-      } catch (err) {
-        logIgnored("persist_drawer_open", err);
-      }
-      setBrowserRequest({ url, nonce: Date.now() });
-    },
-    [onOpenWorkbench, persistTab]
-  );
+  const openBrowserInWorkbench = useCallback((url: string) => {
+    setBrowserRequest({ url, nonce: Date.now() });
+  }, []);
 
-  const openArtifactsInWorkbench = useCallback(() => {
-    setWorkbenchTab("artifacts");
-    persistTab("artifacts");
-    onOpenWorkbench();
-    try {
-      localStorage.setItem(DRAWER_KEY, "1");
-    } catch (err) {
-      logIgnored("persist_drawer_open", err);
-    }
-  }, [onOpenWorkbench, persistTab]);
-
-  return {
-    workbenchTab,
-    changeWorkbenchTab,
-    browserRequest,
-    chatDraft,
-    openBrowserInWorkbench,
-    openArtifactsInWorkbench,
-    quoteToChat,
-  };
+  return { browserRequest, chatDraft, openBrowserInWorkbench, quoteToChat };
 }

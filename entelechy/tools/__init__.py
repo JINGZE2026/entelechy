@@ -75,9 +75,13 @@ from entelechy.tools.computer_use import (
     keyboard_hotkey,
     keyboard_type,
     mouse_click,
+    mouse_drag,
     mouse_move,
     mouse_scroll,
     screen_capture,
+    ui_action,
+    ui_inspect,
+    window_list,
 )
 from entelechy.tools.code_tools import (
     code_session_create,
@@ -117,7 +121,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="browser_navigate",
-        description="Navigate to a URL. Falls back to static fetch if WebBridge is unavailable.",
+        description=(
+            "Navigate to a URL. Prefers the desktop built-in browser tab (real WKWebView with "
+            "your logins and cookies); falls back to Playwright/WebBridge/static fetch."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -139,7 +146,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="browser_click",
-        description="Click an element on the page by CSS selector. Requires WebBridge.",
+        description=(
+            "Click an element on the page by CSS selector. Works on the desktop browser tab "
+            "(WKWebView), the Playwright engine, or WebBridge."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -157,7 +167,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="browser_fill",
-        description="Fill an input field by CSS selector. Requires WebBridge.",
+        description=(
+            "Fill an input field by CSS selector. Works on the desktop browser tab (WKWebView), "
+            "the Playwright engine, or WebBridge."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -179,7 +192,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="browser_screenshot",
-        description="Take a screenshot of the page or a specific element. Requires WebBridge.",
+        description=(
+            "Take a screenshot of the page or a specific element. Uses the Playwright engine "
+            "or WebBridge (the desktop WKWebView tab has no screenshot channel)."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -196,7 +212,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="browser_extract",
-        description="Extract structured text, links, and metadata from the current page.",
+        description=(
+            "Extract structured text, links, and metadata from the current page. Reads the "
+            "desktop browser tab (WKWebView) first, then Playwright/WebBridge/static."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -433,6 +452,7 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         },
         requires_confirm=True,
         category="execution",
+        cancelable=True,
     )
     async def _code_execute(**kwargs):
         return await code_execute(**kwargs)
@@ -1162,96 +1182,78 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         }
 
     # ---------------------------------------------------------------------------
-    # Enhanced Web Interaction Tools
+    # Enhanced Web Interaction (merged: 原 web_interact / web_form_submit /
+    # web_wait_for_element / web_take_snapshot 四个 WebBridge 工具合并为一个入口)
     # ---------------------------------------------------------------------------
 
     @registry.register(
-        name="web_interact",
-        description="Interact with web page elements (click, fill, scroll, wait, execute JS). Requires WebBridge.",
+        name="browser_interact",
+        description=(
+            "Interact with the current web page: action=click|fill|scroll|wait|execute_js|"
+            "snapshot|wait_for_element|submit_form. Prefers the desktop browser tab (WKWebView), "
+            "then the Playwright engine, then WebBridge. Use snapshot to read the page, "
+            "execute_js for custom DOM work, submit_form for multi-field forms."
+        ),
         parameters={
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["click", "fill", "scroll", "wait", "execute_js"],
+                    "enum": [
+                        "click", "fill", "scroll", "wait", "execute_js",
+                        "snapshot", "wait_for_element", "submit_form",
+                    ],
                     "description": "Action to perform",
                 },
                 "selector": {
                     "type": "string",
-                    "description": "CSS selector for target element (optional)",
+                    "description": "CSS selector for target element (click/fill/wait_for_element)",
                 },
                 "value": {
                     "type": "string",
-                    "description": "Value for the action (text to fill, JS code, etc.)",
+                    "description": "Value for the action (text to fill, JS code, scroll pixels, wait seconds)",
+                },
+                "timeout": {
+                    "type": "integer",
+                    "default": 10,
+                    "description": "Max wait seconds for wait_for_element",
+                },
+                "form_selector": {
+                    "type": "string",
+                    "description": "CSS selector for the form element (submit_form)",
+                },
+                "form_data": {
+                    "type": "object",
+                    "description": "Dict of field selector -> value (submit_form)",
+                },
+                "submit_selector": {
+                    "type": "string",
+                    "description": "CSS selector for submit button (submit_form, optional)",
                 },
             },
             "required": ["action"],
         },
         category="browser",
     )
-    async def _web_interact(**kwargs):
-        return await web_interact(**kwargs)
-
-    @registry.register(
-        name="web_form_submit",
-        description="Fill and submit a web form. Requires WebBridge.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "form_selector": {
-                    "type": "string",
-                    "description": "CSS selector for the form element",
-                },
-                "form_data": {
-                    "type": "object",
-                    "description": "Dict of field selector -> value",
-                },
-                "submit_selector": {
-                    "type": "string",
-                    "description": "CSS selector for submit button (optional)",
-                },
-            },
-            "required": ["form_selector", "form_data"],
-        },
-        category="browser",
-    )
-    async def _web_form_submit(**kwargs):
-        return await web_form_submit(**kwargs)
-
-    @registry.register(
-        name="web_wait_for_element",
-        description="Wait for an element to appear on the page. Requires WebBridge.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "selector": {
-                    "type": "string",
-                    "description": "CSS selector for the element to wait for",
-                },
-                "timeout": {
-                    "type": "integer",
-                    "default": 10,
-                    "description": "Maximum wait time in seconds",
-                },
-            },
-            "required": ["selector"],
-        },
-        category="browser",
-    )
-    async def _web_wait_for_element(**kwargs):
-        return await web_wait_for_element(**kwargs)
-
-    @registry.register(
-        name="web_take_snapshot",
-        description="Take a snapshot of the current page (accessibility tree). Requires WebBridge.",
-        parameters={
-            "type": "object",
-            "properties": {},
-        },
-        category="browser",
-    )
-    async def _web_take_snapshot(**kwargs):
-        return await web_take_snapshot(**kwargs)
+    async def _browser_interact(**kwargs):
+        action = str(kwargs.get("action") or "").strip().lower()
+        selector = kwargs.get("selector")
+        value = kwargs.get("value")
+        if action == "snapshot":
+            return await web_take_snapshot()
+        if action == "wait_for_element":
+            if not selector:
+                return {"success": False, "error": "Selector required for wait_for_element action"}
+            return await web_wait_for_element(selector=selector, timeout=int(kwargs.get("timeout") or 10))
+        if action == "submit_form":
+            if not kwargs.get("form_selector") or not kwargs.get("form_data"):
+                return {"success": False, "error": "form_selector and form_data required for submit_form action"}
+            return await web_form_submit(
+                form_selector=kwargs["form_selector"],
+                form_data=kwargs["form_data"],
+                submit_selector=kwargs.get("submit_selector"),
+            )
+        return await web_interact(action=action, selector=selector, value=value)
 
     # ---- Git tools ----
 
@@ -1729,6 +1731,11 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
             "properties": {
                 "memory_id": {"type": "string", "description": "Exact memory id"},
                 "query": {"type": "string", "description": "Fallback: delete the best matching memory"},
+                "hard": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "True: irreversibly purge memory and versions; False: tombstone only",
+                },
             },
         },
         category="memory",
@@ -1739,6 +1746,7 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         return await memory_forget(
             memory_id=kwargs.get("memory_id", ""),
             query=kwargs.get("query", ""),
+            hard=bool(kwargs.get("hard", False)),
             context=kwargs.get("context"),
         )
 
@@ -2024,10 +2032,12 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
     @registry.register(
         name="make_chart",
         description=(
-            "C8: declarative chart builder — build or edit a chart PNG from a data file by "
+            "C8: declarative chart builder — build or edit a chart from a data file by "
             "parameters (chart_type=bar/barh/line/pie/scatter/hist/area, x, y, agg=sum/mean/"
-            "count/median/min/max, group_by, title, top_n, filename). No matplotlib code needed; "
-            "call again with changed parameters to get an edited chart saved in the workspace."
+            "count/median/min/max, group_by, title, top_n, filename, output=png|html). "
+            "output=png saves a static image; output=html saves an interactive self-contained "
+            "HTML chart with hover tooltips. No matplotlib code needed; call again with changed "
+            "parameters to get an edited chart saved in the workspace."
         ),
         parameters={
             "type": "object",
@@ -2041,8 +2051,9 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
                 "title": {"type": "string"},
                 "xlabel": {"type": "string"},
                 "ylabel": {"type": "string"},
-                "filename": {"type": "string", "description": "Output PNG filename (default chart_<x>_<y>_<type>.png)"},
+                "filename": {"type": "string", "description": "Output filename (default chart_<x>_<y>_<type>.png|.html)"},
                 "top_n": {"type": "integer", "default": 0, "description": "Keep top N categories (0=all)"},
+                "output": {"type": "string", "enum": ["png", "html"], "default": "png", "description": "png=static image, html=interactive HTML chart"},
             },
             "required": ["data_path", "x"],
         },
@@ -2065,6 +2076,7 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
             filename=str(kwargs.get("filename") or ""),
             top_n=int(kwargs.get("top_n") or 0),
             workspace=str(context.get("workspace") or ""),
+            output=str(kwargs.get("output") or "png"),
         )
 
     @registry.register(
@@ -2285,18 +2297,27 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
                 "tools": {"type": "array", "items": {"type": "string"}, "description": "Optional allowlist of tool names for the sub-agent (default: inherit parent tools)"},
                 "max_iterations": {"type": "integer", "default": 8},
                 "max_tool_calls": {"type": "integer", "default": 25},
+                "handle_id": {
+                    "type": "string",
+                    "description": "Continue a previous sub-agent handle; task is the follow-up message",
+                },
             },
             "required": ["task"],
         },
         category="agent",
     )
     async def _delegate_task(**kwargs):
-        from entelechy.core.native_subagent import run_subagent
+        from entelechy.core.native_subagent import continue_subagent, run_subagent
 
         context = kwargs.get("context") or {}
         runner = context.get("_runner")
         if runner is None:
             return {"success": False, "error": "delegate_task 只能在原生 runner 运行上下文中调用"}
+        handle_id = str(kwargs.get("handle_id") or "").strip()
+        if handle_id:
+            return await continue_subagent(
+                runner, handle_id, str(kwargs.get("task") or "")
+            )
         return await run_subagent(
             runner,
             task=str(kwargs.get("task") or ""),
@@ -3153,9 +3174,10 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
     @registry.register(
         name="screen_capture",
         description=(
-            "Capture the macOS screen (or a region) to a PNG and return its path. "
-            "Use with a vision-capable model to 'see' the desktop, then operate it "
-            "with mouse_click / keyboard_type (computer use). Requires Screen "
+            "Capture the macOS screen (main display, or a region) to a PNG and return its path "
+            "plus a /generated screenshot_url. The image is scaled to logical points so image "
+            "pixel coordinates match mouse_click / mouse_drag coordinates 1:1. Also returns "
+            "display bounds/scale, frontmost app and cursor position. Requires Screen "
             "Recording permission; check computer_use_status first."
         ),
         parameters={
@@ -3163,11 +3185,11 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Save path for the PNG (default: temp dir)",
+                    "description": "Save path for the PNG (default: generated dir, served at /generated/)",
                 },
                 "region": {
                     "type": "string",
-                    "description": "Optional region 'WxH+X+Y' e.g. 800x600+100+100",
+                    "description": "Optional region 'WxH+X+Y' in logical points, e.g. 800x600+100+100",
                 },
             },
         },
@@ -3178,6 +3200,7 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         return await screen_capture(
             path=kwargs.get("path"),
             region=kwargs.get("region"),
+            context=kwargs.get("context"),
         )
 
     @registry.register(
@@ -3228,11 +3251,12 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     @registry.register(
         name="mouse_scroll",
-        description="Scroll vertically. delta_y > 0 scrolls up, < 0 scrolls down.",
+        description="Scroll vertically (delta_y > 0 up, < 0 down) or horizontally (delta_x) at the current or given position.",
         parameters={
             "type": "object",
             "properties": {
-                "delta_y": {"type": "integer", "description": "Scroll amount"},
+                "delta_y": {"type": "integer", "description": "Vertical scroll amount (positive = up)"},
+                "delta_x": {"type": "integer", "default": 0, "description": "Optional horizontal scroll amount"},
                 "x": {"type": "number", "description": "Optional x to scroll at"},
                 "y": {"type": "number", "description": "Optional y to scroll at"},
             },
@@ -3246,15 +3270,58 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
             delta_y=int(kwargs["delta_y"]),
             x=kwargs.get("x"),
             y=kwargs.get("y"),
+            delta_x=int(kwargs.get("delta_x") or 0),
+        )
+
+    @registry.register(
+        name="mouse_drag",
+        description=(
+            "Press at (x1, y1), drag smoothly to (x2, y2) and release (logical screen points). "
+            "Use for selecting text, moving windows, sliders or drag-and-drop."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "x1": {"type": "number", "description": "Start x coordinate"},
+                "y1": {"type": "number", "description": "Start y coordinate"},
+                "x2": {"type": "number", "description": "End x coordinate"},
+                "y2": {"type": "number", "description": "End y coordinate"},
+                "duration": {"type": "number", "default": 0.3, "description": "Drag duration in seconds"},
+                "button": {"type": "string", "enum": ["left", "right"], "default": "left"},
+            },
+            "required": ["x1", "y1", "x2", "y2"],
+        },
+        requires_confirm=True,
+        category="computer_use",
+    )
+    async def _mouse_drag(**kwargs):
+        return await mouse_drag(
+            x1=float(kwargs["x1"]),
+            y1=float(kwargs["y1"]),
+            x2=float(kwargs["x2"]),
+            y2=float(kwargs["y2"]),
+            duration=float(kwargs.get("duration") or 0.3),
+            button=kwargs.get("button", "left"),
         )
 
     @registry.register(
         name="keyboard_type",
-        description="Type a Unicode string into the currently focused field.",
+        description=(
+            "Type a Unicode string into the currently focused field. method=auto (default) "
+            "uses clipboard paste (pbcopy + cmd+v, restoring the clipboard) for long or "
+            "non-ASCII text, and per-character Unicode events otherwise; method=type forces "
+            "character typing, method=paste forces clipboard paste."
+        ),
         parameters={
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Text to type"},
+                "method": {
+                    "type": "string",
+                    "enum": ["auto", "type", "paste"],
+                    "default": "auto",
+                    "description": "Input method: auto | type | paste",
+                },
             },
             "required": ["text"],
         },
@@ -3262,7 +3329,7 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         category="computer_use",
     )
     async def _keyboard_type(**kwargs):
-        return await keyboard_type(text=kwargs["text"])
+        return await keyboard_type(text=kwargs["text"], method=kwargs.get("method", "auto"))
 
     @registry.register(
         name="keyboard_hotkey",
@@ -3300,17 +3367,213 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
         return await app_activate(app_name=kwargs["app_name"])
 
     @registry.register(
+        name="window_list",
+        description=(
+            "List on-screen windows (front-to-back) with app name, title, pid and logical "
+            "bounds. Read-only; works with Screen Recording permission (titles may be empty "
+            "without it). Use it to find which app/window to operate or to get a pid for ui_inspect."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Optional app-name substring filter (e.g. 'Finder')"},
+                "limit": {"type": "integer", "default": 20, "description": "Max windows to return (1-100)"},
+                "include_all": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include panels/menubar layers (default: normal windows only)",
+                },
+            },
+        },
+        category="computer_use",
+    )
+    async def _window_list(**kwargs):
+        return await window_list(
+            app=kwargs.get("app"),
+            limit=int(kwargs.get("limit") or 20),
+            include_all=bool(kwargs.get("include_all")),
+        )
+
+    @registry.register(
+        name="ui_inspect",
+        description=(
+            "Read the macOS accessibility tree of the frontmost app (or a pid from "
+            "window_list): returns indexed UI elements with role, title, value, description, "
+            "logical-point bounds, enabled/focused. Prefer this over pure vision to locate "
+            "buttons/fields, then call ui_action(index, ...) or mouse_click at bounds center. "
+            "Requires Accessibility permission; pass query to filter."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "pid": {"type": "integer", "description": "Optional target app pid (default: frontmost app)"},
+                "max_elements": {"type": "integer", "default": 80, "description": "Max elements (1-300)"},
+                "max_depth": {"type": "integer", "default": 8, "description": "Max tree depth (1-12)"},
+                "query": {"type": "string", "description": "Optional case-insensitive filter over role/title/value/description"},
+            },
+        },
+        category="computer_use",
+    )
+    async def _ui_inspect(**kwargs):
+        return await ui_inspect(
+            pid=kwargs.get("pid"),
+            max_elements=int(kwargs.get("max_elements") or 80),
+            max_depth=int(kwargs.get("max_depth") or 8),
+            query=kwargs.get("query"),
+        )
+
+    @registry.register(
+        name="ui_action",
+        description=(
+            "Act on an element returned by the latest ui_inspect: action=press (AXPress) | "
+            "focus | set_value (requires value). Uses the element index from ui_inspect."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "index": {"type": "integer", "description": "Element index from the latest ui_inspect"},
+                "action": {
+                    "type": "string",
+                    "enum": ["press", "focus", "set_value"],
+                    "default": "press",
+                },
+                "value": {"type": "string", "description": "Value for set_value"},
+            },
+            "required": ["index"],
+        },
+        requires_confirm=True,
+        category="computer_use",
+    )
+    async def _ui_action(**kwargs):
+        return await ui_action(
+            index=int(kwargs["index"]),
+            action=kwargs.get("action", "press"),
+            value=kwargs.get("value"),
+        )
+
+    @registry.register(
         name="computer_use_status",
         description=(
-            "Report computer-use capability: platform support and whether Screen "
-            "Recording / Accessibility permissions are granted. Call before using "
-            "screen_capture / mouse / keyboard tools."
+            "Report computer-use capability: platform support, Screen Recording / "
+            "Accessibility permissions, display sizes/scale, frontmost app and cursor. "
+            "Call before using screen_capture / mouse / keyboard / window / ui tools. "
+            "Pass prompt=true to trigger the macOS permission prompts that add this app to "
+            "the Screen Recording / Accessibility lists in System Settings."
         ),
-        parameters={"type": "object", "properties": {}},
+        parameters={
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Trigger macOS Screen Recording + Accessibility permission prompts",
+                },
+            },
+        },
         category="computer_use",
     )
     async def _computer_use_status(**kwargs):
-        return computer_use_status()
+        return computer_use_status(prompt=bool(kwargs.get("prompt")))
+
+    # ---------------------------------------------------------------------------
+    # P2-1: MCP 连接器（服务器配置在能力中心 / ~/.config/entelechy/mcp_servers.json）
+    # ---------------------------------------------------------------------------
+
+    @registry.register(
+        name="mcp_list_tools",
+        description=(
+            "List configured MCP connector servers and their tools. Call this before "
+            "mcp_call_tool when the task needs an external service (Feishu/Notion/database/etc.)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "server": {"type": "string", "description": "Optional server name filter"},
+            },
+        },
+        category="mcp",
+    )
+    async def _mcp_list_tools(**kwargs):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        servers = await get_runtime().list_servers()
+        server = str(kwargs.get("server") or "").strip()
+        if server:
+            servers = [s for s in servers if s["name"] == server]
+        return {
+            "success": True,
+            "servers": [
+                {
+                    "name": s["name"],
+                    "transport": s["transport"],
+                    "connected": s["connected"],
+                    "tool_count": s["tool_count"],
+                }
+                for s in servers
+            ],
+            "tools": [
+                {"server": s["name"], "tool": t["name"], "description": t["description"]}
+                for s in servers
+                for t in s["tools"]
+            ],
+        }
+
+    @registry.register(
+        name="mcp_call_tool",
+        description=(
+            "Invoke a tool on a configured MCP connector server. Pass server, tool (name from "
+            "mcp_list_tools) and arguments as a JSON object."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "server": {"type": "string", "description": "MCP server name"},
+                "tool": {"type": "string", "description": "Tool name on that server"},
+                "arguments": {"type": "object", "description": "Arguments object for the MCP tool"},
+            },
+            "required": ["server", "tool"],
+        },
+        category="mcp",
+    )
+    async def _mcp_call_tool(**kwargs):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        server = str(kwargs.get("server") or "").strip()
+        tool = str(kwargs.get("tool") or "").strip()
+        arguments = kwargs.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        if not server or not tool:
+            return {"success": False, "error": "server and tool are required"}
+        try:
+            result = await get_runtime().call_tool(server, tool, arguments)
+            return {"success": True, "server": server, "tool": tool, "result": result}
+        except Exception as exc:
+            return {"success": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    # Phase 1 tool contract: explicit path fields for tools whose arguments are
+    # not covered by the historical HardHarness key list.  HardHarness consumes
+    # these fields so path safety follows the contract, not a name whitelist.
+    _path_fields = {
+        "file_read": ("path",),
+        "file_write": ("path",),
+        "file_list": ("path",),
+        "read_file": ("file_path",),
+        "process_document": ("file_path",),
+        "analyze_spreadsheet": ("file_path",),
+        "describe_image": ("file_path",),
+        "extract_archive": ("archive_path", "extract_to"),
+        "make_chart": ("data_path", "filename"),
+        "duckdb_query": ("sources",),
+        "screen_capture": ("path",),
+        "artifact_export": ("target_dir", "filename"),
+        "apply_patch": ("path",),
+    }
+    for _name, _fields in _path_fields.items():
+        try:
+            registry.get(_name).path_fields = tuple(_fields)
+        except KeyError:
+            continue
 
     registry._registering_builtins = False
     logger.info("All built-in tools registered (%d total)", len(registry.list_tools()))

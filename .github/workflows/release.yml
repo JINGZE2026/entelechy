@@ -73,20 +73,23 @@ jobs:
       # ------------------------------------------------------------------
       # Backend sidecar (PyInstaller)
       #
-      # The dependency list is the minimal set required by the API import
-      # graph — pyproject.toml alone is NOT enough (fastapi/uvicorn/bs4 are
-      # unguarded top-level imports that are not declared there).
+      # Install the project itself plus the optional runtime deps that are
+      # lazily imported by office/data/browser features so the frozen sidecar
+      # matches the capabilities of a source install.
       # ------------------------------------------------------------------
-      - name: Install backend build dependencies
+      - name: Install backend build and test dependencies
         run: |
           python -m pip install --upgrade pip wheel
+          python -m pip install -e ".[dev]"
           python -m pip install \
-            openai httpx pydantic typer rich aiofiles python-docx \
-            eval_type_backport prometheus-client structlog \
-            fastapi uvicorn python-multipart \
-            beautifulsoup4 aiohttp PyYAML toml psutil \
+            aiohttp PyYAML toml psutil \
             PyPDF2 Pillow python-pptx openpyxl \
+            numpy pandas matplotlib imageio-ffmpeg \
             pyinstaller
+
+      - name: Run backend tests
+        shell: bash
+        run: python -m pytest -q
 
       - name: Freeze backend sidecar
         shell: bash
@@ -106,6 +109,10 @@ jobs:
       - name: Type-check frontend
         working-directory: client
         run: npx tsc --noEmit
+
+      - name: Run frontend tests
+        working-directory: client
+        run: npm test
 
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -148,6 +155,8 @@ jobs:
       - name: DMG fallback (macOS)
         if: runner.os == 'macOS' && failure()
         shell: bash
+        env:
+          TAURI_TARGET: ${{ matrix.target }}
         run: ./client/packaging/package_dmg.sh
 
       - name: Upload build artifacts

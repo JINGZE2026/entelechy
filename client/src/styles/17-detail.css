@@ -1,6 +1,6 @@
 /* =========================================================================
    17 — P2 细节一致性
-   排队消息 · 离线错误态 · 窄屏与暗色边角打磨
+   排队消息 · 窄屏与暗色边角打磨
    ========================================================================= */
 
 /* ---------- A. 运行中排队消息 ---------- */
@@ -33,24 +33,7 @@ html[data-theme][data-theme] .composer__send.composer__queue:hover:not(:disabled
   background: var(--accent-soft-2); color: var(--accent);
 }
 
-/* ---------- B. 离线/错误态横幅 ---------- */
-html[data-theme][data-theme] .offline-banner {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
-  margin: 10px 16px 0; padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--error) 35%, var(--border));
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--error) 7%, var(--bg));
-  color: var(--text); box-shadow: var(--shadow-xs);
-}
-html[data-theme][data-theme] .offline-banner__ic { flex: none; display: grid; place-items: center; color: var(--error); }
-html[data-theme][data-theme] .offline-banner__text { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; }
-html[data-theme][data-theme] .offline-banner .btn {
-  flex: none; height: 28px; padding: 0 10px; border-radius: var(--radius-md);
-  border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 12.5px;
-}
-html[data-theme][data-theme] .offline-banner .btn:hover { border-color: var(--border-strong); }
-
-/* ---------- C. 窄屏打磨 ---------- */
+/* ---------- B. 窄屏打磨 ---------- */
 @media (max-width: 900px) {
   html[data-theme][data-theme] .chat__head { padding-inline: 14px; }
   html[data-theme][data-theme] .messages__inner { padding-inline: 16px; }
@@ -66,15 +49,13 @@ html[data-theme][data-theme] .offline-banner .btn:hover { border-color: var(--bo
 
 @media (max-width: 720px) {
   html[data-theme][data-theme] .composer__queued-text { max-width: 150px; }
-  html[data-theme][data-theme] .offline-banner { margin: 8px 10px 0; flex-wrap: wrap; }
   html[data-theme][data-theme] .chat__head { gap: 8px; }
   html[data-theme][data-theme] .approval-inline__actions .chip { height: 30px; }
   html[data-theme][data-theme] .composer__toolbar { flex-wrap: wrap; row-gap: 4px; }
 }
 
-/* ---------- D. 暗色边角：语义底与焦点环 ---------- */
+/* ---------- C. 暗色边角：语义底与焦点环 ---------- */
 html[data-theme="dark"] .composer__queued-item { background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
-html[data-theme="dark"] .approval-banner { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 html[data-theme="dark"] .session__pending { background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); }
 html[data-theme="dark"] .palette__empty { color: var(--text-3); }
 

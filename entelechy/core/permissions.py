@@ -45,6 +45,7 @@ class ActionType(Enum):
     CODE_EXEC = "code_exec"
     WEB_SEARCH = "web_search"
     WEB_FETCH = "web_fetch"
+    NETWORK_WRITE = "network_write"
     TOOL_CALL = "tool_call"
 
 
@@ -84,23 +85,22 @@ class PolicyFile:
         "curl * | sh", "wget * | sh", "chmod 777 /",
     ])
     auto_approve_reads: bool = True
-    max_command_timeout: int = 60
-    network_allowed: bool = False
 
     @classmethod
     def from_dict(cls, data: dict) -> PolicyFile:
+        if not isinstance(data, dict):
+            raise ValueError("policy file must contain a JSON object")
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
     @classmethod
     def from_file(cls, path: str) -> PolicyFile:
-        """Load policy from JSON file."""
+        """Load policy from JSON file; raise ValueError on malformed input."""
         try:
             with open(path) as f:
                 data = json.load(f)
-            return cls.from_dict(data)
         except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("Failed to load policy file %s: %s", path, exc)
-            return cls()
+            raise ValueError(f"cannot load policy file {path}: {exc}") from exc
+        return cls.from_dict(data)
 
     def to_dict(self) -> dict:
         return {
@@ -110,8 +110,6 @@ class PolicyFile:
             "writable_paths": self.writable_paths,
             "blocked_commands": self.blocked_commands,
             "auto_approve_reads": self.auto_approve_reads,
-            "max_command_timeout": self.max_command_timeout,
-            "network_allowed": self.network_allowed,
         }
 
 
@@ -139,6 +137,7 @@ class PermissionManager:
             {"action": ActionType.CODE_EXEC, "allowed": True, "requires_confirmation": True},
             {"action": ActionType.WEB_SEARCH, "allowed": True, "requires_confirmation": False},
             {"action": ActionType.WEB_FETCH, "allowed": True, "requires_confirmation": True},
+            {"action": ActionType.NETWORK_WRITE, "allowed": True, "requires_confirmation": True},
             {"action": ActionType.TOOL_CALL, "allowed": True, "requires_confirmation": True},
         ],
         PermissionMode.AUTO_EDIT: [
@@ -147,8 +146,9 @@ class PermissionManager:
             {"action": ActionType.FILE_DELETE, "allowed": True, "requires_confirmation": True},
             {"action": ActionType.COMMAND_EXEC, "allowed": True, "requires_confirmation": True},
             {"action": ActionType.CODE_EXEC, "allowed": True, "requires_confirmation": True},
-            {"action": ActionType.WEB_SEARCH, "allowed": True, "requires_confirmation": False},
-            {"action": ActionType.WEB_FETCH, "allowed": True, "requires_confirmation": False},
+            {"action": ActionType.WEB_SEARCH, "allowed": True, "requires_confirmation": True},
+            {"action": ActionType.WEB_FETCH, "allowed": True, "requires_confirmation": True},
+            {"action": ActionType.NETWORK_WRITE, "allowed": True, "requires_confirmation": True},
             {"action": ActionType.TOOL_CALL, "allowed": True, "requires_confirmation": False},
         ],
         PermissionMode.FULL_AUTO: [
@@ -159,6 +159,7 @@ class PermissionManager:
             {"action": ActionType.CODE_EXEC, "allowed": True, "requires_confirmation": False},
             {"action": ActionType.WEB_SEARCH, "allowed": True, "requires_confirmation": False},
             {"action": ActionType.WEB_FETCH, "allowed": True, "requires_confirmation": False},
+            {"action": ActionType.NETWORK_WRITE, "allowed": True, "requires_confirmation": False},
             {"action": ActionType.TOOL_CALL, "allowed": True, "requires_confirmation": False},
         ],
         PermissionMode.PLAN: [
@@ -169,6 +170,7 @@ class PermissionManager:
             {"action": ActionType.CODE_EXEC, "allowed": False, "requires_confirmation": False},
             {"action": ActionType.WEB_SEARCH, "allowed": True, "requires_confirmation": False},
             {"action": ActionType.WEB_FETCH, "allowed": True, "requires_confirmation": False},
+            {"action": ActionType.NETWORK_WRITE, "allowed": False, "requires_confirmation": False},
             {"action": ActionType.TOOL_CALL, "allowed": False, "requires_confirmation": False},
         ],
     }
@@ -183,6 +185,8 @@ class PermissionManager:
         self.policy = policy or PolicyFile()
         self.workspace = workspace or os.getcwd()
         self._rules: list[PermissionRule] = []
+        # 用户明确选择「本项目总是允许」的工具：跨模式切换保留，覆盖逐次确认。
+        self._allowed_tools: set[str] = set()
         self._denied_count = 0
         self._approved_count = 0
         self._audit_log: list[dict[str, Any]] = []
@@ -208,40 +212,52 @@ class PermissionManager:
             ))
 
     def _apply_policy(self) -> None:
-        """Apply policy file rules on top of mode defaults."""
-        # Deny blocked commands
-        for cmd_pattern in self.policy.blocked_commands:
-            self._rules.append(PermissionRule(
-                action=ActionType.COMMAND_EXEC,
-                pattern=cmd_pattern,
-                allowed=False,
-                requires_confirmation=False,
-                description="Blocked by policy",
-            ))
+        """Apply policy file rules with priority over mode defaults.
 
-        # Allow specific tools
-        for tool_name in self.policy.allowed_tools:
-            self._rules.append(PermissionRule(
-                action=ActionType.TOOL_CALL,
-                pattern=tool_name,
-                allowed=True,
-                requires_confirmation=False,
-                description="Allowed by policy",
-            ))
-
-        # Deny specific tools
+        Denials win over allows; policy rules are prepended so the first-match
+        evaluation in ``check()`` reaches them before the broad mode ``*`` rule.
+        """
+        policy_rules: list[PermissionRule] = []
         for tool_name in self.policy.denied_tools:
-            self._rules.append(PermissionRule(
+            policy_rules.append(PermissionRule(
                 action=ActionType.TOOL_CALL,
                 pattern=tool_name,
                 allowed=False,
                 requires_confirmation=False,
                 description="Denied by policy",
             ))
+        for cmd_pattern in self.policy.blocked_commands:
+            policy_rules.append(PermissionRule(
+                action=ActionType.COMMAND_EXEC,
+                pattern=cmd_pattern,
+                allowed=False,
+                requires_confirmation=False,
+                description="Blocked by policy",
+            ))
+        for tool_name in self.policy.allowed_tools:
+            if tool_name in self.policy.denied_tools:
+                continue
+            policy_rules.append(PermissionRule(
+                action=ActionType.TOOL_CALL,
+                pattern=tool_name,
+                allowed=True,
+                requires_confirmation=False,
+                description="Allowed by policy",
+            ))
+        self._rules = policy_rules + self._rules
 
     def add_rule(self, rule: PermissionRule) -> None:
         """Add a custom permission rule (higher priority than defaults)."""
         self._rules.insert(0, rule)  # Insert at front for priority
+
+    def allow_tool(self, tool_name: str) -> None:
+        """Mark a tool as explicitly approved for this workspace/session."""
+        name = str(tool_name or "").strip()
+        if name:
+            self._allowed_tools.add(name)
+
+    def is_tool_allowed(self, tool_name: str) -> bool:
+        return str(tool_name or "").strip() in self._allowed_tools
 
     def check(self, action: ActionType, target: str = "") -> PermissionDecision:
         """Check if an action is allowed.
@@ -276,12 +292,6 @@ class PermissionManager:
         # Evaluate rules (custom rules first, then mode defaults)
         for rule in list(self._rules):
             if rule.action == action and rule.matches(target or "*"):
-                if rule.one_shot:
-                    # Consume one-time approvals atomically before returning.
-                    try:
-                        self._rules.remove(rule)
-                    except ValueError:
-                        pass
                 if not rule.allowed:
                     self._denied_count += 1
                     decision = PermissionDecision(
@@ -311,6 +321,28 @@ class PermissionManager:
         )
         self._record_audit(action, target, decision)
         return decision
+
+    def consume_one_shot(self, action: ActionType, target: str = "") -> bool:
+        """Consume a matching one-shot allow at the final dispatch point.
+
+        ``check()`` is a pure preflight operation and must not consume the
+        rule: Runner/Executor call it several times before a tool is actually
+        dispatched.  The executor calls this method only after all checks pass,
+        immediately before invoking the tool.
+        """
+        for rule in list(self._rules):
+            if (
+                rule.one_shot
+                and rule.allowed
+                and rule.action == action
+                and rule.matches(target or "*")
+            ):
+                try:
+                    self._rules.remove(rule)
+                    return True
+                except ValueError:
+                    return False
+        return False
 
     @staticmethod
     def _audit_target(target: str) -> str:
@@ -441,17 +473,17 @@ class PermissionManager:
         }
 
     def load_policy_file(self, path: str) -> bool:
-        """Load a policy file and apply its rules."""
-        policy = PolicyFile.from_file(path)
-        if policy:
-            self.policy = policy
-            # Update mode from policy if specified
+        """Load a policy file; on any error keep the previous policy intact."""
+        try:
+            policy = PolicyFile.from_file(path)
+            mode = self.mode
             if policy.mode:
-                try:
-                    self.mode = PermissionMode(policy.mode)
-                except ValueError:
-                    pass
-            self._init_mode_rules()
-            self._apply_policy()
-            return True
-        return False
+                mode = PermissionMode(policy.mode)
+        except (ValueError, TypeError) as exc:
+            logger.warning("Failed to load policy file %s: %s", path, exc)
+            return False
+        self.policy = policy
+        self.mode = mode
+        self._init_mode_rules()
+        self._apply_policy()
+        return True

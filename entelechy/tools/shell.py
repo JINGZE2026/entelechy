@@ -218,7 +218,6 @@ async def shell_execute(
     workspace_root = Path(ctx_workspace).expanduser().resolve() if ctx_workspace else _workspace_root()
 
     from entelechy.core.sandbox_backend import wrap_command
-    from entelechy.core.seatbelt import is_high_risk_command
 
     force_unavailable = bool(ctx.get("force_sandbox_unavailable"))
     allow_network = bool(ctx.get("allow_network", False))
@@ -228,26 +227,25 @@ async def shell_execute(
     )
     sandbox_info = {"network": "allow" if allow_network else "deny", **isolation_info}
     if wrap_argv is None:
-        if is_high_risk_command(command):
-            return {
-                "success": False,
-                "exit_code": -1,
-                "stdout": "",
-                "stderr": (
-                    f"Sandbox unavailable ({sandbox_info.get('reason') or 'no backend'}); high-risk command "
-                    "blocked (fail-closed)"
-                ),
-                "timed_out": False,
-                "execution_time": 0,
-                "risk": risk,
-                "error_code": "sandbox_unavailable",
-                "sandbox": sandbox_info,
-                "isolation": sandbox_info,
-                "isolation_integrity": sandbox_info.get("integrity", "none"),
-            }
-        sandbox_info.update({
-            "backend": "restricted_subprocess", "degraded": True, "integrity": "partial",
-        })
+        # A shell command is arbitrary code; a restricted environment / cwd
+        # alone is not an isolation boundary.  Fail closed for every command
+        # when no OS sandbox backend is available (matches the DSH contract).
+        return {
+            "success": False,
+            "exit_code": -1,
+            "stdout": "",
+            "stderr": (
+                f"Sandbox unavailable ({sandbox_info.get('reason') or 'no backend'}); "
+                "command blocked (fail-closed)"
+            ),
+            "timed_out": False,
+            "execution_time": 0,
+            "risk": risk,
+            "error_code": "sandbox_unavailable",
+            "sandbox": sandbox_info,
+            "isolation": sandbox_info,
+            "isolation_integrity": sandbox_info.get("integrity", "none"),
+        }
 
     try:
         exec_env = _restricted_environment(env, workspace_root=workspace_root)
@@ -273,18 +271,55 @@ async def shell_execute(
             )
 
         timed_out = False
+        cancelled = False
+        cancel_event = ctx.get("cancel_event")
+        communicate_task = asyncio.create_task(proc.communicate())
+        cancel_task = (
+            asyncio.create_task(cancel_event.wait())
+            if cancel_event is not None and hasattr(cancel_event, "wait")
+            else None
+        )
+        wait_set = {communicate_task}
+        if cancel_task is not None:
+            wait_set.add(cancel_task)
+        done, _ = await asyncio.wait(
+            wait_set, timeout=actual_timeout, return_when=asyncio.FIRST_COMPLETED
+        )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=actual_timeout
-            )
-        except asyncio.TimeoutError:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                proc.kill()
-            await proc.wait()
-            stdout, stderr = b"", b"Command timed out"
-            timed_out = True
+            if cancel_task is not None and cancel_task in done:
+                cancelled = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                await proc.wait()
+                stdout, stderr = b"", b"Command cancelled"
+            elif communicate_task in done:
+                stdout, stderr = communicate_task.result()
+            else:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                await proc.wait()
+                stdout, stderr = b"", b"Command timed out"
+        finally:
+            for task in (communicate_task, cancel_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            if cancel_task is not None and not cancel_task.done():
+                try:
+                    await cancel_task
+                except asyncio.CancelledError:
+                    pass
+            if not communicate_task.done():
+                try:
+                    await communicate_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
 
         from entelechy.security.redaction import redact_text
 
@@ -301,11 +336,12 @@ async def shell_execute(
         elapsed = time.time() - start_time
 
         return {
-            "success": exit_code == 0 and not timed_out,
+            "success": exit_code == 0 and not timed_out and not cancelled,
             "exit_code": exit_code,
             "stdout": stdout_str,
             "stderr": stderr_str,
             "timed_out": timed_out,
+            "cancelled": cancelled,
             "execution_time": round(elapsed, 3),
             "risk": risk,
             "sandbox": sandbox_info,

@@ -7,7 +7,10 @@
 .env
 secrets/
 uploads/
+extracted_*/
+.entelechy/
 .preview/
+.trae/
 .workbuddy/
 .zcode/
 .venv/

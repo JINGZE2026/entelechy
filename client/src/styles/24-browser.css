@@ -1,0 +1,220 @@
+/* =========================================================================
+   24 — 工作区内置浏览器标签（对标 Trae / 豆包工作）
+   顶部 44px 浏览器工具条（后退 / 前进 / 刷新 / 圆角地址胶囊 / 在系统浏览器打开）+
+   铺满的原生 webview 画布 + 加载进度线 + 非桌面端居中空态。
+   最后加载；不使用强制优先级；主题沿用 21 层的 --pv-* 令牌。
+   ========================================================================= */
+
+/* ---------- A. 标签内容区：纯全高 flex 列，无内边距 ---------- */
+html[data-theme][data-theme] .ws-tabbody--browser {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+/* 工作区切到非网页标签时保留组件挂载（历史不丢），但让出布局与原生层。 */
+html[data-theme][data-theme] .ws-tabbody--browser.is-inactive { display: none; }
+
+/* ---------- B. 根容器 ---------- */
+html[data-theme][data-theme] .ws-browser {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  position: relative;
+}
+
+/* ---------- C. 浏览器工具条（44px） ---------- */
+html[data-theme][data-theme] .ws-browser__chrome {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--pv-card);
+  border-bottom: 1px solid var(--pv-line);
+  position: relative;
+  z-index: 2;
+}
+html[data-theme][data-theme] .ws-browser__btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pv-2);
+  cursor: pointer;
+}
+html[data-theme][data-theme] .ws-browser__btn:hover:not(:disabled) {
+  background: var(--pv-hover);
+  color: var(--pv-ink);
+}
+html[data-theme][data-theme] .ws-browser__btn:disabled {
+  opacity: .38;
+  cursor: default;
+}
+html[data-theme][data-theme] .ws-browser__btn svg { width: 16px; height: 16px; }
+html[data-theme][data-theme] .ws-browser__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* 刷新按钮在加载时旋转（图标自转，不改变按钮尺寸）。 */
+html[data-theme][data-theme] .ws-browser__reload.is-loading svg {
+  animation: ws-browser-spin .8s linear infinite;
+}
+@keyframes ws-browser-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 圆角地址胶囊 */
+html[data-theme][data-theme] .ws-browser__pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  margin: 0 6px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--pv-sidebar);
+  color: var(--pv-3);
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .ws-browser__pill:hover { background: var(--pv-line); }
+html[data-theme][data-theme] .ws-browser__pill:focus-within {
+  background: var(--pv-card);
+  border-color: var(--pv-line-2);
+  box-shadow: 0 0 0 3px var(--pv-hover);
+}
+html[data-theme][data-theme] .ws-browser__pill-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--pv-3);
+}
+html[data-theme][data-theme] .ws-browser__pill-ic svg { width: 14px; height: 14px; }
+html[data-theme][data-theme] .ws-browser__url {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--pv-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 30px;
+}
+html[data-theme][data-theme] .ws-browser__url::placeholder { color: var(--pv-3); }
+
+/* 加载中的不确定进度线（位于工具条下沿） */
+html[data-theme][data-theme] .ws-browser__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--pv-line);
+}
+html[data-theme][data-theme] .ws-browser__progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: ws-browser-progress 1.05s var(--ease) infinite;
+}
+@keyframes ws-browser-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(320%); }
+}
+
+/* ---------- D. 画布：原生 webview 覆盖整块区域 ---------- */
+html[data-theme][data-theme] .ws-browser__canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+
+/* ---------- E. 非桌面端空态 ---------- */
+html[data-theme][data-theme] .ws-browser__empty {
+  max-width: 380px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--pv-3);
+}
+html[data-theme][data-theme] .ws-browser__empty-ic {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  border: 1px solid var(--pv-line);
+  background: var(--pv-sidebar);
+  color: var(--pv-2);
+}
+html[data-theme][data-theme] .ws-browser__empty-ic svg { width: 24px; height: 24px; }
+html[data-theme][data-theme] .ws-browser__empty-title {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--pv-ink);
+  line-height: 1.4;
+}
+html[data-theme][data-theme] .ws-browser__empty-sub {
+  margin: 0;
+  max-width: 300px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--pv-3);
+  word-break: break-all;
+}
+html[data-theme][data-theme] .ws-browser__empty-btn {
+  margin-top: 4px;
+  height: 34px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--pv-line-2);
+  background: var(--pv-card);
+  color: var(--pv-ink);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+html[data-theme][data-theme] .ws-browser__empty-btn:hover { background: var(--pv-hover); }
+html[data-theme][data-theme] .ws-browser__empty-btn svg { width: 14px; height: 14px; }
+
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .ws-browser__chrome { padding: 0 6px; gap: 0; }
+  html[data-theme][data-theme] .ws-browser__pill { margin: 0 4px; padding: 0 10px; }
+}

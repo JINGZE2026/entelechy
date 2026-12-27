@@ -79,6 +79,32 @@ def test_kernel_services_validation_rejects_broken_components(tmp_path):
         build_kernel_services(store=object(), gateway=FakeGateway(), executor=FakeExecutor())
 
 
+def test_kernel_services_policy_resolver_port(tmp_path):
+    class FakePolicy:
+        def resolve(self, tool_name, arguments, context=None, permission_manager=None):
+            return {"allowed": True}
+
+    store = RunStore(tmp_path / "runs.db")
+    policy = FakePolicy()
+    services = build_kernel_services(
+        store=store, gateway=FakeGateway(), executor=FakeExecutor(),
+        policy_resolver=policy,
+    )
+    assert services.validate() == []
+    assert services.policy_resolver is policy
+
+    executor = FakeExecutor()
+    executor.policy_resolver = policy
+    inferred = build_kernel_services(store=store, gateway=FakeGateway(), executor=executor)
+    assert inferred.policy_resolver is policy
+
+    bad = KernelServices(
+        gateway=FakeGateway(), executor=FakeExecutor(), store=store,
+        policy_resolver=object(),
+    )
+    assert any("policy_resolver" in issue for issue in bad.validate())
+
+
 @pytest.mark.asyncio
 async def test_create_runner_and_loop_run_through_kernel(tmp_path):
     store = RunStore(tmp_path / "runs.db")

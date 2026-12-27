@@ -6,11 +6,19 @@ the invocation's parameter/workspace/policy fingerprint in RunStore.
 """
 from __future__ import annotations
 
+import os
+import time
 from typing import Any
 
 from entelechy.core.run_store import RunStore
 
 LOCAL_CLIENT_KINDS = {"local", "local-ui", "desktop", "cli", "ide-local"}
+# Pending approvals must not wait forever: a run left in waiting_approval
+# should fail closed after this TTL unless the caller supplies an explicit
+# expires_at.  Override for deployments with longer human review windows.
+DEFAULT_APPROVAL_TTL_SECONDS = float(
+    os.environ.get("ENTELECHY_APPROVAL_TTL_SECONDS", "1800")
+)
 
 
 class ApprovalAuthorizationError(Exception):
@@ -32,9 +40,13 @@ class ApprovalService:
         policy_revision: int | None = None,
         scope: str = "once",
         expires_at: float | None = None,
+        ttl_seconds: float | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
         """Create (or return existing) pending approval and pause the run."""
+        if expires_at is None:
+            ttl = DEFAULT_APPROVAL_TTL_SECONDS if ttl_seconds is None else float(ttl_seconds)
+            expires_at = time.time() + max(1.0, ttl)
         return self.store.request_approval(
             run_id,
             invocation_id,

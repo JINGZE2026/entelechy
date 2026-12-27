@@ -489,7 +489,7 @@ class ToolConfig(BaseModel):
         ],
         description="Tools requiring explicit user confirmation",
     )
-    default_profile: Literal["core", "office", "coding", "web", "admin", "all"] = Field(
+    default_profile: Literal["core", "office", "coding", "web", "computer", "admin", "all"] = Field(
         default="core",
         description="Default tool profile exposed to the model (core keeps schema compact)",
     )

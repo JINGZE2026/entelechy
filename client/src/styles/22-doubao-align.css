@@ -1,0 +1,188 @@
+/* =========================================================================
+   22 — 对标真实豆包工作（细节收口）
+   标签工作区隐藏聊天头 · 执行计划/质量自检扁平行 · 圆形回到最新按钮 ·
+   右对齐用户气泡 · 可展开耗时行 · 标签栏描边与悬停关闭 · 墨色圆形麦克风 ·
+   隐藏滚动条 · 侧栏点击不残留焦点高亮。
+   最后加载；不使用强制优先级；主题沿用 21 层的 --pv-* 变量。
+   ========================================================================= */
+
+/* ---------- 0. 壳层：标签栏可见时不再叠一层聊天头 ---------- */
+html[data-theme][data-theme] .main.has-wstabs .chat__head { display: none; }
+
+/* ---------- A. 消息区：隐藏滚动条（仍可滚动） ---------- */
+html[data-theme][data-theme] .messages {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html[data-theme][data-theme] .messages::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+/* ---------- B. 回到最新：右下方圆形图标按钮 ---------- */
+html[data-theme][data-theme] .scrollbtn {
+  position: absolute; left: auto; right: 26px; bottom: 16px; z-index: 20;
+  width: 36px; height: 36px; padding: 0; gap: 0; border-radius: 50%;
+  display: grid; place-items: center; transform: none;
+  background: var(--pv-card); color: var(--pv-ink);
+  border: 1px solid var(--pv-line-2);
+  box-shadow: 0 6px 18px -8px rgba(16, 24, 40, .28), var(--pv-shadow-card);
+  font-size: 0; line-height: 0;
+  animation: none;
+}
+html[data-theme][data-theme] .scrollbtn:hover {
+  background: var(--pv-card); color: var(--pv-ink);
+  border-color: var(--pv-line-2); transform: none;
+  box-shadow: 0 8px 22px -8px rgba(16, 24, 40, .34), var(--pv-shadow-card);
+}
+html[data-theme][data-theme] .scrollbtn svg { width: 17px; height: 17px; }
+
+/* ---------- C. 用户气泡：右对齐浅灰圆角 ---------- */
+html[data-theme][data-theme] .msg--user {
+  display: flex; flex-direction: row; justify-content: flex-end;
+}
+html[data-theme][data-theme] .msg--user .msg__body {
+  display: flex; flex-direction: column; align-items: flex-end;
+  max-width: 86%; margin-left: 0;
+}
+html[data-theme][data-theme] .msg--user .bubble {
+  max-width: 100%; padding: 10px 16px; border-radius: 14px;
+  background: var(--pv-bubble); color: var(--pv-text);
+  font-size: 15px; line-height: 1.6; border: 0; box-shadow: none;
+}
+html[data-theme][data-theme] .msg--user .msg__time { display: none; }
+
+/* ---------- D. 耗时行：安静按钮 + 可展开一行明细 ---------- */
+html[data-theme][data-theme] .msg__elapsed {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  margin: 0; padding: 0 0 12px;
+  font-size: 12.8px; line-height: 1.4; color: var(--pv-3);
+  border-bottom: 1px dashed var(--pv-line-2);
+}
+html[data-theme][data-theme] .msg__elapsed::after { display: none; }
+html[data-theme][data-theme] .msg__elapsed-btn {
+  display: inline-flex; align-items: center; gap: 3px; height: 24px;
+  margin-left: -6px; padding: 0 6px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--pv-3);
+  font-family: inherit; font-size: 12.8px; line-height: 1.4; cursor: pointer;
+}
+html[data-theme][data-theme] .msg__elapsed-btn:hover { background: var(--pv-hover); color: var(--pv-ink); }
+html[data-theme][data-theme] .msg__elapsed-btn svg { flex: none; color: var(--pv-3); }
+html[data-theme][data-theme] .msg__elapsed-btn:hover svg { color: var(--pv-ink); }
+html[data-theme][data-theme] .msg__elapsed-detail { font-size: 12px; color: var(--pv-3); }
+
+/* ---------- E. 执行计划 / 质量自检：折叠态为单行安静行 ---------- */
+html[data-theme][data-theme] .plan-card,
+html[data-theme][data-theme] .quality-card {
+  margin: 2px 0 0; border: 0; border-radius: 8px;
+  background: transparent; box-shadow: none; overflow: visible;
+}
+html[data-theme][data-theme] .plan-card--live,
+html[data-theme][data-theme] .quality-card--ok,
+html[data-theme][data-theme] .quality-card--warn { border: 0; }
+html[data-theme][data-theme] .plan-card__head,
+html[data-theme][data-theme] .quality-card__head {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
+  padding: 4px 8px 4px 2px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--pv-3); box-shadow: none; cursor: pointer;
+}
+html[data-theme][data-theme] .plan-card__head:hover,
+html[data-theme][data-theme] .quality-card__head:hover { background: var(--pv-hover); color: var(--pv-ink); }
+html[data-theme][data-theme] .plan-card__ic,
+html[data-theme][data-theme] .quality-card__ic,
+html[data-theme][data-theme] .quality-card--warn .quality-card__ic {
+  width: 22px; height: 22px; border-radius: 6px; flex: none; display: grid; place-items: center;
+  background: transparent; color: var(--pv-3);
+}
+html[data-theme][data-theme] .plan-card__head:hover .plan-card__ic,
+html[data-theme][data-theme] .quality-card__head:hover .quality-card__ic { color: var(--pv-ink); }
+html[data-theme][data-theme] .plan-card__title,
+html[data-theme][data-theme] .quality-card__title {
+  min-width: 0; flex: 1 1 auto; display: flex; flex-direction: row; align-items: baseline;
+  justify-content: flex-start; gap: 8px; overflow: hidden;
+}
+html[data-theme][data-theme] .plan-card__title b,
+html[data-theme][data-theme] .quality-card__title b {
+  font-size: 13.5px; font-weight: 500; color: var(--pv-2); white-space: nowrap;
+}
+html[data-theme][data-theme] .plan-card--live .plan-card__title b,
+html[data-theme][data-theme] .quality-card--warn .quality-card__title b { color: var(--pv-ink); }
+html[data-theme][data-theme] .plan-card__meta,
+html[data-theme][data-theme] .quality-card__meta {
+  font-size: 12.5px; color: var(--pv-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+html[data-theme][data-theme] .plan-card__chev,
+html[data-theme][data-theme] .quality-card__chev { color: var(--pv-3); flex: none; }
+html[data-theme][data-theme] .plan-card__spin {
+  border-color: var(--pv-line-2); border-top-color: var(--pv-2);
+}
+html[data-theme][data-theme] .plan-card__body,
+html[data-theme][data-theme] .quality-card__body {
+  margin: 4px 0 2px 30px; padding: 10px 12px 12px;
+  border: 1px solid var(--pv-line); border-radius: 12px; background: var(--pv-sidebar); gap: 10px;
+}
+
+/* ---------- F. 标签栏：激活标签描边，关闭 × 仅激活/悬停可见 ---------- */
+html[data-theme][data-theme] .ws-tab { border: 1px solid transparent; }
+html[data-theme][data-theme] .ws-tab.is-active {
+  background: var(--pv-card); color: var(--pv-ink); font-weight: 550;
+  border: 1px solid var(--border); box-shadow: var(--pv-shadow-card);
+}
+html[data-theme][data-theme] .ws-tab__close { opacity: 0; pointer-events: none; }
+html[data-theme][data-theme] .ws-tab:hover .ws-tab__close,
+html[data-theme][data-theme] .ws-tab:focus-within .ws-tab__close,
+html[data-theme][data-theme] .ws-tab.is-active .ws-tab__close,
+html[data-theme][data-theme] .ws-tab__close:focus-visible { opacity: 1; pointer-events: auto; }
+
+/* ---------- G. Composer 麦克风：墨色圆形实心按钮 ---------- */
+/* 麦克风在明暗主题下都保持「深色实心圆 + 浅色图标」（与豆包一致）。 */
+html[data-theme="light"] {
+  --pv-mic-bg: #111827;
+  --pv-mic-bg-hover: #1f2937;
+  --pv-mic-text: #ffffff;
+}
+html[data-theme="dark"] {
+  --pv-mic-bg: #2c323d;
+  --pv-mic-bg-hover: #373e4b;
+  --pv-mic-text: #f3f4f6;
+}
+html[data-theme][data-theme] .composer__mic {
+  width: 34px; height: 34px; margin-left: 4px; padding: 0; border-radius: 50%;
+  background: var(--pv-mic-bg); color: var(--pv-mic-text); border: 0;
+  box-shadow: 0 4px 12px -6px rgba(17, 24, 39, .45);
+}
+html[data-theme][data-theme] .composer__mic:hover:not(:disabled) {
+  background: var(--pv-mic-bg-hover); color: var(--pv-mic-text);
+}
+html[data-theme][data-theme] .composer__mic:disabled {
+  background: var(--pv-mic-bg); color: var(--pv-mic-text); opacity: .45; cursor: default;
+}
+html[data-theme][data-theme] .composer__mic svg { width: 17px; height: 17px; }
+html[data-theme][data-theme] .composer__mic.recording {
+  background: var(--red); color: #ffffff;
+}
+html[data-theme][data-theme] .composer__mic.analysing {
+  background: var(--accent-soft); color: var(--accent);
+}
+
+/* ---------- H. 侧栏：鼠标点击不残留焦点高亮 ---------- */
+html[data-theme][data-theme] .sidebar__nav-btn:focus:not(:focus-visible) {
+  background: transparent; color: var(--pv-text); outline: 2px solid transparent; outline-offset: 0; box-shadow: none;
+}
+html[data-theme][data-theme] .sidebar__nav-btn.is-active:focus:not(:focus-visible) {
+  background: var(--pv-card); color: var(--pv-ink); box-shadow: var(--pv-shadow-card);
+}
+html[data-theme][data-theme] .sidebar__nav-btn--primary:focus:not(:focus-visible) {
+  background: transparent; color: var(--pv-ink); box-shadow: none;
+}
+html[data-theme][data-theme] .sidebar__nav-btn--primary.is-active:focus:not(:focus-visible) {
+  background: transparent; color: var(--pv-ink); box-shadow: none;
+}
+
+@media (max-width: 900px) {
+  html[data-theme][data-theme] .scrollbtn { right: 16px; bottom: 12px; }
+}
+
+/* ---------- macOS 红绿灯避让：侧栏 / 收起后的图标栏顶部为窗口按钮留出安全间距 ---------- */
+html[data-theme][data-theme] .sidebar { padding-top: 48px; }
+html[data-theme][data-theme] .rail { padding-top: 48px; }
+
+/* 收起侧栏时 rail 自带展开按钮；隐藏与 macOS 红绿灯重叠的浮动 windowbar 按钮 */
+html[data-theme][data-theme] .windowbar { display: none; }

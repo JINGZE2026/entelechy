@@ -50,30 +50,54 @@ def _truncate_text(text: str, budget_tokens: int) -> str:
     return text[:head_chars] + marker + text[chars - tail_chars:]
 
 
+def _shrink_value(value: Any, cap_tokens: int, *, depth: int = 0) -> Any:
+    """Recursively shrink nested containers while keeping valid JSON values."""
+    if depth > 8:
+        return _truncate_text(str(value), max(20, cap_tokens))
+    if isinstance(value, str):
+        return _truncate_text(value, cap_tokens)
+    if isinstance(value, list):
+        max_items = 20
+        items = value[:max_items]
+        child_cap = max(20, cap_tokens // max(1, len(items)))
+        shrunk = [_shrink_value(item, child_cap, depth=depth + 1) for item in items]
+        if len(value) > max_items:
+            shrunk.append(f"…[省略其余 {len(value) - max_items} 项]")
+        return shrunk
+    if isinstance(value, dict):
+        total = max(1, len(value))
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if key in _PRESERVE_KEYS:
+                # Preserve key presence, but still bound huge nested payloads.
+                out[key] = _shrink_value(item, max(cap_tokens, 200), depth=depth + 1)
+            else:
+                out[key] = _shrink_value(item, max(20, cap_tokens // total), depth=depth + 1)
+        return out
+    return value
+
+
 def _shrink_dict(data: dict[str, Any], budget: int) -> dict[str, Any]:
-    """保留关键键，仅截断大文本字段；最多三轮逐步收紧直到进入预算。"""
-    out = dict(data)
-    for _ in range(3):
-        large_fields = [
-            k for k, v in out.items()
-            if k not in _PRESERVE_KEYS
-            and isinstance(v, str)
-            and LLMAdapter.estimate_tokens(v) > _FIELD_MIN_TOKENS
-        ]
-        if not large_fields:
-            break
-        fixed_tokens = LLMAdapter.estimate_tokens(json.dumps(
-            {k: v for k, v in out.items() if k not in large_fields},
-            ensure_ascii=False, default=str,
-        ))
-        per_field = max(200, (budget - fixed_tokens) // len(large_fields))
-        for key in large_fields:
-            out[key] = _truncate_text(out[key], per_field)
-        out["_truncated"] = True
-        serialized = json.dumps(out, ensure_ascii=False, default=str)
-        if LLMAdapter.estimate_tokens(serialized) <= budget:
-            break
+    shrunk = _shrink_value(data, budget)
+    out = dict(shrunk) if isinstance(shrunk, dict) else {"value": shrunk}
+    out["_truncated"] = True
     return out
+
+
+def _valid_json_fallback(text: str, budget: int) -> str:
+    """Return a valid JSON object whose estimated token count fits budget."""
+    preview = _truncate_text(text, max(1, budget // 2))
+    for _ in range(16):
+        candidate = json.dumps({"_truncated": True, "preview": preview}, ensure_ascii=False)
+        if LLMAdapter.estimate_tokens(candidate) <= budget:
+            return candidate
+        if not preview:
+            break
+        preview = preview[: max(0, len(preview) // 2)]
+    empty = '{"_truncated":true}'
+    if LLMAdapter.estimate_tokens(empty) <= budget:
+        return empty
+    return "{}"
 
 
 def budget_tool_result(result: Any, budget: int | None) -> str | None:
@@ -98,6 +122,6 @@ def budget_tool_result(result: Any, budget: int | None) -> str | None:
         serialized = json.dumps(shrunk, ensure_ascii=False, default=str)
         if LLMAdapter.estimate_tokens(serialized) <= budget:
             return serialized
-        # 兜底：字段太多仍超预算时，对序列化文本整体做头尾截断。
-        return _truncate_text(serialized, budget)
+        # Still over budget: keep the payload valid JSON instead of slicing it.
+        return _valid_json_fallback(serialized, budget)
     return _truncate_text(text, budget)

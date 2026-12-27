@@ -34,11 +34,9 @@ function lineClass(line: string): string {
 export default function ChangesTab({
   toast,
   onQuoteToChat,
-  onOpenView,
 }: {
   toast: (msg: string, kind?: "ok" | "err" | "info") => void;
   onQuoteToChat?: (text: string) => void;
-  onOpenView?: (view: "files" | "code") => void;
 }) {
   const [sessions, setSessions] = useState<CodeSession[]>([]);
   const [sessionId, setSessionId] = useState("");
@@ -174,8 +172,7 @@ export default function ChangesTab({
         <div className="wbp-state">
           <span className="wb-empty__ic"><Icon name="code" size={20} /></span>
           <strong>暂无代码会话变更</strong>
-          <p>在代码工作台创建会话后，文件 diff 与审阅意见会显示在这里，并可直接引用回对话。</p>
-          {onOpenView && <button type="button" className="btn" onClick={() => onOpenView("code")}>打开代码工作台</button>}
+          <p>创建代码任务后，文件 diff 与审阅意见会显示在这里，并可直接引用回对话。</p>
         </div>
       )}
       {!loading && !error && sessions.length > 0 && diff && (

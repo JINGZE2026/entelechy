@@ -47,6 +47,10 @@ NETWORK_TOOLS = {
     "web_search",
     "browser_navigate",
     "browser_open",
+    "browser_click",
+    "browser_fill",
+    "browser_interact",
+    "browser_extract",
     "web_interact",
     "web_form_submit",
 }
@@ -68,6 +72,9 @@ PATH_ARGUMENT_KEYS = {
     "extract_to",
     "cwd",
     "input_path",
+    "filename",
+    "data_path",
+    "sources",
 }
 
 SENSITIVE_SUBSTRINGS = (
@@ -155,15 +162,22 @@ class HardHarness:
         return HardHarnessDecision(True, code, reason, requires_confirmation=True)
 
     @staticmethod
-    def _collect_paths(arguments: dict[str, Any]) -> list[str]:
+    def _collect_paths(arguments: dict[str, Any], spec: Any = None) -> list[str]:
         paths: list[str] = []
+        keys = set(PATH_ARGUMENT_KEYS)
+        if spec is not None:
+            keys.update(str(key) for key in (getattr(spec, "path_fields", ()) or ()))
         for key, value in (arguments or {}).items():
-            if key not in PATH_ARGUMENT_KEYS and key not in {"paths", "files", "file_paths"}:
+            if key not in keys and key not in {"paths", "files", "file_paths"}:
                 continue
             if isinstance(value, str) and value.strip():
                 paths.append(value)
             elif isinstance(value, (list, tuple)):
                 paths.extend(str(item) for item in value if isinstance(item, str) and item.strip())
+            elif isinstance(value, dict):
+                paths.extend(
+                    str(item) for item in value.values() if isinstance(item, str) and item.strip()
+                )
         return paths
 
     @staticmethod
@@ -182,10 +196,6 @@ class HardHarness:
     @staticmethod
     def _inside_workspace_or_temp(path: Path, workspace: Path | None) -> bool:
         candidates = [Path(tempfile.gettempdir()).resolve()]
-        try:
-            candidates.append(Path(tempfile.gettempdir()).resolve().parent)
-        except OSError:
-            pass
         try:
             resolved = path.resolve()
         except OSError:
@@ -249,7 +259,7 @@ class HardHarness:
         if tool_name in NETWORK_TOOLS:
             from entelechy.security.network_policy import validate_arguments
 
-            net_decision = validate_arguments(args, workspace=workspace)
+            net_decision = validate_arguments(args, resolve_dns=True, workspace=workspace)
             if not net_decision.allowed:
                 return self._deny(
                     "ssrf_blocked",
@@ -260,10 +270,12 @@ class HardHarness:
         ws_path = Path(workspace).expanduser() if workspace else None
         is_workspace_write = scope == "workspace_write" or (
             not getattr(spec, "read_only", False) and tool_name in {"file_write", "extract_archive"}
+        ) or (
+            tool_name == "screen_capture" and bool(str(args.get("path") or "").strip())
         )
         from entelechy.core.path_guard import check_path
 
-        for raw_path in self._collect_paths(args):
+        for raw_path in self._collect_paths(args, spec):
             path_decision = check_path(raw_path, workspace=ws_path, write=is_workspace_write)
             if not path_decision.allowed:
                 return self._deny(path_decision.code, path_decision.reason)

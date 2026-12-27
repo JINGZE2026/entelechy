@@ -344,6 +344,22 @@ class ExplicitMemoryStore:
                 conn.close()
         return self.get(memory_id, include_deleted=True)  # type: ignore[return-value]
 
+    def purge(self, memory_id: str) -> bool:
+        """Irreversibly remove an explicit memory and all of its versions."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                versions = conn.execute(
+                    "DELETE FROM explicit_memory_versions WHERE memory_id = ?", (memory_id,)
+                ).rowcount
+                rows = conn.execute(
+                    "DELETE FROM explicit_memories WHERE id = ?", (memory_id,)
+                ).rowcount
+                conn.commit()
+                return bool(rows or versions)
+            finally:
+                conn.close()
+
     def versions(self, memory_id: str) -> list[dict[str, Any]]:
         conn = self._connect()
         try:

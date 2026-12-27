@@ -75,9 +75,11 @@ def test_p1_naming_and_navigation_are_unified():
     assert '"sidebar.nav2.automations": "定时任务"' in strings
     assert '"sidebar.nav2.capabilities": "能力中心"' in strings
     assert '"sidebar.nav2.library": "记忆中心"' in strings
-    assert 'onView("tasks")' in sidebar
-    assert 'onView("trace")' in sidebar and 'tr("sidebar.more.trace")' in sidebar
-    assert 'tr("sidebar.user.name")' in sidebar and "已登录" not in sidebar
+    # Workbench (tasks) and trace inspection were intentionally removed from the sidebar.
+    assert 'onView("tasks")' not in sidebar
+    assert 'onView("trace")' not in sidebar and 'tr("sidebar.more.trace")' not in sidebar
+    assert 'onView("automations")' in sidebar and 'onView("skills")' in sidebar
+    assert 'tr("sidebar.account.signIn")' in sidebar and "已登录" not in sidebar
 
 
 def test_p1_capability_cards_are_accessible_and_detail_is_complete():
@@ -125,7 +127,7 @@ def test_p1_permission_risk_and_sandbox_status():
 def test_p1_workbench_autopens_and_sessions_manageable():
     app = _read(SRC / "App.tsx")
     sidebar = _read(SRC / "components" / "Sidebar.tsx")
-    assert "autoOpenedRef" in app and "openInspector();" in app
+    assert "useWorkspaceTabs({" in app and "openWorkspace" in app
     assert '"entelechy_pinned_sessions_v1"' in sidebar
     assert '"entelechy_archived_sessions_v1"' in sidebar
     assert 'tr("sidebar.session.pin")' in sidebar and 'tr("sidebar.session.archive")' in sidebar
@@ -173,9 +175,7 @@ def test_p2_panels_have_no_hardcoded_chinese_copy():
     panels = [
         SRC / "components" / "AutomationsPanel.tsx",
         SRC / "components" / "SkillsPanel.tsx",
-        SRC / "components" / "CodePanel.tsx",
         SRC / "components" / "GatewayPanel.tsx",
-        SRC / "components" / "code" / "CodeDetailPane.tsx",
         SRC / "components" / "gateway" / "GatewayInbox.tsx",
         SRC / "components" / "gateway" / "GatewayLogs.tsx",
         SRC / "components" / "gateway" / "GatewayNav.tsx",

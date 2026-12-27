@@ -6,6 +6,7 @@ name: CI/CD Pipeline
 on:
   push:
     branches: [main, master, develop]
+    tags: ['v*']
   pull_request:
     branches: [main, master, develop]
 
@@ -34,6 +35,12 @@ jobs:
 
       - name: Check version parity
         run: python scripts/bump_version.py --check
+
+      - name: Architecture debt ratchet
+        run: python scripts/architecture_guard.py
+
+      - name: Test quality composition ratchet
+        run: python scripts/test_quality_audit.py --check
 
       - name: Ruff blocking gate (syntax + undefined names)
         run: |
@@ -149,7 +156,11 @@ jobs:
     name: Build Package
     needs: [test, agent-eval, client]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/master' ||
+       startsWith(github.ref, 'refs/tags/v'))
 
     steps:
       - name: Checkout code

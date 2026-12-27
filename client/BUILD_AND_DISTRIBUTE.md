@@ -58,16 +58,15 @@ registry = "sparse+https://rsproxy.cn/index/"
 python3 -m venv .build-venv
 source .build-venv/bin/activate
 pip install -U pip wheel
-pip install openai httpx pydantic typer rich aiofiles python-docx eval_type_backport \
-            prometheus-client structlog fastapi uvicorn python-multipart \
-            beautifulsoup4 aiohttp PyYAML toml psutil \
-            PyPDF2 Pillow python-pptx openpyxl \
-            pyinstaller
+pip install -e ".[dev]"
+pip install aiohttp PyYAML toml psutil PyPDF2 Pillow python-pptx openpyxl \
+            numpy pandas matplotlib imageio-ffmpeg pyinstaller
 ```
 
-> **为什么要单独列依赖？** `pyproject.toml` 里没有声明 `fastapi/uvicorn/bs4` 等，
-> 但它们是 API 服务与 `entelechy.tools.browser` 的**无保护顶层导入**，缺失会导致
-> sidecar 启动即崩溃。上面这份列表是按实际导入图核对出来的最小可运行集。
+> **为什么还需要额外依赖？** `pyproject.toml` 已声明 API 主依赖，但部分运行时
+> 能力（表格/图表、视频编码等）是懒加载的可选依赖，PyInstaller 只会打包构建环境
+> 中实际存在的模块。发布工作流 `.github/workflows/release.yml` 使用同一份列表，
+> 本地与 CI 保持一致即可。
 
 ---
 
@@ -83,11 +82,12 @@ CLEAN=1 PYTHON=.build-venv/bin/python ./client/packaging/build_backend.sh
 
 脚本做四件事：
 
-1. 用 `client/packaging/entelechy-backend.spec` 调 PyInstaller 打成单文件；
-2. 读取 `rustc -vV` 的 host triple，把产物重命名为
-   `entelechy-backend-<target-triple>`（Tauri sidecar 的**强制命名规范**）；
-3. macOS 上做 ad-hoc 签名，避免 Gatekeeper 直接杀掉子进程；
-4. 起进程打一次 `/health` 冒烟测试，成功才输出 `SIDECAR_BUILD_OK`。
+1. 用 `client/packaging/entelechy-backend.spec` 调 PyInstaller 打成 onedir 目录；
+2. 把整个目录复制到 `client/src-tauri/backend/`（Tauri 打包为
+   `Contents/Resources/backend/` 资源，不再使用 `externalBin` 或 target triple 命名）；
+3. macOS 上对整个 onedir 目录做 ad-hoc 签名并执行
+   `codesign --verify --deep --strict`，签名无效会直接失败；
+4. 起进程打一次 `/health` 与 `/version` 冒烟测试，版本与源码不一致会失败。
 
 > 默认走增量构建（约 25 秒）。脚本刻意**不使用** PyInstaller 的 `--clean`：
 > 那会连带清空 `~/Library/Application Support/pyinstaller` 的共享 bincache，
@@ -98,7 +98,7 @@ CLEAN=1 PYTHON=.build-venv/bin/python ./client/packaging/build_backend.sh
 
 ```
 ==> target triple: aarch64-apple-darwin
-==> sidecar ready: client/src-tauri/binaries/entelechy-backend-aarch64-apple-darwin (32M)
+==> sidecar ready (onedir): client/src-tauri/backend/entelechy-backend (约 300M)
 ==> /health OK: {"status":"degraded","connected":true,...}
 SIDECAR_BUILD_OK
 ```
@@ -106,9 +106,9 @@ SIDECAR_BUILD_OK
 > `status: degraded` 是正常的——它表示"服务活着但 LLM 未配置密钥"。
 > 连通性看 `connected` 字段，不看 HTTP 状态码。
 
-**体积控制**：spec 中显式排除了 `pandas / matplotlib / plotly / playwright /
-sentence_transformers / gradio` 等重型可选依赖。若某个业务确实需要，把它从
-`excludes` 移到安装列表即可，代价是安装包增大。
+**体积与能力**：sidecar 会打包 `pandas / matplotlib / numpy` 以及 office 依赖；
+`plotly / playwright / sentence_transformers / torch / gradio` 仍被排除。浏览器自动化
+在需要 Playwright 时使用单独管理的 venv，缺失时自动降级，不会导致后端启动失败。
 
 ---
 
@@ -120,8 +120,9 @@ npm run tauri build
 ```
 
 流程：`vite build` 产出前端静态资源 → `cargo build --release` 编译外壳 →
-Tauri 把 `binaries/entelechy-backend-*` 作为 `externalBin` 嵌入 →
-按平台生成安装包。
+Tauri 把 `src-tauri/backend/` 作为资源嵌入 `Contents/Resources/backend/` →
+按平台生成安装包。构建前建议用 `env -u NODE_OPTIONS npm run tauri build` 避开
+托管 Node 与 `NODE_OPTIONS` 的冲突。
 
 只出某一种格式：
 
@@ -184,7 +185,7 @@ CLEAN=0 ./client/packaging/package_windows.sh  # PyInstaller 增量构建
 
 6. **产物**：`client/dist-windows/*-setup.exe`（NSIS）、`*.msi`。安装时若出现
    SmartScreen 警告（未签名），点「更多信息 → 仍要运行」；装完启动，标题栏/关于
-   里的版本应为 0.5.67。
+   里的版本应与 `entelechy/__init__.py` 的 `__version__` 一致。
 
 ### DMG 打包失败时的兜底
 
@@ -385,13 +386,13 @@ GitHub `releases/latest` 比对，有新版则提示并给出下载链接。零�
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | **双击后窗口一闪即退**，日志有 `PluginInitialization("shell", "unknown field 'scope'")` | Tauri v1 写法残留：`tauri.conf.json` 里写了 `plugins.shell.scope` | 删掉该字段，把作用域移到 `capabilities/default.json` 的 `shell:allow-spawn` |
-| 启动画面卡住，提示后端连接失败 | sidecar 未打进包 / 命名不含 target triple | 确认 `src-tauri/binaries/entelechy-backend-<triple>` 存在且 `externalBin` 已配置 |
+| 启动画面卡住，提示后端连接失败 | sidecar 未打进包 | 确认 `client/src-tauri/backend/entelechy-backend` 存在且 `tauri.conf.json` 的 `bundle.resources` 包含 `backend/` |
 | `ModuleNotFoundError: No module named 'bs4'` 之类 | 该模块是无保护顶层导入但未装进构建环境 | 加进构建 venv，并在 spec 的 `hiddenimports` 里补一条 |
 | `failed to run bundle_dmg.sh` | 无 GUI 会话，Finder 脚本失败 | `.app` 已生成，改用 `./client/packaging/package_dmg.sh` |
 | macOS 提示"已损坏" | 未签名 + 隔离属性 | 正式签名公证，或临时 `xattr -cr` |
 | 端口 18755 被占用 | 其他实例或残留进程 | `ENTELECHY_PORT=18760` 环境变量覆盖 |
 | 退出后后端残留 | 极端情况（看门狗被禁用） | 正常退出会双保险回收；确认未设 `ENTELECHY_NO_ORPHAN_WATCHDOG` |
-| 看到两个 `entelechy-backend` 进程 | PyInstaller 单文件的 bootloader + 应用进程 | 正常现象，非泄漏 |
+| 看到两个 `entelechy-backend` 进程 | `ai.entelechy.backend`（桌面 API）与 `com.entelechy.daemon`（飞书/微信网关）职责不同 | 正常现象；两者都常驻，不是重复实例 |
 | 安装包过大 | 引入了重型可选依赖 | 检查 spec 的 `excludes` 是否被绕过 |
 
 ### 验证脚本

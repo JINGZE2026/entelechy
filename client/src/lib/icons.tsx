@@ -367,7 +367,6 @@ export const aliases: Record<string, string> = {
   calendarClock: "calendar",
   list: "tasks",
   listChecks: "tasks",
-  book: "doc",
   file: "doc",
   coin: "cost",
   briefcase: "capability",
@@ -385,6 +384,27 @@ export const aliases: Record<string, string> = {
 /** Extra glyphs still referenced by the app (navigation chrome, brand marks, file types…). */
 const legacy: Record<string, React.ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
+  pen: (
+    <>
+      <path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17Z" />
+      <path d="m13.5 6.5 3 3" />
+    </>
+  ),
+  book: (
+    <>
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z" />
+      <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5Z" />
+    </>
+  ),
+  expand: <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />,
+  listLines: (
+    <>
+      <path d="M8 6h12M8 12h12M8 18h12" />
+      <circle cx="4.2" cy="6" r="1" />
+      <circle cx="4.2" cy="12" r="1" />
+      <circle cx="4.2" cy="18" r="1" />
+    </>
+  ),
   moon: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />,
   contrast: (
     <>
@@ -554,6 +574,18 @@ const legacy: Record<string, React.ReactNode> = {
       <rect x="14" y="3" width="7" height="7" rx="1" />
       <rect x="3" y="14" width="7" height="7" rx="1" />
       <rect x="14" y="14" width="7" height="7" rx="1" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M9.4 3.5h5.2l-.8 5.1 3.1 3v1.6H7.1v-1.6l3.1-3z" />
+      <path d="M12 13.2v7.3" />
+    </>
+  ),
+  newTab: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 8.4v7.2M8.4 12h7.2" />
     </>
   ),
 };

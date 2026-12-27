@@ -1222,3 +1222,9 @@ body,
 /* One Codex-style context bar. Identity belongs in the macOS title bar and
    the sidebar, so it is not repeated in the content header. */
 html[data-theme][data-theme] .topbar__identity, html[data-theme][data-theme] .topbar__identity-divider { display: none; }
+
+/* P2-1：能力中心 · 连接器页的 MCP 服务器添加行 */
+.mcp-add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.mcp-add-row input { flex: 1 1 180px; min-width: 140px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text); font-size: 13px; }
+.mcp-add-row input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.mcp-add-row .capability-wide-action { flex: 0 0 auto; width: auto; height: 34px; padding: 0 14px; }

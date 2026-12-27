@@ -26,8 +26,11 @@ struct AppState {
     backend: Mutex<Option<CommandChild>>,
     /// Base URL the frontend should talk to (set once the backend is reachable).
     backend_url: Mutex<String>,
-    /// Embedded browser webview (a real WKWebView/WebView child of the main window).
+    /// Legacy embedded browser webview (right-side inspector panel; label `browser`).
     browser: Mutex<Option<tauri::Webview>>,
+    /// Last URL loaded by the workspace browser tab (label `ws-browser`); used to
+    /// attach a URL to document-title-change events.
+    ws_browser_url: Mutex<String>,
 }
 
 #[tauri::command]
@@ -150,14 +153,19 @@ fn navigate_browser(app: tauri::AppHandle, url: String) -> Result<(), String> {
 
 #[tauri::command]
 fn browser_nav(app: tauri::AppHandle, action: String) -> Result<(), String> {
+    let script = match action.as_str() {
+        "back" => "history.back()",
+        "forward" => "history.forward()",
+        _ => "location.reload()",
+    };
+    // 工作区网页标签（ws-browser）优先；否则回退到旧版右侧面板的 webview。
+    if let Some(wv) = app.get_webview(WS_BROWSER_LABEL) {
+        let _ = wv.eval(script);
+        return Ok(());
+    }
     let state = app.state::<AppState>();
     let guard = state.browser.lock().unwrap();
     if let Some(wv) = guard.as_ref() {
-        let script = match action.as_str() {
-            "back" => "history.back()",
-            "forward" => "history.forward()",
-            _ => "location.reload()",
-        };
         let _ = wv.eval(script);
     }
     Ok(())
@@ -168,6 +176,182 @@ fn close_browser(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut guard = state.browser.lock().unwrap();
     if let Some(wv) = guard.take() {
+        let _ = wv.close();
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Workspace browser tab (「网页」标签): a dedicated child webview labelled
+// `ws-browser`, kept alive while switching between browser tabs, closed when
+// the workspace leaves the browser tab. Upsert semantics make a stale webview
+// from a previous mount reusable instead of failing with "label already exists".
+// ---------------------------------------------------------------------------
+
+/// Label of the workspace browser child webview (distinct from the legacy
+/// right-side inspector's `browser` webview).
+const WS_BROWSER_LABEL: &str = "ws-browser";
+
+/// 桌面内置浏览器 UA：默认 WKWebView UA 缺少 `Version/… Safari/…` 后缀，
+/// 百度等站点会判定为不支持的客户端而陷入 JS 校验死循环 / 验证码页，故使用完整 Safari UA。
+const WS_BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+
+/// Payload of the `browser-loaded` event. `phase` is `"started"` or `"finished"`.
+#[derive(Clone, serde::Serialize)]
+struct BrowserLoadedPayload {
+    url: String,
+    title: String,
+    phase: &'static str,
+}
+
+/// Persistent profile directory for the built-in browser (cookies / logins
+/// survive closing and reopening the tab).
+fn browser_profile_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("entelechy"))
+        .join("browser-profile")
+}
+
+fn emit_browser_loaded(app: &tauri::AppHandle, url: &str, title: &str, phase: &'static str) {
+    let _ = app.emit(
+        "browser-loaded",
+        BrowserLoadedPayload {
+            url: url.to_string(),
+            title: title.to_string(),
+            phase,
+        },
+    );
+}
+
+/// Create or reuse the workspace browser webview (`ws-browser`) at the given
+/// logical bounds. When the label already exists (stale child from a previous
+/// mount), reuse it: reposition + navigate instead of erroring out.
+#[tauri::command]
+fn browser_open(
+    app: tauri::AppHandle,
+    url: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    use tauri::webview::{PageLoadEvent, WebviewBuilder};
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "no main window".to_string())?;
+    let target = if url.trim().is_empty() {
+        "about:blank".to_string()
+    } else {
+        url
+    };
+    let parsed = url::Url::parse(&target).map_err(|e| e.to_string())?;
+
+    // Upsert: reuse an existing `ws-browser` child (never fail on duplicate label).
+    if let Some(existing) = app.get_webview(WS_BROWSER_LABEL) {
+        let _ = existing.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = existing.set_size(tauri::LogicalSize::new(w, h));
+        let _ = existing.show();
+        existing.navigate(parsed).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    let app_for_load = app.clone();
+    let app_for_title = app.clone();
+    let builder = WebviewBuilder::new(WS_BROWSER_LABEL, tauri::WebviewUrl::External(parsed))
+        .data_directory(browser_profile_dir(&app))
+        .user_agent(WS_BROWSER_UA)
+        .on_page_load(move |webview, payload| {
+            let url = payload.url().to_string();
+            *app_for_load
+                .state::<AppState>()
+                .ws_browser_url
+                .lock()
+                .unwrap() = url.clone();
+            match payload.event() {
+                PageLoadEvent::Started => {
+                    emit_browser_loaded(&app_for_load, &url, "", "started");
+                }
+                PageLoadEvent::Finished => {
+                    // `Webview` exposes no title getter in this Tauri version, so read
+                    // `document.title` once the page settled and emit it with `finished`.
+                    let app_for_cb = app_for_load.clone();
+                    let url_for_cb = url.clone();
+                    let _ = webview.eval_with_callback("document.title", move |raw| {
+                        let title = serde_json::from_str::<String>(&raw)
+                            .unwrap_or_else(|_| raw.trim_matches('"').to_string());
+                        emit_browser_loaded(&app_for_cb, &url_for_cb, &title, "finished");
+                    });
+                }
+            }
+        })
+        .on_document_title_changed(move |_webview, title| {
+            // Document title updates (including SPA route changes) are pushed to
+            // the frontend as `finished` so the workspace tab label stays in sync.
+            let url = app_for_title
+                .state::<AppState>()
+                .ws_browser_url
+                .lock()
+                .unwrap()
+                .clone();
+            emit_browser_loaded(&app_for_title, &url, &title, "finished");
+        });
+    window
+        .add_child(
+            builder,
+            tauri::LogicalPosition::new(x, y),
+            tauri::LogicalSize::new(w, h),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Reposition / resize the workspace browser webview (no-op when not created).
+#[tauri::command]
+fn browser_set_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(WS_BROWSER_LABEL) {
+        let _ = wv.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = wv.set_size(tauri::LogicalSize::new(w, h));
+    }
+    Ok(())
+}
+
+/// Navigate the workspace browser webview to a URL (no-op when not created).
+#[tauri::command]
+fn browser_navigate(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(&url).map_err(|e| e.to_string())?;
+    if let Some(wv) = app.get_webview(WS_BROWSER_LABEL) {
+        wv.navigate(parsed).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Evaluate JS in the workspace browser webview and return the raw result text
+/// (Tauri's eval callback hands back JSON text). Used by the frontend relay
+/// (`nativeBrowserBridge`) so Agent browser tools can drive the real WKWebView tab.
+#[tauri::command]
+async fn browser_eval(app: tauri::AppHandle, script: String) -> Result<String, String> {
+    let (tx, mut rx) = tauri::async_runtime::channel::<String>(1);
+    {
+        let wv = app
+            .get_webview(WS_BROWSER_LABEL)
+            .ok_or_else(|| "workspace browser webview is not open".to_string())?;
+        wv.eval_with_callback(script, move |raw| {
+            let _ = tx.try_send(raw);
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    match rx.recv().await {
+        Some(raw) => Ok(raw),
+        None => Err("browser webview closed before eval returned".to_string()),
+    }
+}
+
+/// Close the workspace browser webview. Idempotent: safe to call repeatedly or
+/// when the webview was never created.
+#[tauri::command]
+fn browser_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(WS_BROWSER_LABEL) {
         let _ = wv.close();
     }
     Ok(())
@@ -321,10 +505,15 @@ fn shutdown_backend(app: &tauri::AppHandle) {
 }
 
 /// Returns true once something is listening on 127.0.0.1:`port`.
+///
+/// Generous timeout (1.2s instead of 300ms): when the desktop app is in the
+/// background / screen is locked macOS App Nap can delay this thread's wakeup,
+/// and a too-tight timeout made the watchdog falsely declare the daemon dead
+/// and `launchctl kickstart -k` a healthy backend.
 fn port_is_alive(port: &str) -> bool {
     let addr = format!("127.0.0.1:{port}");
     match addr.parse::<std::net::SocketAddr>() {
-        Ok(a) => std::net::TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok(),
+        Ok(a) => std::net::TcpStream::connect_timeout(&a, Duration::from_millis(1200)).is_ok(),
         Err(_) => false,
     }
 }
@@ -349,6 +538,7 @@ pub fn run() {
         backend: Mutex::new(None),
         backend_url: Mutex::new(String::new()),
         browser: Mutex::new(None),
+        ws_browser_url: Mutex::new(String::new()),
     };
 
     tauri::Builder::default()
@@ -391,6 +581,11 @@ pub fn run() {
             navigate_browser,
             browser_nav,
             close_browser,
+            browser_open,
+            browser_set_bounds,
+            browser_navigate,
+            browser_eval,
+            browser_close,
             open_external_url
         ])
         .setup(|app| {
@@ -423,20 +618,52 @@ pub fn run() {
             });
 
             // --- crash-restart watchdog ---
+            // Also re-announces backend recovery (`backend-ready`) and emits a
+            // lightweight `backend-heartbeat` so the frontend native-browser
+            // relay can re-establish its long-poll even when macOS suspends
+            // JS timers for an occluded/locked window.
             let apph3 = apph.clone();
             let port3 = port.clone();
             tauri::async_runtime::spawn(async move {
+                let mut backend_down = false;
+                let mut misses: u32 = 0;
+                let mut last_heartbeat = Instant::now();
                 loop {
-                    std::thread::sleep(Duration::from_secs(10));
-                    if !port_is_alive(&port3) {
+                    std::thread::sleep(Duration::from_secs(5));
+                    let alive = port_is_alive(&port3);
+                    if !alive {
+                        // Require two consecutive failed probes before treating
+                        // the backend as dead (avoids killing a healthy daemon
+                        // on a single App Nap-delayed probe).
+                        misses += 1;
+                        if misses < 2 {
+                            continue;
+                        }
+                        backend_down = true;
                         let new_child = spawn_backend(&apph3);
-                        let ok = new_child.is_some();
+                        let restarted = new_child.is_some();
                         *apph3.state::<AppState>().backend.lock().unwrap() = new_child;
-                        if ok {
+                        if restarted {
+                            backend_down = false;
+                            misses = 0;
+                            last_heartbeat = Instant::now();
                             let _ = apph3.emit(
                                 "backend-ready",
                                 format!("http://127.0.0.1:{port3}"),
                             );
+                        }
+                    } else {
+                        misses = 0;
+                        if backend_down {
+                            backend_down = false;
+                            last_heartbeat = Instant::now();
+                            let _ = apph3.emit(
+                                "backend-ready",
+                                format!("http://127.0.0.1:{port3}"),
+                            );
+                        } else if last_heartbeat.elapsed() >= Duration::from_secs(15) {
+                            last_heartbeat = Instant::now();
+                            let _ = apph3.emit("backend-heartbeat", ());
                         }
                     }
                 }

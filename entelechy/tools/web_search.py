@@ -126,7 +126,8 @@ async def web_search(
                 merged = _rerank_by_relevance(query, merged)
             except Exception:
                 pass
-            return {"query": query, "results": merged[: max_results * 3], "count": len(merged[: max_results * 3])}
+            top = _number_citations(merged[: max_results * 3])
+            return {"query": query, "results": top, "count": len(top)}
 
     logger.debug("Web search: %s (backend=%s, fetch_content=%s)", query, backend, fetch_content)
 
@@ -201,7 +202,19 @@ async def web_search(
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug("search post-processing skipped: %s", exc)
 
+    results = _number_citations(results)
     return {"query": query, "results": results, "count": len(results)}
+
+
+def _number_citations(results: list[dict]) -> list[dict]:
+    """给每条结果编号 [1]..[N]，模型引用/前端「参考 N 篇资料」都复用这个序号。"""
+    numbered: list[dict] = []
+    for i, r in enumerate(results, start=1):
+        item = dict(r)
+        item["index"] = i
+        item["citation"] = f"[{i}]"
+        numbered.append(item)
+    return numbered
 
 
 async def _race_backends(

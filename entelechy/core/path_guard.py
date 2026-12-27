@@ -67,10 +67,6 @@ def is_inside_workspace_or_temp(path: str | Path, workspace: str | Path | None =
     except OSError:
         resolved = Path(path).expanduser().absolute()
     bases = [Path(tempfile.gettempdir()).resolve(strict=False)]
-    try:
-        bases.append(Path(tempfile.gettempdir()).resolve(strict=False).parent)
-    except OSError:
-        pass
     if any(resolved == b or b in resolved.parents for b in bases):
         return True
     if workspace is not None:

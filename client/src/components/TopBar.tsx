@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { projectLabel } from "../lib/projectLabel";
 import { t, tf } from "../i18n/strings";
 import { modelCapabilityKeys } from "../lib/models";
 import type { ModelProviderInfo } from "../api";
@@ -85,7 +86,7 @@ export default function TopBar({
       <span className="topbar__identity-divider" />
       <div className="topbar__crumb">
         <span className="topbar__workspace-mark"><Icon name="folder" size={12} /></span>
-        <span className="topbar__workspace-name">{project || t("topbar.project.default")}</span>
+        <span className="topbar__workspace-name">{projectLabel(project)}</span>
         <span className="topbar__crumb-divider">/</span>
         <span className="topbar__crumb-view">{viewLabel}</span>
         {viewHint && <span className="topbar__crumb-hint">{viewHint}</span>}

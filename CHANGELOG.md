@@ -2,6 +2,303 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.25.1] - 2026-12-27
+### 安全与执行边界收口（剩余审计项）
+- **SSRF 全面收紧**（`security/network_policy.py`、`tools/web_fetch.py`、`tools/browser.py`、`tools/web_enhanced.py`、`browser/worker.py`）：
+  - `validate_url` 拦截整数/十六进制/八进制/简写 IPv4（`2130706433`、`0x7f000001`、`0177.0.0.1`、`127.1`）。
+  - hard harness 与 web 抓取默认执行 DNS 解析校验；新增 `safe_http_get` 禁用自动重定向，逐跳重新校验（含 DNS），阻止公网跳转到回环/内网。
+  - 浏览器静态回退、结构化提取回退、Playwright worker 的导航与每个请求（含重定向）均接入网络策略拦截。
+- **FULL_AUTO 与不可信内容边界修复**（`core/execution_policy.py`、`core/runner.py`）：
+  - FULL_AUTO 不再绕过 hard harness 的 `external_send` / `untrusted_content` 确认；普通工具仍自动执行。
+  - 首轮任务只要注入了附件、情景/显式记忆上下文，就初始化为 `untrusted_content=true`，不再等工具调用后才生效。
+- **PolicyFile 真正生效**（`core/permissions.py`、`core/execution_policy.py`）：
+  - `denied_tools` 优先于 `allowed_tools` 和模式默认规则；`PolicyResolver` 按工具名执行 allow/deny。
+  - 损坏 JSON、非对象 JSON 或非法模式时 `load_policy_file` 返回 `False` 并保留旧策略；移除无执行点的 `max_command_timeout` / `network_allowed` 死字段。
+- **工具结果预算保持合法 JSON**（`core/result_budget.py`）：递归裁剪嵌套 dict/list/string，`warnings` 等保留键也不会无限膨胀；兜底返回带 `_truncated` 标记的合法 JSON 且严格满足预算。
+- **路径与沙箱加固**（`core/path_guard.py`、`core/hard_harness.py`、`tools/computer_use.py`、`core/seatbelt.py`、`core/sandbox.py`）：
+  - 不再把 `TMPDIR` 的父目录当作可写临时根。
+  - `screen_capture(path=...)` 纳入工作区/临时目录写边界（HardHarness 与工具内双重校验）。
+  - Seatbelt 状态改为真实应用约束 profile 并验证越界写被拒绝，不再只看 `sandbox-exec` 是否存在；`Sandbox.probe()` 复用同一探测。
+- **任务预算不再静默抬高**（`tools/profiles.py`）：仅补齐缺失的 `max_iterations` / `max_tool_calls` / `auto_plan`，显式配置（包括较低预算或 `auto_plan=false`）原样保留。
+- 新增 `tests/test_v1251_hardening.py` 覆盖上述行为。
+
+### 架构与工程质量治理
+- **巨型模块拆分第一步**：
+  - 新增 `entelechy/api_artifacts.py`，从 `api_server.py` 抽出 artifact 预览/生成/编辑/导出/校验/验收路由（约 330 行）。
+  - 新增 `entelechy/legacy/prompts.py`，从 `legacy/agent.py` 抽离人格常量与熵变体 Prompt 生成器（约 200 行），`legacy.agent` 保留兼容导入。
+- **新增架构防膨胀门禁** `scripts/architecture_guard.py`：冻结大文件行数上限，禁止新增生产模块导入 legacy `ReActAgent`；CI 与 `scripts/release.sh` 都会运行。
+- **新增测试质量门禁** `scripts/test_quality_audit.py`：统计行为测试与“读源码字符串/CSS”静态守卫测试，设置静态守卫数量上限与行为测试下限，防止测试虚胖；CI 与 `scripts/release.sh` 接入。
+- **CI / 发布链路修复**：
+  - `ci.yml` 增加 `v*` tag 触发，修复 tag 下 `build` 被跳过导致 PyPI 发布断链。
+  - `release.yml` 安装完整后端/测试依赖（补齐 pandas/matplotlib/numpy/imageio-ffmpeg 等）并在打包前运行后端 pytest 与前端 vitest；macOS DMG fallback 传递 `TAURI_TARGET`。
+  - `package_dmg.sh` 支持按 target triple 定位 `.app`、`ditto` 复制、整包签名/修复并 `codesign --verify --deep --strict`。
+  - `build_backend.sh` 校验后端可执行文件签名；`release.sh` 构建后校验/修复 `.app` 签名、生成 DMG、停止进程失败即中止、在 `/Applications` 旁暂存校验后带回滚地原子替换，并在安装后再次验签。
+  - `client/package.json` 的 `e2e:smoke` 改指向 `e2e/final_packaged_smoke.py`；`.gitignore` 忽略 `.entelechy/` 与 `extracted_*/`。
+  - 修正 README / `client/BUILD_AND_DISTRIBUTE.md` / `AGENTS.md` 中过期的版本示例、单文件 sidecar、`externalBin`、旧测试数量等描述。
+
+## [1.25.0] - 2026-12-26
+### Phase 0：执行安全内核止血
+- **FULL_AUTO / 项目允许 / AUTO_EDIT 审批语义修复**（`executor.py`、`runner.py`、`permissions.py`）：
+  - Runner 不再在 `classify_call` 之后回退检查 `ToolSpec.requires_confirm`；FULL_AUTO 和项目允许的工具不再重复弹审批。
+  - AUTO_EDIT 下 workspace 写入自动执行；process、network_write、external_send、desktop 仍要求确认。
+  - 项目允许不再覆盖 hard harness 的 external_send / untrusted_content 确认。
+- **项目允许改为按 workspace 隔离并持久化**（`workspace_trust.py`、`session_runtime.py`、`api_server.py`）：
+  - 新 runtime 会恢复当前 workspace 的允许工具；不再遍历所有项目的 runtime。
+- **`run_python_analysis` 沙箱化**（`document_gen.py`、`sandbox.py`、`seatbelt.py`、`sandbox_backend.py`）：
+  - 数据分析子进程改走 OS 沙箱（Seatbelt/bwrap），无完整隔离时 fail-closed。
+  - 环境变量改为白名单；`input_data` 限制在当前 workspace / generated 目录内；Seatbelt 显式允许读取 generated 工作区。
+- **路径边界补强**（`data_viz.py`、`data_sql.py`、`hard_harness.py`）：
+  - `make_chart` 的 `filename` / `data_path`、`duckdb_query` 的 `sources` 限制在当前 workspace。
+  - `browser_interact` 修正为 `network_write`，PLAN 模式拒绝，AUTO_EDIT 下要求确认。
+- **Phase 1 最小可靠性项**（`runner.py`、`approval_service.py`、`shell.py`、`sandbox.py`）：
+  - 模型连接错误/408/429/5xx 等瞬时错误按 `model_call_retries` 重试；不可重试错误保持立即失败。
+  - 审批请求默认 30 分钟 TTL（可用 `ENTELECHY_APPROVAL_TTL_SECONDS` 覆盖），超时后 fail-closed。
+  - 无 OS 沙箱时 `shell_execute` 与 `Sandbox(SUBPROCESS)` 所有命令 fail-closed，不再降级为无隔离执行。
+- **任务质量 Phase B 起点：Playbook / TaskBrief**（新增 `entelechy/playbooks/`）：
+  - 为 PPT、文档、数据分析、论文、深度研究、开发提供阶段化 playbook。
+  - 从用户任务自动推导页数、指定章节、关键数字和源文件，注入 runner prompt；PPT 先作为标杆。
+  - TaskBrief 持久化为 `run.task_brief` 事件（含 playbook 类型与约束）；PPT rubric 增加“指定章节/关键数字”检查。
+  - 新增 `TaskWorkspace`：brief、质量验证报告、交付 manifest 写入 `<workspace>/.entelechy/tasks/<run_id>/`。
+  - `quality_rubric` 新增 `document` 与 `coding` 任务类型：文档检查结构/章节/字数/表格/引用；开发复用 app 冒烟并增加测试运行检查。
+- **Phase 1：PolicyResolver 单一策略入口**（新增 `entelechy/core/execution_policy.py`）：
+  - 将 effect → ActionType、HardHarness、PermissionManager、FULL_AUTO/AUTO_EDIT 的确认判断收敛到 `PolicyResolver.resolve()`。
+  - `Executor.classify_call` 只消费 `PolicyDecision`，不再自己维护分类逻辑。
+- **Phase 1：Kernel PolicyPort 与运行时提示词事实**：
+  - `KernelServices` 新增可选 `policy_resolver`，`build_kernel_services` 会从 Executor 自动装配；`create_runner` 透传。
+  - runner prompt 注入当前权限模式、工作区信任状态、真实 sandbox backend/integrity，避免模型看到与实际执行不一致的约束。
+- **Phase 1：one-shot 审批语义修正**：
+  - `PermissionManager.check()` 保持纯预检，不再消费 one-shot 规则；Executor 仅在最终 dispatch 前消费，避免预检/复核提前吃掉授权。
+- **Phase 1：取消传播与工具契约字段**：
+  - Runner 在工具执行期间监听 durable run 的 cancel_requested，并传入 `cancel_event`；`shell_execute` 被取消时终止子进程并返回 `cancelled: true`。
+  - Runner 将取消的工具调用标为 `tool_cancelled`，随后把 run 正常收口为 `cancelled`，不再等长命令自然结束。
+  - `ToolSpec` 新增 `output_schema`、`path_fields`、`cancelable`、`is_concurrency_safe` 字段，为后续工具契约迁移提供兼容入口。
+- **Phase 1：SandboxPort 行为契约与路径字段接线**：
+  - `Sandbox` 新增真实 `probe()`（实际应用最小 Seatbelt/bwrap profile）和 `confine(argv, workspace, allow_network)`。
+  - `SandboxPort` 与 `KernelServices` 校验要求 probe/confine/isolation_report。
+  - 关键工具补 `path_fields`；HardHarness 按 spec 的 path_fields 收集参数，不再只靠全局 key 白名单。
+- **Phase 2：上下文压缩配对与辅助模型计量**：
+  - `ContextCompressor` 按完整 assistant(tool_calls)+tool 结果单元切分，不再产生孤立 tool 消息；压缩保留 tool 消息配对。
+  - 规划（task_planner）与 rubric LLM 评审支持 `on_usage` 回调，Runner 把它们的 token/cost 纳入预算。
+- **Phase 2：记忆隔离、FTS 与真实遗忘**：
+  - EpisodicStore.search/get_reflections 支持 project 过滤；语义检索结果也按 project 过滤；build_layered_memory 传递当前 project。
+  - FTS 查询转义为安全 token 表达式，文件名标点不再触发 syntax error。
+  - memory_remember 拒绝跨项目写入；memory_forget 按 id 校验所有权，并新增 `hard=true` 真正 purge 版本记录。
+- **Phase 2：Spill 与压缩审计信息**：
+  - 大工具结果超过 token budget 时，完整内容写入 `<workspace>/.entelechy/spill/...`（0600、排他创建），模型消息保留截断预览和可读取路径。
+  - `run.context_compressed` 事件补充压缩比、保留事实数、shadowed message 数和阈值。
+- **Phase 2：PromptAssembler**：
+  - 新增 `PromptSection` / `PromptAssembler`：按 order/name 排序、支持 callable section、跳过空 section。
+  - runner prompt 拆为 `runner_base`、`runtime_constraints`、`task_playbook` 三个 section，后续可按需扩展。
+- **Phase 2：压缩生命周期事件**：
+  - `run.compaction_started` → `run.context_compressed`（summary）→ `run.compaction_finished` 持久化，失败/未缩减也有 `ok=false` 记录。
+- **Phase 2：TokenMeter 独立抽象**：
+  - 新增 `entelechy/core/token_meter.py`，统一记录 input/output/total、cost、estimate_error 与预算错误；Runner 的 `_tokens/_cost_usd/_budget_error` 委托给它。
+- **Phase 3：scoped registry / 可继续子代理 / Prompt scopes / QualityGate**：
+  - `ToolRegistry.scoped(allowed)` 返回 `ScopedToolRegistry`；子代理 AllowlistExecutor 使用 scoped 视图。
+  - `run_subagent` 返回 `handle_id`；`delegate_task(handle_id=..., task=...)` / `continue_subagent` 可继续同一子代理并保留历史。
+  - `PromptSection` 支持 `scope`，`PromptAssembler.render(scope=...)` 可按 agent 作用域渲染。
+  - 新增独立 `QualityGate` / `RepairLoop`；Runner 改用它们执行 rubric 与修复反馈。
+  - 新增 `benchmarks/ppt_quality_suite.json`（3 个 PPT lighthouse 任务）。
+- 新增 `tests/test_phase0_safety_kernel.py` 执行级回归测试。
+- 新增 `tests/test_phase1_reliability.py` 重试/审批 TTL/无沙箱 fail-closed 回归测试。
+- 新增 `tests/test_playbooks.py` Playbook/TaskBrief 回归测试。
+
+## [1.24.2] - 2026-12-25
+### 执行顺畅度与 PPT 产出质量修复
+- **完全自主仍弹审批**（`executor.py`、`permissions.py`、`api_server.py`、`runner.py`）：
+  - 切换权限模式时同步更新所有原生会话运行时（此前只更新旧 Agent 池，界面显示「完全自主」但实际会话仍按旧模式审批）。
+  - 「完全自主」下工具确认标记、不可信内容与外部发送确认自动放行；硬性安全拒绝（危险命令、路径守卫、权限拒绝）仍生效。
+  - 「本项目总是允许」同步写入原生运行时，并按工具放行后续调用；不再只对旧 Agent 生效。
+- **新标签页输入网址新建标签**（`useWorkspaceTabs.ts`、`App.tsx`）：
+  - 新增 `openTabInPlace`：在空白新标签页输入网址、或智能体打开网页时原地把当前新标签页转为网页标签；若同 URL 网页标签已存在则聚焦已有标签并移除空白页。
+- **PPT 生成更快更现代**（`document_gen.py`、`runner.py`、`runner_prompt.py`）：
+  - 中文统一写入 `a:ea` 字体（macOS 用 PingFang SC，其它平台用 Microsoft YaHei），修复仅设置 latin 导致中文回退成宋体的问题。
+  - 卡片页用两位序号徽标替代 emoji 图标；引用页自动去除重复引号与破折号（`““…””`、`— ——作者`）。
+  - PPT 任务跳过额外规划模型调用；检索提示改为仅在需要数据时检索 1–2 次，通用主题可直接成稿；明确 warnings 仅作参考，避免为轻微版式提示反复整份重写。
+
+## [1.24.1] - 2026-12-25
+### 能力中心细节修正：已安装图标改为白底双色矢量磁贴 + 搜索框/标题对齐修复
+- **已安装页图标重做**（新增 `capabilityGlyphs.tsx`、`capabilityShared.tsx`、`25-capability.css`）：
+  - 撤销 1.24.0 的彩色渐变磁贴，改为对齐 DSH 的白色圆角磁贴（44px、细描边、柔光投影、暗色自适应）+ 手绘双色矢量图标（24 组：工具集/浏览器/电脑/MCP/网关/技能/核心/办公/代码/网页/实验/管理/分层/演示/表格/文档/数据/图片/视频/日历/通知/智能体/模型/对话），色彩克制、辨识度更高。
+- **头部对齐与交互**（`25-capability.css`、`SkillsPanel.tsx`）：
+  - 修复 `.capability-hub__title` 继承 `align-items: center` 导致的标题与副标题错位，改为左对齐。
+  - 「添加插件」去掉下拉箭头与菜单，改为单一黑色主按钮，点击直达技能市场并聚焦搜索；同步更新 `SkillsPanel.test.tsx`。
+- **搜索栏修复**（`25-capability.css`）：
+  - 13-panels 的 `.view-host input` 规则（含三个 `:not`）权重高于能力中心输入框，导致市场/已安装搜索框内外双框、input 溢出；追加高权重复位规则，统一为单层圆角边框并修正高度。
+  - 「热门精选」横滑隐藏原生滚动条；头部聚焦环改为中性浅灰。
+
+## [1.24.0] - 2026-12-25
+### 能力中心打磨：已安装页图标质感升级 + 技能市场直连 SkillHub 公共生态（300 个）
+- **已安装页图标质感重构**（`capabilityShared.tsx`、`SkillsPanel.tsx`、`CapabilityConfigTab.tsx`、`25-capability.css`）：
+  - 新增 `CapabilityIcon` 渐变圆角磁贴：9 组渐变色调（蓝/青/紫/琥珀/翡翠/靛/玫红/青绿/石板灰）+ 白色图标 + 顶部高光与底部内阴影 + 同色柔光投影，42px 磁贴 / 21px 图标，悬停轻微上浮。
+  - 新增 `itemVisual()` 语义映射：工具集各 profile 区分图标与色调节奏（核心/办公/代码/网页/电脑/实验/管理/全部），技能按名称语义匹配（演示/表格/文档/视频/图片/数据/代码/网页/研究/排期/通知/审批等），网关渠道按渠道着色，不再整页同色同图标。
+- **技能市场**（`CapabilityMarketTab.tsx`、`SkillsPanel.tsx`、`strings.ts`）：
+  - 「能力市场」更名为「技能市场」；移除市场内的「发现 / 本地技能 / 消息网关」子标签，只保留 SkillHub 技能发现；头部「添加插件 ▾」中的「连接消息网关」直接跳转消息网关页。
+  - 顶部标题/文案改为 SkillHub 公共目录说明，保留圆角搜索、分类 chips、热门精选横滑、三列卡片与骨架屏/暗色适配。
+- **公共目录扩容到 300**（`entelechy/market/skillhub_client.py`、`entelechy/capabilities.py`）：
+  - 新增 `SKILLHUB_PUBLIC_SEEDS` 与 `merge_public_catalog()`：公开搜索单页上限 60，通过 16 组宽泛关键词并发抓取并按轮询去重合并（实测汇总 847 个唯一技能），接口 `limit` 上限提升到 300，前端默认加载 300 个；分类计数与筛选基于完整目录。
+  - 新增轮询去重单测；`SkillsPanel.test.tsx` 更新为技能市场与 300 条加载断言。
+
+## [1.23.0] - 2026-12-25
+### 能力中心高端质感重做：对齐 DSH 插件页 + 技能市场直连 SkillHub 公共目录（免 Key）
+- **移除入口**（`Sidebar.tsx`）：删除侧边栏「工作台」与「更多 → 轨迹检查」；`Sidebar.test.tsx` 与守卫测试同步更新。
+- **后端免 Key 直连 SkillHub 公共目录**（`entelechy/market/skillhub_client.py`、`entelechy/capabilities.py`、`entelechy/skills/marketplace.py`、`entelechy/api_server.py`）：
+  - `SkillHubClient.search_public(query, limit)` 走 `https://api.skillhub.cn/api/v1/search`（空 query 返回热门列表，无需登录/Key），解析真实图标、作者/发布者与认证、版本、namespace/canonical、来源、下载量、星标、标签、主页、更新时间等；`/capabilities/market` 新增 `categories` 官方 12 分类映射与扩展远程字段。
+  - 内置 `download_skill_zip` + `extract_skill_zip`（安全解压）；`marketplace.install(slug, meta)` 优先按 `namespace + version` 从 `/api/v1/download` 直链下载安装并登记注册表，失败回退 SkillHub CLI；`/skills/market/install` 接收 `namespace/version/name`。
+  - `tests/test_capabilities.py` 改为公共目录用例（免 Key 返回真实目录、分类标签、installed 标记、上游失败降级、端点守卫）。
+- **能力中心视觉重做（高端极简 · 对齐 DSH）**（`25-capability.css` 全量重写、`CapabilityMarketTab.tsx` 重写、`SkillsPanel.tsx`）：
+  - 白底画布、左对齐内容列（max-width 960）；20px 标题 + 13px 说明；浅灰「刷新」+ 黑色分体「添加插件 ▾」（菜单：浏览能力市场 / 连接消息网关）；分段控件标签。
+  - 已安装页：扁平列表行 + 白底细描边彩色图标磁贴、`已覆盖/已启用` 等克制徽标、白底两列开放式配置面板（保存按钮禁用灰）、能力清单分组与明细。
+  - 能力市场：去掉 API Key 门槛，默认即展示真实 SkillHub 生态——圆角搜索框（防抖/清空/加载）、官方分类计数 chips（可展开）、横向「热门精选」卡片条、三列「为你推荐」卡片（真实图标或浅色 monogram 磁贴、作者头像/认证、`v版本 · ↓下载 · ★星标`、描述、标签、安装/已安装/外链）、骨架屏与暗色适配；本地技能与消息网关页同步为新卡片语言；修复跨 namespace 同 slug 的 React key 冲突。
+  - `SkillsPanel.test.tsx` 市场用例更新为免 Key 真实目录、带 namespace/version 安装、分类筛选与本地/网关流程。
+
+## [1.22.0] - 2026-12-25
+### 能力中心对标 DSH 插件页重做：扁平行 + 分段标签 + 能力市场卡片流
+- **样式层修复**：`25-capability.css` 全量重写并统一加 `html[data-theme][data-theme]` 前缀，压过 06/09/10/13 里遗留的 `html[data-theme] .capability-*` 高权重规则（此前新样式被旧卡片/边框/下划线规则覆盖，页面仍显旧）。
+- **头部与导航**（`SkillsPanel.tsx`）：纯白画布、左对齐内容列（max-width 1120）；24px 标题「能力中心」+ 13px 副标题「安装、启用和配置能力 ⓘ」；右上浅灰药丸「刷新」+ 黑色主按钮「添加插件」（点击切到市场并聚焦搜索）；下方灰底分段控件（轨道圆角 12、白色选中块带阴影）：`已安装 | 能力市场` 两个 tab。
+- **已安装 tab**：分区「内置能力配置」（工具集 / 浏览器策略，默认折叠的扁平行，展开为浅灰圆角面板两列字段）；分区「扩展与接入」（电脑操控 / MCP 服务器 / 消息网关 / 技能市场，行右侧带状态摘要：未授权/已授权、N 个服务器、已绑定 x/y、N 个技能，点击展开操作区）；随后同页「已安装的能力」：总数 + 已启用/失败徽标、搜索框（Esc 清空）、可按类型筛选的计数 chips（全部/工具集/技能/连接器/本机能力）、分组扁平行（40px 彩色渐变图标磁贴 + 标题/描述 + 类型 + 状态点 + 展开明细）。
+- **能力市场 tab**（`CapabilityMarketTab.tsx`）：标题行「能力市场 + 一句话说明」，右侧 SkillHub 连接状态 / 生态外链；下划线子标签 `发现 | 本地技能 | 消息网关`；发现页含 44px 搜索框（防抖 + 清空 + 加载态）、分类计数 chips（全部/各分类）、SkillHub Key 连接面板（未绑定时）或远程技能 3 列卡片网格（monogram 渐变磁贴、作者、描述、分类/下载/星标、标签、安装/已安装/外链）；未绑定 Key 时发现页直接展示内置与本地技能卡片（真实数据）；本地技能页 3 列卡片（来源/版本、分类、提示词脚本标记、触发词、运行、卸载确认）；消息网关页 5 张渠道卡片（分组、绑定徽标、启停状态、测试、去配置）。
+- **i18n**：新增约 25 条中英文键（`cap.subtitleLine`、`cap.head.refresh`、`cap.tab.installed`、`cap.cfg.section`、`cap.act.*.summary`、`cap.inv.sectionTitle`、`cap.inv.filter.*`、`cap.market.lead/tab.*/section*/resultsCount/clearSearch/sourceLink/subAria` 等）；`cap.head.install` 改为「添加插件」。
+- **测试**：`SkillsPanel.test.tsx` 按新信息架构重写（18 条）：两 tab 切换、配置行展开/保存/冲突/校验/重试、清单分组/类型筛选/搜索 Esc/明细展开、动作行展开后的 MCP/网关/技能/电脑操控流程、市场发现页连接引导/Key 保存与安装/搜索分类/断开、本地技能运行与卸载确认、消息网关测试与去配置。
+
+## [1.21.0] - 2026-12-25
+### 能力中心对标插件商店升级：新增「能力市场」+ 视觉重做
+- **后端**（`entelechy/capabilities.py` + `api_server.py`）：
+  - `GET /capabilities/market?query=&limit=`：返回本地技能（内置/用户/已安装，含版本、触发词、分类）+ SkillHub 社区技能（配置 API Key 后走 `SkillHubClient.search/catalog`，按本地 name/remote_slug 标 `installed`）；未绑定 key 返回 `configured:false` + `note:"skillhub_key_missing"`；SkillHub 异常/超时（8s）降级写入 `note/errors`，不拖垮本地列表。
+  - `POST /capabilities/market/key`：`{api_key}` 校验（>512 → 400）并写入 `~/.skillhub/config.json`（0600），非空时实际请求 SkillHub `catalog(limit=1)` 校验返回 `valid/note`；空字符串清除绑定；接口加入 local-only 变更守卫。
+- **前端**：
+  - `SkillsPanel.tsx` 升级为「能力配置 / 能力列表 / 能力市场」三视图：头部 logo 磁贴 + 大标题 + 副标题、右上「安装技能」主按钮与按视图刷新的刷新按钮；药丸分段 tab；能力列表新增工具集/技能/连接器/本机能力计数 chips。
+  - 新增 `CapabilityMarketTab.tsx`：未绑定 key 时展示 SkillHub 连接引导卡（输入 Key / 保存并连接 / 获取 API Key 外链）；已绑定展示连接状态、Key 指纹提示与断开连接；社区技能搜索（420ms 防抖）、分类 chips 筛选、卡片网格（monogram 色块图标、作者·分类、描述、标签、下载/星标、安装/已安装/外链）；本地技能网格（来源、版本、触发词、分类、运行、卸载带确认弹窗）；消息网关渠道卡片（绑定状态、测试、去配置）；加载/错误/重试/空态齐全。
+  - `25-capability.css` 全量重设计：40px 彩色图标磁贴（profile 蓝 / browser 青 / computer 紫 / mcp 橙 / gateway 绿 / skill 品红 + 6 档 monogram 色），卡片圆角 16px、标题 20–22px、正文 13–13.5px、输入框 40px 高、配置字段两列网格（textarea 跨列）、动作卡分区标题，亮/暗主题均适配；新增约 60 条中英文 i18n 键。
+- **测试**：`tests/test_capabilities.py` 新增 `TestCapabilityMarket` 5 条（缺 key 降级、key 存取与 0600 权限、远程搜索 installed 标记、SkillHub 异常降级、API 200/400/local-only）；`SkillsPanel.test.tsx` 扩充到 17 条（市场引导、Key 保存后远程列表与安装、搜索/分类筛选/断开、运行与卸载确认）。
+
+## [1.20.0] - 2026-12-25
+### 能力中心重做（对标 Harness 插件模块）：能力配置 + 能力列表双视图，全部接入真实后端
+- **后端**（`entelechy/capabilities.py` 新增 + `api_server.py` 接线）：
+  - `GET /capabilities/config`：返回 `revision`、`writable` 与 `tools` / `browser` 两个配置命名空间的字段元数据（label_key/hint_key/options/min/max/step）、当前值、默认值、已覆盖标记。
+  - `POST /capabilities/config`：`{namespace, patch, revision}` 校验并写盘（config.json 去除 api_key、0600；浏览器策略复用 `save_browser_policy`）；revision 不一致返回 409 `{code:"conflict", detail:"设置已在其他位置更新。请放弃修改后重试。"}`；非法值 400；写盘失败 500；已加入 local-only 变更守卫。
+  - `GET /capabilities/inventory`：聚合真实工具集 profile（core/office/coding/web/computer/experimental/admin/all）、技能、MCP、消息网关、浏览器中继、电脑操控；输出分组（任务能力/全局能力）、启用/条件启用/停用/失败状态、禁用条件、配置与运行状态、工具/触发词明细；单一来源异常只记入 `group.errors`，不影响整体返回。
+  - 持久化逻辑抽出 `capabilities.persist_config`，`api_server._persist_config` 改为委托。
+- **前端**（`SkillsPanel.tsx` 内部重写为 `CapabilityCenter`，新增 `CapabilityConfigTab.tsx` / `CapabilityActions.tsx` / `capabilityShared.tsx` / `25-capability.css`）：
+  - 「能力配置」：可展开卡片、字段暂存草稿、已覆盖徽标、未保存标记、单字段恢复默认 / 整组恢复默认 / 放弃修改 / 保存（保存中/已保存/失败状态），数值范围本地预校验，409 冲突保留草稿并提示重新加载，只读态与加载/空态/重试。
+  - 真实动作卡：电脑操控（权限状态 + 请求权限 / 打开系统设置）、MCP 服务器（增删刷新，删除带确认弹窗）、消息网关（渠道绑定状态 + 连接测试 + 去配置）、技能市场（本地技能运行/卸载 + 远程检索/安装）。
+  - 「能力列表」：分组卡片 + 搜索（Esc 清空）+ 计数摘要 + 启/停/条件启用/失败标签，展开查看完整模块名、来源、禁用条件、配置状态、运行状态及工具/触发词/路径等明细；加载、空态、无匹配、失败重试齐全。
+  - 移除写死的插件 / 伙伴演示数据与分类；新增中英文 i18n 键约 200 条。
+- **测试**：新增 `tests/test_capabilities.py`（25 条：配置快照、保存持久化、revision 冲突、非法 patch、浏览器策略、inventory 合并/默认 profile 切换/故障隔离、API 200/409/400、local-only 守卫）；重写 `client/src/components/SkillsPanel.test.tsx`（13 条覆盖配置草稿/保存/冲突/校验/重试、清单分组/展开/搜索/Esc/错误重试、MCP/网关/技能/电脑操控动作卡）。
+
+## [1.19.3] - 2026-12-25
+### computer use 修复：computer profile 在运行链路真正生效
+- 修复 `_ensure_run_task` 中硬编码允许 profile 集合缺少 `computer`/`experimental` 的问题：抽出 `_apply_run_tool_profile` 并改用 `VALID_PROFILES`；任务按意图选中 `computer` 或显式 `tool_profile="computer"` 时，运行器真正向模型暴露 12 个电脑操作工具（此前回落 `core`，模型看不到这些工具、无法调用）。
+- `config.py` 的 `default_profile` 允许 `computer`；`runner_prompt.py` 增加 computer profile 提示（先查权限、截图坐标按逻辑点 1:1）。
+- 实测（1.19.2 安装版 + admin profile）：`window_list` 返回 4 个窗口及逻辑点 bounds（无屏幕录制权限时标题为空）；`ui_inspect` 读取 Edge 界面元素树成功（AXApplication/AXWindow 等 6 项，含标题与 bounds）。
+- 测试：`test_computer_use.py` 新增 `_apply_run_tool_profile` 守卫（computer 生效、非法 profile 保持 core）。
+
+## [1.19.2] - 2026-12-25
+### computer use 授权引导修复：辅助功能登记
+- `request_accessibility_permission` 先真实发起一次 AX 请求（`_ax_probe_registration`：系统级 `AXFocusedApplication` 读取），让 macOS 把后端进程 `entelechy-backend` 真正登记进「辅助功能 / 系统与App保护覆盖」授权列表并触发系统提示；仅查询 `AXIsProcessTrusted` 不会登记（此前只勾选 Entelechy 桌面应用无法覆盖后端守护进程）。
+- 测试：新增 `_ax_probe_registration` 守卫测试。
+
+## [1.19.1] - 2026-12-25
+### computer use 授权引导（屏幕录制 / 辅助功能）
+- `computer_use_status(prompt=true)` 与 `POST /computer/request-permissions`：从后端进程触发 macOS「屏幕录制」（`CGRequestScreenCaptureAccess`）与「辅助功能」（`AXIsProcessTrustedWithOptions` + `kAXTrustedCheckOptionPrompt`）系统授权弹窗，自动把后端加入 系统设置 对应授权列表；`open_settings=true` 同时打开两个隐私面板（`open_privacy_settings`）。
+- 新增 `request_permissions / request_screen_recording_permission / request_accessibility_permission / open_privacy_settings`；macOS 仍需用户本人在系统弹窗/设置里确认开关（系统限制，无法由程序代勾）。
+- 测试：`tests/test_computer_use.py` 新增 5 条授权引导守卫（提示状态、非 macOS、打开设置、status prompt 合并、API 端点）。
+
+## [1.19.0] - 2026-12-25
+### computer use 能力升级（逻辑点截图 · 拖拽 · 窗口/界面元素树 · computer profile）· 前端默认项目显示「默认」
+- **屏幕捕获升级**（`entelechy/tools/computer_use.py`）：
+  - 修复 Retina 坐标错位：截屏后统一缩放到逻辑点分辨率（`width/height` 与 `mouse_click` 坐标 1:1），保留 `pixel_width/pixel_height/scale`；同时返回显示器列表、前台应用与光标位置。
+  - 默认落盘 generated 目录并返回 `screenshot_url`（`/generated/...`），支持 `region`（逻辑点 `WxH+X+Y`）。
+- **新增能力**：
+  - `window_list`：CGWindowListCopyWindowInfo 返回屏幕窗口（应用/标题/pid/逻辑点 bounds），支持按应用过滤与 `include_all`。
+  - `ui_inspect`：通过 macOS Accessibility API（ctypes）读取前台/指定 pid 的界面元素树（role/title/value/description/bounds/enabled/focused，按 index 编号，支持 query 过滤与截断标记）。
+  - `ui_action`：按 `ui_inspect` 的 index 执行 press / focus / set_value（AXPress / AXFocused / AXValue）。
+  - `mouse_drag`：平滑拖拽（按下 → 插值拖拽 → 松开），支持左右键与时长。
+  - `keyboard_type` 新增 `method=auto|type|paste`：长文本/非 ASCII 自动走剪贴板粘贴（pbcopy + cmd+v）并恢复原剪贴板；Unicode 输入支持 UTF-16 代理对；`mouse_scroll` 支持横向 `delta_x`；`keyboard_hotkey` 扩充键码（capslock/forwarddelete/f13-f20 等）。
+  - `computer_use_status` 扩展：显示器尺寸/缩放、前台应用、光标、`ax_trusted`；新增 `GET /computer/status`（锁屏/后台时显示器列表为空则回退主显示器）。
+- **工具面与 profile**：新增 `computer` profile（12 个电脑操作工具，叠加 core，不常驻 core），按任务意图（截屏/鼠标/键盘/点击/系统设置/访达等）自动升级，也可 `tool_profile="computer"` 显式启用；注册表 87 个（+4）。
+- **前端**：
+  - 步骤流新增 computer 工具人话映射与「操作电脑」分组；新增 `ComputerToolCard` 内联展示电脑截图、窗口列表与界面元素（index/role/title/bounds）。
+  - 项目显示统一：后端默认项目 id `default` 在顶栏、侧栏、项目菜单、对话标题、记忆卡片中统一显示为「默认」（英文界面 Default），新增 `projectLabel` 工具函数。
+- **测试**：`tests/test_computer_use.py` 新增截图缩放/区域校验、拖拽事件序列、剪贴板粘贴与恢复、窗口过滤、ui_inspect 权限/过滤/index、ui_action 守卫与分发、computer profile 意图选择与 API 状态端点；更新工具计数守卫（83→87）；Vitest 新增 `projectLabel.test.ts`、`ComputerToolCard.test.tsx`，扩充 `activity.test.ts` 与 `Sidebar.test.tsx`（default → 默认 显示守卫）。
+
+## [1.18.0] - 2026-12-25
+### P1-4 前端中继：Agent 直接操作桌面 WKWebView「网页」标签
+- **前端中继链路**（`entelechy/tools/native_browser.py`、`entelechy/api_server.py`、`client/src/lib/nativeBrowserBridge.ts`）：
+  - 后端进程级命令队列 `NativeBrowserRelay`（线程安全队列 + concurrent future，跨事件循环可用）；新增 `GET /browser/native/next?wait=20` 长轮询领取命令、`POST /browser/native/result` 回传结果（仅本机/回环客户端）；`/browser/status` 新增 `native`（`frontend_connected` / `pending`）。
+  - 桌面端 `nativeBrowserBridge.ts` 在 App 挂载后持续长轮询：`navigate` → 通过工作区宿主确保/激活网页标签，新建标签复用 `BrowserTab` 自己的 `browser_open` 加载，监听 `browser-loaded` finished 事件等加载完成；`eval` → 调用 Rust 新增命令 `browser_eval` 在 `ws-browser` WKWebView 内执行脚本；`close` → 关闭网页标签；结果统一 `POST /browser/native/result`。
+  - `BrowserTab` 激活时向中继注册控制句柄（`navigate` 复用地址栏同一套 `go()`，历史/标题/域名策略一致）；`App.tsx` 注册宿主能力（确保/激活/关闭网页标签）并启动桥接。
+  - Rust 新增 `browser_eval`（async 命令 + `eval_with_callback` + `tauri::async_runtime::channel` 回传原始结果文本）。
+  - 后端重启恢复：Rust 看门狗在后端恢复时补发 `backend-ready` 并每 15s 发送 `backend-heartbeat`；前端中继监听事件立即唤醒重试，修复锁屏/后台窗口下 WebKit 挂起 JS 定时器导致中继断线后不再重连的问题。
+  - 看门狗防误杀：`port_is_alive` 探测超时 300ms→1.2s，且连续两次探测失败才判定后端离线（锁屏/后台 App Nap 延迟线程唤醒时不再误用 `launchctl kickstart -k` 杀死健康后端）。
+- **工具优先走原生标签**（`entelechy/tools/browser.py`、`entelechy/tools/web_enhanced.py`）：
+  - 回退顺序改为：桌面原生 WKWebView 中继（前端在线时）→ Playwright/Chromium 引擎 → WebBridge → httpx 静态抓取；`browser_navigate / click / fill / extract / close` 与 `browser_interact`（click/fill/scroll/execute_js/snapshot/wait_for_element/submit_form）返回 `engine="native"`；`browser_screenshot` 仍走 Playwright/WebBridge（WKWebView 无截图通道）。
+  - 中继报错/超时/离线自动回退，不伪造成功；工具描述更新为「优先桌面内置浏览器标签」。
+- **测试**：新增 `tests/test_p1_4_native_relay.py`（队列/存活/超时、API 端点与状态、假桌面前端驱动的全部 browser_* / browser_interact 分支、失败回退静态抓取、中继离线不劫持 Playwright）；Vitest 新增 `src/lib/nativeBrowserBridge.test.ts`（navigate/eval/close/错误处理与双重 JSON 解析）。
+
+## [1.17.0] - 2026-12-25
+### P1-4 browser_* 接入真浏览器（Playwright/Chromium）· P2-1 MCP 连接器
+- **P1-4 真浏览器工具链**（`entelechy/tools/browser.py`、`entelechy/tools/web_enhanced.py`）：
+  - `browser_navigate / click / fill / extract / screenshot / close` 改为优先驱动内置 Playwright/Chromium 引擎（`entelechy/browser/automation.py`），真正渲染页面、执行 JS、保留会话；返回 `engine="playwright"` 与真实 title/url/text/links。
+  - `browser_interact` 的 click / fill / scroll / execute_js / snapshot / wait_for_element / submit_form 走同一个真实浏览器会话（`web_interact / web_take_snapshot / web_wait_for_element / web_form_submit` 增加引擎分支）。
+  - 回退顺序：Playwright 引擎（可用时）→ WebBridge → httpx 静态抓取，行为不回归；引擎报错时明确返回 `success=false` 不伪造成功。
+  - 实测（真实引擎）：`browser_navigate("https://example.com")` → Example Domain / 917 字正文；`browser_interact execute_js` 返回真实 `document.title`；`browser_screenshot` 落盘 `/Users/.../generated/browser_*.png`；`browser_close` 正常收尾。
+  - 测试：新增 `tests/test_p1_4_browser_engine.py`（FakeEngine 覆盖 6 个工具 + 合并交互工具 + 引擎失败/不可用回退）；旧回退/WebBridge 用例显式关闭引擎（`test_gap_1_2.py` 模块级 fixture、`test_w30_browser_policy.py`）。
+- **P2-1 MCP 连接器**：
+  - 新增 `entelechy/tools/mcp_runtime.py`：配置文件 `~/.config/entelechy/mcp_servers.json`（`ENTELECHY_MCP_CONFIG` 可覆盖），进程级 `MCPRuntime` 懒加载、按需连接、调用转发、支持 http/sse/stdio 三种 transport。
+  - 模型工具：新增 `mcp_list_tools`（列出服务器与工具）与 `mcp_call_tool`（按 `server + tool + arguments` 调用），进入 core profile；注册表 83 个（P0 81 + MCP 2），core 56。
+  - 修复 `MCPManager._discover_tools`：无论是否挂 ToolRegistry 都维护 `tool -> server` 映射，并为自动注册的 ToolSpec 补上真实 handler（原实现缺 `handler` 会抛 TypeError）。
+  - API：`GET/POST /mcp/servers`、`DELETE /mcp/servers/{name}`、`POST /mcp/servers/{name}/refresh`、`POST /mcp/call`。
+  - 能力中心（`SkillsPanel` 连接器 tab）新增「MCP 服务器」区块：名称/地址输入 + 添加、服务器卡片（连接状态/工具数/移除）、详情弹窗显示工具名；`api.ts` 新增 `getMcpServers / addMcpServer / removeMcpServer / callMcpTool`。
+  - 测试：新增 `tests/test_p2_mcp_connectors.py`（配置往返/transport 推断、运行时列表/调用/错误、模型工具、API 端点、本地真实 HTTP JSON-RPC MCP 服务器全链路）；Vitest `SkillsPanel.test.tsx` 新增连接器页 MCP 列表与添加用例。
+
+## [1.16.0] - 2026-12-25
+### 工具面收敛（113 → 81）· 搜索引用编号 · 交互式图表
+- **P0 工具收敛：内置工具 113 → 81，模型可见 core 60 → 54**（`entelechy/tools/profiles.py` 新增 `RETIRED_TOOLS` / `EXPERIMENTAL_TOOLS`，`registry.register` 对下线工具直接跳过注册，实现保留在 `entelechy/tools/` 供内部/API 直接 import）：
+  - 定时任务：下线 `schedule_task / list_tasks / cancel_task / run_scheduled_task`，统一保留持久化 `automation_*` 一套。
+  - 通知：下线 `send_alert / gateway_status`，保留 `send_notification`（桌面/邮件/webhook）与 `gateway_send`（IM 推送）。
+  - 浏览器：`web_interact / web_form_submit / web_wait_for_element / web_take_snapshot` 四个 WebBridge 工具合并为 `browser_interact`（action=click|fill|scroll|wait|execute_js|snapshot|wait_for_element|submit_form），进入 core 与 web profile。
+  - 模型自带小工具下线：`text_summarize / text_extract_entities / text_extract_keywords / text_detect_language / json_query / csv_to_json / yaml_to_json`。
+  - 内部接口移出工具表：`remote_*` 7 个（手机配对/推送，改由 REST 调用）。
+  - 代码工作台链路下线：`code_session_*` 6 个（入口已下线，无 UI 承载）。
+  - 技能管理类下线：`skill_install / skill_uninstall / skill_update`（走能力中心 UI），保留 `skill_list / skill_search / skill_run`。
+  - 重依赖/占位工具移入 `experimental` profile（不进入任何默认 profile，仅显式启用）：`image_generate / video_generate / model3d_generate / run_stata_analysis / voice_transcribe`。
+  - 清理 `profiles.py` 过期元数据（`json_to_csv / xml_to_json / web_extract_structured / spawn_background_task`）与 `runner.py` 中的下线工具名。
+- **P1 搜索引用编号**：`web_search` 每条结果附带 `citation`（`[1]`…`[N]`）与 `index`，并在 `runner_prompt.py` 要求正文引注直接复用该编号，与前端「参考 N 篇资料」一致。
+- **P1 交互式图表**：`make_chart` 新增 `output=html`，生成自包含 HTML（内联 SVG + hover 数值提示/高亮，无外部脚本/无需联网），`output=png` 保持原行为。
+- **P1 步骤行语义映射补齐**：`activity.ts` 为 `browser_interact`（按 action 细分）、`duckdb_query`、`describe_image`、`paper_outline/paper_build`、`app_scaffold/app_check`、`delegate_task/spawn_job/job_status/task_board`、`automation_*` 增加人话标签（新增 7 条 zh/en i18n）。
+- **测试**：新增守卫 `tests/test_p0_tool_consolidation.py`（下线工具不在注册表、实现仍可 import、`browser_interact` 合并入口、experimental 不外泄、搜索引用编号、HTML 图表）；更新 `test_w03`（113→81、profile 断言）与 `test_w75`（tool_count ≥ 80）；Vitest `activity.test.ts` 新增合并工具面人话映射用例。
+
+## [1.15.0] - 2026-12-24
+### 顶部标签工作区（对标豆包）：右侧按钮开新标签页 · 标签关闭规则 · 资料库入口
+- **步骤行对齐豆包：不再显示「N 字」预览字数**（事件流预览上限 500 字，超过即恒显「500 字」易误导）；读取/抓取类步骤改为语义结果「已读取」，搜索步骤保留「参考 N 篇资料」，移除 `act.meta.chars`，新增守卫 `tests/test_w96_semantic_step_meta.py`。
+- **顶部「继续上次任务」横幅移除**：不再显示该横幅及相关状态，恢复任务走侧栏会话与任务页。
+- **内置浏览器可用性修复**：给原生 webview 设置完整 Safari UA（`Version/17.6 Safari/605.1.15`），修复百度等站点因默认 WKWebView UA 被判为不支持的客户端而陷入校验死循环 / 空白验证码页的问题；实测百度 / 必应 / 维基百科 / example.com 正常加载，标题写回、后退、离开工作区关闭原生层均正常。
+- **右侧抽屉收敛为顶部标签工作区**：移除右侧「成果工作台」抽屉、拖拽调宽与遮罩，聊天区恢复全宽；不再在首个动作/产物到达时自动展开侧栏。会话头部右上角面板按钮（`⌘⇧B` / 命令面板「打开新标签页」）改为进入标签工作区并打开「新标签页」。
+- **浏览器式标签栏（`WorkspaceTabBar`）**：前进/后退、原页面标签（进入标签前所在的首页或任务执行页）、产物/资料库/文件/终端/网页标签、`+` 新建、全部标签菜单与侧栏开关；`⌘T` 新建、`⌘W` 关闭当前、`⌘1..9` 切换。
+- **关闭规则（已确认）**：
+  - 关闭激活标签 → 优先右侧相邻，没有右侧落左侧；关闭非激活标签 → 当前标签不变。
+  - 关闭最后一个标签 → 退出标签工作区，回到进标签前的原页面（原来是首页就回首页，原来是任务执行页就回那个任务界面），不再自动补空白页。
+  - 关闭运行中的任务标签 → 任务在后台继续，不中断。
+  - 已存在空白「新标签页」时，`+` / 面板按钮只聚焦它，不再开第二个。
+- **新标签页（`NewTabPage`）**：聚焦的「搜索或输入网址」地址栏（回车交给网页标签，自动区分网址/搜索词）+ 4 个入口：打开项目文件夹、打开资料库文件、新建文件、打开终端。
+- **欢迎页按预览重做**：标题改为「今天想完成什么？」，副标题精简为「说明目标，我会拆解步骤、调用工具，把可验收的成果交到你手上。」；移除问候语、场景切换、提示卡、最近继续与底部快捷键行；输入框收进 Hero 正下方居中（宽 920px，隐藏工具栏分隔线），任务会话的输入框仍停靠底部；占位文案对齐为「发消息或创建任务… / 调用技能 @ 引用资料」。新增 `styles/20-welcome.css`（最后加载，仅 `.chat--home` 生效）。
+- **三屏全面对齐预览图**（`styles/21-preview-align.css`，最后加载，无 `!important`）：
+  - 侧栏：品牌行只留搜索（点开才显示输入框）与收起；导航改为 新工作任务 ⌘N（笔形）/ 工作台 / 定时任务 / 插件 · 技能 / 资料库（置顶）/ 更多（内含记忆中心、文件浏览、代码工作台、消息网关、轨迹检查）；去掉「本地」与最近计数；会话单行标题、激活白卡、待确认盾牌、操作按钮悬停浮现；底部改为账户行「登录 / 注册 · 本地模式 · 隐私优先」+ 设置齿轮。
+  - 顶栏：首页隐藏；任务页左侧收起侧栏 + 新任务，居中会话标题 + 「AI 生成可能有误 请核实」，右侧「…」任务/聊天菜单 + 打开新标签页面板按钮。
+  - 任务线程：680px 居中；左侧灰色圆角用户气泡；虚线「已处理」行；16.5px 叙述；31px 平面步骤；审批带去掉边框/蓝环，深色胶囊「允许一次」+ 文字按钮「本项目总是允许 / 拒绝」，链接文案改为「查看大纲与参数」。
+  - Composer：`+`、项目、权限、更多、麦克风、模型、发送/停止统一收进底部工具行；标签栏右侧改为列表 + 方形展开（收起/展开侧栏），原页面标签用笔形图标。
+  - 测试：更新受文案/结构影响的守卫（w47/w79/w80/w82 与 Vitest），新增 `tests/test_w91_preview_align.py`；a11y / 视觉基线脚本同步（首页无顶栏按钮，改用 ⌘⇧B 进入标签工作区），`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`、全量 pytest 2138 项通过。
+- **对标真实豆包工作截图细节收口**（`styles/22-doubao-align.css`，最后加载，无 `!important`）：标签工作区打开时隐藏聊天头（不再双层标题）；执行计划 / 质量自检默认折叠为单行安静行（点击展开原卡片内容）；回到最新改为右下 36px 圆形图标按钮（`title`/`aria-label`「回到最新」）；用户气泡右对齐（`#f4f4f5` / 暗色 token、14px 圆角、15px 字号）；耗时行改为可点开的一行明细（工具调用 N 次 · 阶段 M 个，中英 i18n）；标签栏激活标签加 1px 描边、关闭 × 仅激活/悬停可见；麦克风改为墨色实心圆形按钮（明暗主题一致）；默认不再渲染调试指标条（组件文件保留）；消息区隐藏滚动条；侧栏导航点击不再残留焦点高亮。新增 `tests/test_w92_doubao_align.py`，同步更新 w91 守卫与 PlanCard / QualityCard 的 Vitest 用例。
+- **产物与工具以标签打开**：对话内产物卡点击按文件名打开产物预览标签（同文件再次打开只聚焦）；工具卡「在工作台打开」→ 网页标签；侧栏新增「资料库」入口（激活时高亮并带置顶图标）。标签内容复用 `ArtifactsTab` / `FilesTab` / `FileBrowser` / `TerminalTab` / `InspectorBrowser` / `ArtifactPreview`（产物预览铺满标签内容区，不再是弹层）。
+- **状态模型（`useWorkspaceTabs`）**：纯状态机管理标签 / 激活 / 前进后退栈；`useWorkbench` 收敛为「引用回对话 + 网页请求」两处联动。
+- **样式与可访问性**：新增 `styles/19-workspace-tabs.css`（最后加载，无 `!important`）；标签栏采用按钮组 + `aria-current="page"` 表达激活态（避免并列的关闭按钮触发 axe `aria-required-children`）；e2e 的 axe / 视觉基线脚本改为覆盖新标签工作区（`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`，基线已刷新）。
+- **测试与验证**：新增 `tests/test_w90_workspace_tabs.py` 与 Vitest `useWorkspaceTabs` / `WorkspaceTabBar` / `NewTabPage` 用例；更新受抽屉移除影响的旧守卫（w23/w24/w25/w31/w48/w79/w80/w86/w88/w89）；typecheck、ESLint、vite build、全量 pytest 与 Playwright 实测（无右侧抽屉、面板按钮开新标签页、新标签页 4 入口、资料库标签、新标签去重、关闭激活标签落右侧、关闭最后一个回首页）通过。
+- **按钮冲突与侧栏文案修正**：移除任务页顶栏左侧重复的「收起侧栏 / 新任务」按钮（侧栏品牌行已有收起开关、主行即新任务入口）；侧栏顶部（含收起后的图标栏）留出 48px 安全间距，避免 logo 与 macOS 红绿灯窗口按钮贴得太近；收起态隐藏与红绿灯重叠的浮动 windowbar 展开按钮（rail 自带展开按钮）；主行「新工作任务」改回「新建任务」并去掉右侧 ⌘N 徽标；「插件 · 技能」改回「能力中心」。
+- **收起侧栏态对齐真实豆包工作**（`styles/23-collapsed.css`，最后加载，无 `!important`）：收起后不再显示窄图标栏，主区域占满全宽、首页 Hero 与输入框保持全宽居中；聊天头 / 标签栏 / 能力面板顶栏仅在收起态左侧留 92px 避让 macOS 红绿灯；首页左上为 32px 幽灵「展开侧栏」按钮、右上为命令面板 / 主题 / 设置三个快捷图标，任务页聊天头左侧与标签栏左侧各保留唯一的 `panelLeft` 展开入口（移除隐藏的 `.windowbar` 残留按钮），展开态（48px 顶部避让、侧栏收起开关、标签栏右侧方形按钮）不变。新增 `tests/test_w93_collapsed_state.py`，同步更新 w91 / w92 守卫与视觉基线。
+- **去掉顶端横幅，移除资料库 / 代码工作台 / 文件浏览入口**：`App.tsx` 不再渲染顶部待确认横幅与离线横幅（及相关状态/处理函数与 CSS，离线状态仅由顶栏连接指示呈现；待确认仍走对话内联审批卡与侧栏待确认标记）；侧栏移除「资料库」导航项与置顶高亮、「更多」里移除「文件浏览 / 代码工作台」（保留记忆中心 / 消息网关 / 轨迹检查），Rail 同步移除这两个视图，`CodePanel` / `FileBrowser` / `CodeDetailPane` 与 `ArtifactsTab` 标签分支下线；新标签页只保留「打开项目文件夹 / 新建文件 / 打开终端」三个入口；「新建文件」改为在项目文件夹创建空 `未命名.md`（重名递增 `未命名-2.md`…，走 `/fs/write`）后以产物标签打开；`useWorkspaceTabs` 移除 `library` / `editor` 标签类型。新增 `tests/test_w94_remove_entries.py`，更新 w18/w22/w23/w25/w26/w79/w86/w88/w89/w90/w91/w93 守卫与 Vitest；`A11Y_AXE_PASS`、`VISUAL_BASELINE_PASS`、全量 pytest 通过。
+- **工作区内置浏览器（对标 Trae / 豆包工作，`styles/24-browser.css` 最后加载、无 `!important`）**：网页标签改用专用 `BrowserTab`（旧 `InspectorBrowser` / `StatusPanel` 仅作 legacy 保留，不再挂载）：44px 工具条（后退 / 前进 / 刷新加载旋转 / 圆角地址胶囊：锁/地球图标 + 可编辑地址 + Enter 导航 + Esc 失焦 / 在系统浏览器打开）+ 加载进度线 + 铺满的原生 webview 画布；非桌面端不渲染假 iframe，显示居中空态「内置浏览器仅在桌面应用中可用」+「在系统浏览器打开」。Rust 新增 `browser_open`（`ws-browser` 专用 label，已存在即复用并重定位/导航的 upsert，创建时直接加载目标 URL、`.data_directory(app_data_dir/browser-profile)` 持久化 cookies/登录态）、`browser_set_bounds`、`browser_navigate`、`browser_close`（幂等）、`browser_nav` 优先作用于 `ws-browser`，并通过 `browser-loaded` 事件回传 `{ url, title, phase }`（`started`/`finished`，标题由 `document.title` 与 `on_document_title_changed` 补齐）。`useWorkspaceTabs` 新增 `updateTab(id, patch)`，页面加载后把真实标题 / 重定向后的 URL 同步回标签栏；地址 / 前进后退历史按标签保存在模块级 Map，切换网页标签保持 webview 存活并只导航，切到其它标签或关闭工作区即关闭原生层；`api.ts` 导出共享的 `normalizeUrl` / `checkDomain` / `loadPrefs`。新增 `client/src/components/BrowserTab.test.tsx` 与 `tests/test_w95_builtin_browser.py`，更新 w90/w91/w92/w93 守卫。
+
 ## [1.14.0] - 2026-12-24
 ### 对标 Trae 收口：审批不重复 · 顶部/聊天比例 · Composer 收敛 · 过程简洁 · 成果台重心
 - **审批横幅去重**：当前会话已渲染内联待确认卡时，顶部不再重复显示全局横幅（`bannerApprovals` 过滤 `inlinePendingIds`）；横幅仅在首页 / 其他视图 / 其他会话兜底出现，`去确认` 与 `允许一次` 保持可用；侧栏全量待确认徽标与首页隐藏 resume-goal 逻辑不变。

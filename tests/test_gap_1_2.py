@@ -20,6 +20,13 @@ from entelechy.tools.browser import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_real_browser_engine(monkeypatch):
+    """本模块验证 WebBridge / 静态抓取回退链路：显式关闭 P1-4 的真实浏览器引擎。"""
+    monkeypatch.setattr("entelechy.tools.browser._engine_ready", lambda: False)
+    monkeypatch.setattr("entelechy.tools.browser._engine_running", lambda: False)
+
+
 # ---------------------------------------------------------------------------
 # Gap 1 — GatewayRegistry
 # ---------------------------------------------------------------------------

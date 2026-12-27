@@ -27,7 +27,6 @@ interface Props {
   onOpenTrace?: () => void;
   sessionId?: string | null;
   folder?: string;
-  onOpenView?: (view: "files" | "code" | "trace") => void;
   tab?: WorkbenchTab;
   onTabChange?: (tab: WorkbenchTab) => void;
   browserRequest?: { url: string; nonce: number } | null;
@@ -77,7 +76,6 @@ export default function StatusPanel({
   width,
   sessionId,
   folder,
-  onOpenView,
   tab: controlledTab,
   onTabChange,
   browserRequest,
@@ -480,10 +478,9 @@ export default function StatusPanel({
             folder={folder}
             toast={toast}
             onQuoteToChat={onQuoteToChat}
-            onOpenView={onOpenView}
           />
         )}
-        {tab === "changes" && <ChangesTab toast={toast} onQuoteToChat={onQuoteToChat} onOpenView={onOpenView} />}
+        {tab === "changes" && <ChangesTab toast={toast} onQuoteToChat={onQuoteToChat} />}
         {tab === "terminal" && <TerminalTab folder={folder} />}
         {tab === "browser" && <InspectorBrowser toast={toast} sessionId={sessionId} request={browserRequest} />}
       </div>

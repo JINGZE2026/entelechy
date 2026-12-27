@@ -135,9 +135,10 @@ async def web_fetch(
     """
     max_len = max_length or _MAX_CONTENT_LENGTH
 
-    from entelechy.security.network_policy import validate_url
+    from entelechy.security.network_policy import BlockedUrlError, safe_http_get, validate_url
 
-    net_decision = validate_url(url)
+    workspace = (context or {}).get("workspace")
+    net_decision = validate_url(url, resolve_dns=True, workspace=workspace)
     if not net_decision.allowed:
         return {
             "success": False,
@@ -192,11 +193,16 @@ async def web_fetch(
                 }
             async with httpx.AsyncClient(
                 timeout=_TIMEOUT,
-                follow_redirects=True,
-                max_redirects=5,
+                follow_redirects=False,
                 headers={"Accept-Encoding": "identity"},
             ) as client:
-                resp = await client.get(url, headers=headers)
+                resp = await safe_http_get(
+                    client,
+                    url,
+                    headers=headers,
+                    max_redirects=5,
+                    workspace=workspace,
+                )
 
                 if resp.status_code >= 400:
                     if attempt == 0:
@@ -283,6 +289,13 @@ async def web_fetch(
                     "content_length": len(text),
                 }
 
+        except BlockedUrlError as exc:
+            return {
+                "success": False,
+                "url": url,
+                "error": f"Blocked by network policy ({exc.decision.code}): {exc.decision.reason}",
+                "content": None,
+            }
         except httpx.TimeoutException as exc:
             last_error = f"Timeout: {exc}"
             logger.warning("web_fetch timeout (attempt %d): %s", attempt + 1, url)

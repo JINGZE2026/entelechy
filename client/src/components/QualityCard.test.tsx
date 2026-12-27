@@ -28,11 +28,16 @@ const REPORT: ExecutionReport = {
 afterEach(() => setLocale("zh-CN"));
 
 describe("QualityCard", () => {
-  it("renders rubric items, score and execution report", () => {
+  it("keeps a quiet single-line summary by default and expands rubric, score and report on click", () => {
     render(<QualityCard quality={QUALITY} report={REPORT} />);
+    const toggle = screen.getByRole("button", { name: /质量自检/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("质量自检")).toBeTruthy();
     expect(screen.getByText(/待改进/)).toBeTruthy();
     expect(screen.getByText(/5\/6/)).toBeTruthy();
+    expect(screen.queryByText("报告文件已落盘")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("报告文件已落盘")).toBeTruthy();
     expect(screen.getByText("关键论断带编号引用 [n]（≥5）")).toBeTruthy();
     expect(screen.getByText("markers=2")).toBeTruthy();
@@ -44,12 +49,14 @@ describe("QualityCard", () => {
     expect(screen.getByText(/耗时 42s/)).toBeTruthy();
   });
 
-  it("collapses and expands", () => {
+  it("expands and collapses from the summary row", () => {
     render(<QualityCard quality={QUALITY} report={REPORT} />);
-    fireEvent.click(screen.getByRole("button", { name: /质量自检/ }));
+    const toggle = screen.getByRole("button", { name: /质量自检/ });
     expect(screen.queryByText("报告文件已落盘")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /质量自检/ }));
+    fireEvent.click(toggle);
     expect(screen.getByText("报告文件已落盘")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText("报告文件已落盘")).toBeNull();
   });
 
   it("localizes to en-US", () => {
@@ -57,6 +64,7 @@ describe("QualityCard", () => {
     render(<QualityCard quality={{ ...QUALITY, passed: true }} report={REPORT} />);
     expect(screen.getByText("Quality self-check")).toBeTruthy();
     expect(screen.getByText(/Passed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Quality self-check/ }));
     expect(screen.getByText("Deliverables")).toBeTruthy();
     expect(screen.getByText("Sources")).toBeTruthy();
   });

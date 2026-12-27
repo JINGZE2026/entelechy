@@ -113,6 +113,10 @@ else
   "$PYTHON_BIN" "$ROOT/scripts/bump_version.py" --check
 fi
 
+step "Architecture and test-quality ratchets"
+"$PYTHON_BIN" "$ROOT/scripts/architecture_guard.py"
+"$PYTHON_BIN" "$ROOT/scripts/test_quality_audit.py" --check
+
 # The VSIX is packaged before pytest: tests/test_w13c asserts the versioned
 # VSIX exists, so it must be built right after the version bump.
 step "Compile and package VS Code extension"
@@ -161,8 +165,27 @@ step "Build frozen backend sidecar"
 PYTHON="$PYTHON_BIN" "$ROOT/client/packaging/build_backend.sh"
 
 step "Build Tauri app bundle"
-(cd "$CLIENT_DIR" && npm run tauri build -- --bundles app)
+(cd "$CLIENT_DIR" && env -u NODE_OPTIONS npm run tauri build -- --bundles app)
 [[ -d "$APP_SRC" ]] || die "missing built app bundle: $APP_SRC"
+
+step "Verify / repair app bundle signature"
+if ! codesign --verify --deep --strict "$APP_SRC" >/dev/null 2>&1; then
+  if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+    codesign --force --deep --options runtime --timestamp \
+      --sign "$APPLE_SIGNING_IDENTITY" "$APP_SRC"
+  else
+    echo "==> app signature invalid after bundling; applying ad-hoc deep signature"
+    codesign --force --deep --sign - "$APP_SRC" >/dev/null
+  fi
+fi
+codesign --verify --deep --strict "$APP_SRC" \
+  || die "built app signature is invalid: $APP_SRC"
+
+step "Package DMG"
+"$ROOT/client/packaging/package_dmg.sh" "$APP_SRC" >/dev/null
+DMG_GLOB=("$CLIENT_DIR"/src-tauri/target/release/bundle/dmg/Entelechy_"$TARGET_VERSION"_*.dmg)
+[[ -f "${DMG_GLOB[0]}" ]] || die "missing built DMG for $TARGET_VERSION"
+echo "dmg             : ${DMG_GLOB[0]}"
 
 quit_entelechy() {
   osascript -e 'tell application "Entelechy" to quit' >/dev/null 2>&1 || true
@@ -211,9 +234,33 @@ if [[ $SKIP_INSTALL -eq 0 ]]; then
     step "Install to $APP_DEST"
     quit_entelechy
     stop_agents
-    wait_no_entelechy || true
-    rm -rf "$APP_DEST"
-    ditto "$APP_SRC" "$APP_DEST"
+    wait_no_entelechy || die "Entelechy processes still running; refusing to overwrite $APP_DEST"
+
+    codesign --verify --deep --strict "$APP_SRC" \
+      || die "built app signature is invalid: $APP_SRC"
+
+    # Stage and verify next to the destination, then swap with rollback so a
+    # failed copy never leaves a half-written or unsigned /Applications app.
+    INSTALL_STAGE="$(mktemp -d /Applications/.entelechy-install.XXXXXX)"
+    BACKUP_APP="/Applications/.Entelechy.app.backup.$$"
+    cleanup_install_stage() { rm -rf "$INSTALL_STAGE"; }
+    trap cleanup_install_stage EXIT
+    ditto "$APP_SRC" "$INSTALL_STAGE/Entelechy.app"
+    codesign --verify --deep --strict "$INSTALL_STAGE/Entelechy.app" \
+      || die "staged app signature is invalid"
+    rm -rf "$BACKUP_APP"
+    if [[ -d "$APP_DEST" ]]; then
+      mv "$APP_DEST" "$BACKUP_APP"
+    fi
+    if ! mv "$INSTALL_STAGE/Entelechy.app" "$APP_DEST"; then
+      [[ -d "$BACKUP_APP" ]] && mv "$BACKUP_APP" "$APP_DEST"
+      die "failed to move staged app into $APP_DEST"
+    fi
+    rm -rf "$BACKUP_APP"
+    rm -rf "$INSTALL_STAGE"
+    trap - EXIT
+    codesign --verify --deep --strict "$APP_DEST" \
+      || die "installed app signature is invalid: $APP_DEST"
 
     # Migrate an existing backend LaunchAgent from the legacy onefile path
     # (Contents/MacOS/entelechy-backend) to the onedir resource path.
@@ -223,6 +270,8 @@ if [[ $SKIP_INSTALL -eq 0 ]]; then
     fi
 
     uid="$(id -u)"
+    # Two independent LaunchAgents: ai.entelechy.backend serves the desktop API
+    # on 18755, com.entelechy.daemon runs IM gateways (Feishu/WeChat/...).
     if [[ -f "$LAUNCH_BACKEND" ]]; then
       launchctl bootstrap "gui/$uid" "$LAUNCH_BACKEND" || true
       launchctl print "gui/$uid/ai.entelechy.backend" >/dev/null 2>&1 \

@@ -71,7 +71,7 @@ describe("ActivityStream", () => {
     expect(screen.getByText("读取网页 www.xjufe.edu.cn/xbzs.htm")).toBeInTheDocument();
     expect(screen.getByText(/将访问外部网站 www.xjufe.edu.cn/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "查看操作参数" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看大纲与参数" }));
     expect(screen.getByText(/"url": "https:\/\/www.xjufe.edu.cn\/xbzs.htm"/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "本项目总是允许" }));

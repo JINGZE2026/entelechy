@@ -97,7 +97,7 @@ class TestSlideRewriteBackend:
         assert any("新要点一" in t for t in texts)
 
     def test_rewrite_api_route_registered(self):
-        text = (ROOT / "entelechy/api_server.py").read_text(encoding="utf-8")
+        text = (ROOT / "entelechy/api_artifacts.py").read_text(encoding="utf-8")
         assert '@app.post("/artifacts/{artifact_id}/rewrite")' in text
         assert "upgrade_pptx_slide" in text
         api_client = (ROOT / "client/src/api.ts").read_text(encoding="utf-8")

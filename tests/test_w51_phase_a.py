@@ -76,8 +76,14 @@ class TestBudgetAndRouting:
 
         policy = {"tool_profile": "core", "max_iterations": 15, "max_tool_calls": 50}
         assert resolve_task_profile("帮我做一份行业研究并输出 Word 文档", policy) == "office"
-        assert policy["max_iterations"] >= 30
-        assert policy["max_tool_calls"] >= 60
+        # Explicit user budgets are respected rather than silently raised.
+        assert policy["max_iterations"] == 15
+        assert policy["max_tool_calls"] == 50
+        # Missing budgets get the profile defaults.
+        defaults = {"tool_profile": "core"}
+        resolve_task_profile("帮我做一份行业研究并输出 Word 文档", defaults)
+        assert defaults["max_iterations"] == 30
+        assert defaults["max_tool_calls"] == 60
 
     def test_web_intent_not_hijacked_by_weak_word(self):
         from entelechy.tools.profiles import select_tool_profile

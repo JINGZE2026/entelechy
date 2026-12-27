@@ -54,7 +54,7 @@ class WorkspaceTrustStore:
         key = self.normalize(workspace)
         with self._lock:
             entry = self._load().get(key)
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or "trusted" not in entry:
             # The app-managed default workspace (used when the user has not
             # picked a project folder) is safe by construction and needs no
             # manual trust prompt; explicit untrust decisions still win.
@@ -76,7 +76,9 @@ class WorkspaceTrustStore:
         key = self.normalize(workspace)
         with self._lock:
             data = self._load()
-            data[key] = {"trusted": True, "updated_at": time.time()}
+            entry = dict(data.get(key) or {})
+            entry.update({"trusted": True, "updated_at": time.time()})
+            data[key] = entry
             self._save(data)
         return {"workspace": key, "status": STATUS_TRUSTED, "trusted": True}
 
@@ -84,9 +86,43 @@ class WorkspaceTrustStore:
         key = self.normalize(workspace)
         with self._lock:
             data = self._load()
-            data[key] = {"trusted": False, "updated_at": time.time()}
+            entry = dict(data.get(key) or {})
+            entry.update({"trusted": False, "updated_at": time.time()})
+            data[key] = entry
             self._save(data)
         return {"workspace": key, "status": STATUS_UNTRUSTED, "trusted": False}
+
+    def allowed_tools(self, workspace: str | Path) -> set[str]:
+        """Return the tools explicitly allowed for this workspace only."""
+        key = self.normalize(workspace)
+        with self._lock:
+            entry = self._load().get(key)
+        if not isinstance(entry, dict):
+            return set()
+        values = entry.get("allowed_tools") or []
+        if not isinstance(values, list):
+            return set()
+        return {str(v).strip() for v in values if str(v).strip()}
+
+    def allow_tool(self, workspace: str | Path, tool_name: str) -> dict[str, Any]:
+        """Persist a workspace-scoped tool allow without changing trust state."""
+        key = self.normalize(workspace)
+        tool = str(tool_name or "").strip()
+        if not tool:
+            raise ValueError("tool_name is required")
+        with self._lock:
+            data = self._load()
+            entry = dict(data.get(key) or {})
+            current = entry.get("allowed_tools") or []
+            if not isinstance(current, list):
+                current = []
+            entry["allowed_tools"] = sorted(
+                {str(v).strip() for v in current if str(v).strip()} | {tool}
+            )
+            entry["updated_at"] = time.time()
+            data[key] = entry
+            self._save(data)
+        return {"workspace": key, "allowed_tools": list(entry["allowed_tools"])}
 
     def remove(self, workspace: str | Path) -> bool:
         key = self.normalize(workspace)

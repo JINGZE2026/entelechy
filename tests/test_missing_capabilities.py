@@ -44,6 +44,12 @@ async def test_web_extract_structured_static_selectors(monkeypatch):
             assert url == "https://example.test"
             return Response()
 
+    import socket
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
     monkeypatch.setattr(web, "_is_webbridge_available", lambda: False)
     monkeypatch.setattr(web.httpx, "AsyncClient", lambda **kwargs: Client())
     result = await web.web_extract_structured(

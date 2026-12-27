@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
 
-RUBRIC_TASK_TYPES = ("research", "data", "app", "paper", "ppt", "general")
+RUBRIC_TASK_TYPES = ("research", "data", "app", "paper", "ppt", "document", "coding", "general")
 
 _CODE_EXTS = (
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
@@ -137,13 +137,15 @@ _TYPE_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("data", ("csv", "数据", "统计", "图表", "excel", "xlsx", "可视化", "报表", "data analysis")),
     ("app", ("网页应用", "小工具", "应用", "html", "前端", "网站", "小程序", "web app", "todo", "待办")),
     ("research", ("调研", "研究报告", "深度研究", "research", "进展", "行业分析")),
+    ("document", ("文档", "报告", "word", "docx", "项目方案", "实施方案", "说明书", "工作总结")),
+    ("coding", ("开发", "写代码", "代码", "修复", "bug", "重构", "函数", "pytest", "单元测试", "脚本", "cli", "api", "程序")),
 ]
 
 
 def infer_task_type(task_text: str, planned: str | None = None) -> str:
     """计划给出的 task_type 优先；缺失/general 时按任务文本关键词推断。"""
     key = str(planned or "").strip().lower()
-    if key in {"research", "data", "app", "paper", "ppt"}:
+    if key in {"research", "data", "app", "paper", "ppt", "document", "coding"}:
         return key
     text = str(task_text or "").lower()
     for task_type, keywords in _TYPE_KEYWORDS:
@@ -712,6 +714,36 @@ def _ppt_items(ws: Path | None, task_text: str, plan_hints: list[str], invocatio
         ))
     except Exception as exc:  # noqa: BLE001
         logger.debug("pptx render audit skipped in rubric: %s", exc)
+    # Phase B PPT brief: check user-specified sections/numbers, not just generic
+    # slide count and layout.  "封面" is generated automatically and therefore
+    # not required as literal slide text.
+    try:
+        from entelechy.playbooks import resolve_playbook
+
+        playbook = resolve_playbook(task_text)
+        if playbook is not None and playbook.id == "ppt":
+            brief = playbook.build_brief(task_text)
+            sections = [s for s in brief.required_sections if s != "封面"]
+            if sections:
+                missing_sections = [s for s in sections if s not in stats["text"]]
+                items.append(RubricItem(
+                    "sections",
+                    "用户指定的章节/内容已覆盖",
+                    not missing_sections,
+                    "缺失：" + "、".join(missing_sections) if missing_sections else "、".join(sections),
+                    "在内容页中补齐：" + "、".join(missing_sections),
+                ))
+            if brief.expected_numbers:
+                missing_numbers = [n for n in brief.expected_numbers if n not in stats["text"]]
+                items.append(RubricItem(
+                    "expected_numbers",
+                    "用户指定的关键数字已出现",
+                    not missing_numbers,
+                    "缺失：" + "、".join(missing_numbers) if missing_numbers else "、".join(brief.expected_numbers),
+                    "把关键数字写入相关页面并注明来源：" + "、".join(missing_numbers),
+                ))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ppt brief rubric check skipped: %s", exc)
     return items
 
 
@@ -730,6 +762,89 @@ def _general_items(ws: Path | None, task_text: str, plan_hints: list[str], invoc
         "；".join(failures) if failures else "未发现失败输出",
         "修复验证输出中的报错后重新验证",
     ))
+    return items
+
+
+def _document_items(ws: Path | None, task_text: str, plan_hints: list[str], invocations: list[dict[str, Any]]) -> list[RubricItem]:
+    items: list[RubricItem] = []
+    main = _pick_deliverable(ws, (".docx", ".md", ".markdown"), task_text, plan_hints)
+    if main is None:
+        return [RubricItem(
+            "deliverable_exists", "文档已落盘（docx/md）", False, "工作区未找到 docx/md 文档",
+            "用 make_docx 结构化生成文档，或 file_write 写入 .md",
+        )]
+    items.append(RubricItem("deliverable_exists", "文档已落盘（docx/md）", True, main.name))
+    if main.suffix.lower() == ".docx":
+        meta = _docx_meta(main)
+        text, headings, tables = meta["text"], meta["headings"], meta["tables"]
+    else:
+        text = _read_text(main)
+        headings = re.findall(r"^#{1,6}\s+.+$", text, re.MULTILINE)
+        tables = len(re.findall(r"^\s*\|.*\|\s*$", text, re.MULTILINE))
+    items.append(RubricItem(
+        "structure", "标题/章节层级存在", len(headings) >= 2,
+        f"headings={len(headings)}",
+        "为文档补充清晰的一级/二级标题结构",
+    ))
+    try:
+        from entelechy.core.deliverable_spec import derive_constraints
+
+        required = list(derive_constraints(task_text, "docx").get("required_sections") or [])
+    except Exception:  # noqa: BLE001
+        required = []
+    if required:
+        missing = [s for s in required if s not in text]
+        items.append(RubricItem(
+            "sections", "用户指定的章节齐全", not missing,
+            "缺失：" + "、".join(missing) if missing else "、".join(required),
+            "补齐指定章节：" + "、".join(missing),
+        ))
+    min_chars = _task_int(task_text, [r"不少于\s*(\d+)\s*字", r"至少\s*(\d+)\s*字", r"(\d+)\s*字以上"], 600)
+    chars = _cjk_len(text)
+    items.append(RubricItem(
+        "min_chars", f"正文不少于 {min_chars} 字", chars >= min_chars, f"chars={chars}",
+        f"扩写正文至不少于 {min_chars} 字（当前 {chars}）",
+    ))
+    if _task_mentions(task_text, ("表格", "数据表", "明细表")):
+        items.append(RubricItem(
+            "tables", "要求的数据表已包含", tables >= 1, f"tables={tables}",
+            "在文档中加入真实数据表格（make_docx 的 tables 参数）",
+        ))
+    refs = _reference_entries(text)
+    markers = _citation_markers(text)
+    if refs or markers or _task_mentions(task_text, ("引用", "参考文献", "引注")):
+        unresolved = sorted({m for m in markers if m > len(refs)})
+        ok = (not markers and not refs) or (bool(refs) and not unresolved)
+        detail = f"markers={len(set(markers))}, refs={len(refs)}"
+        if unresolved:
+            detail += f"；未解析：{unresolved[:6]}"
+        items.append(RubricItem(
+            "citation_consistency", "引注与参考文献一致", ok, detail,
+            "补齐参考文献列表，使 [n] 与条目一一对应",
+        ))
+    failures = _failure_signals(invocations)
+    items.append(RubricItem(
+        "no_error_signals", "验证输出无失败信号", not failures,
+        "；".join(failures) if failures else "未发现失败输出",
+        "按验证输出中的报错修复后重新验证",
+    ))
+    return items
+
+
+def _coding_items(ws: Path | None, task_text: str, plan_hints: list[str], invocations: list[dict[str, Any]]) -> list[RubricItem]:
+    # Coding tasks share the executable-entry + smoke-after-write checks with
+    # the existing app rubric, with a test-run check when the task asks for it.
+    items = _app_items(ws, task_text, plan_hints, invocations)
+    if _task_mentions(task_text, ("测试", "pytest", "unit test", "test")):
+        ran = any(
+            str(inv.get("tool_name") or "") in {"shell_execute", "app_check", "code_execute"}
+            for inv in _succeeded(invocations)
+        )
+        items.append(RubricItem(
+            "test_run", "已运行测试/验证命令", ran,
+            "发现测试/验证调用" if ran else "未发现成功的测试/验证调用",
+            "在最后一次修改后运行 pytest/构建/冒烟测试并修复失败",
+        ))
     return items
 
 
@@ -760,6 +875,10 @@ def evaluate_rubric(
             items = _paper_items(ws, task_text, hints, invs)
         elif key == "ppt":
             items = _ppt_items(ws, task_text, hints, invs)
+        elif key == "document":
+            items = _document_items(ws, task_text, hints, invs)
+        elif key == "coding":
+            items = _coding_items(ws, task_text, hints, invs)
         else:
             items = _general_items(ws, task_text, hints, invs, answer)
     except Exception as exc:  # noqa: BLE001 - rubric must never break delivery
@@ -785,6 +904,7 @@ async def llm_quality_review(
     report: RubricReport,
     *,
     timeout: float = 30.0,
+    on_usage: Any = None,
 ) -> str:
     """LLM 评审（辅助）：返回简短改进建议文本；任何失败返回空串。"""
     import asyncio
@@ -805,6 +925,11 @@ async def llm_quality_review(
         else:
             coro = gateway(messages, None)
         resp = normalize_response(await asyncio.wait_for(coro, timeout=max(5.0, float(timeout))))
+        if on_usage is not None:
+            try:
+                on_usage(resp)
+            except Exception:  # noqa: BLE001
+                pass
         return str(resp.content or "").strip()[:600]
     except Exception as exc:  # noqa: BLE001
         logger.debug("llm quality review skipped: %s", exc)

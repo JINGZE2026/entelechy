@@ -17,6 +17,17 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+@dataclasses.dataclass
+class SubagentHandle:
+    handle_id: str
+    name: str
+    session_id: str
+    runner: Any
+    tools: list[str] | None = None
+    history: list[dict[str, str]] = dataclasses.field(default_factory=list)
+    last_run_id: str = ""
+
+
 def _safe_name(name: str, default: str = "subagent") -> str:
     cleaned = re.sub(r"[^0-9A-Za-z_\u4e00-\u9fff-]+", "_", str(name or "").strip()).strip("_")
     return cleaned[:32] or default
@@ -65,11 +76,14 @@ class AllowlistExecutor:
             {str(t) for t in allowed if str(t).strip()} if allowed else None
         )
         base_registry = getattr(base, "registry", None)
-        self.registry = (
-            AllowlistRegistry(base_registry, self.allowed)
-            if base_registry is not None
-            else None
-        )
+        if base_registry is not None and hasattr(base_registry, "scoped"):
+            self.registry = base_registry.scoped(self.allowed)
+        else:
+            self.registry = (
+                AllowlistRegistry(base_registry, self.allowed)
+                if base_registry is not None
+                else None
+            )
         self.config = getattr(base, "config", None)
         self.sandbox = getattr(base, "sandbox", None)
 
@@ -207,7 +221,13 @@ async def run_subagent(
 
     if not str(task or "").strip():
         return {"success": False, "error": "子任务描述不能为空"}
-    parent_context = getattr(parent_runner, "context", {}) or {}
+    parent_context = getattr(parent_runner, "context", None)
+    if not isinstance(parent_context, dict):
+        parent_context = {}
+        try:
+            parent_runner.context = parent_context
+        except Exception:  # noqa: BLE001
+            pass
     parent_policy: AgentRuntimePolicy = parent_runner.policy
     sub_policy = dataclasses.replace(
         parent_policy,
@@ -289,6 +309,20 @@ async def run_subagent(
             pass
     result = await runner.run(str(task), session_id=sub_session)
     success = result.status == "succeeded"
+    handle = SubagentHandle(
+        handle_id="sub_" + uuid.uuid4().hex[:12],
+        name=safe,
+        session_id=sub_session,
+        runner=runner,
+        tools=list(tools) if tools else None,
+        history=[
+            {"role": "user", "content": str(task)},
+            {"role": "assistant", "content": str(result.answer or "")},
+        ],
+        last_run_id=result.run_id,
+    )
+    handles = parent_context.setdefault("_subagent_handles", {})
+    handles[handle.handle_id] = handle
     return {
         "success": success,
         "result": result.answer,
@@ -296,8 +330,48 @@ async def run_subagent(
         "run_id": result.run_id,
         "session_id": sub_session,
         "name": safe,
+        "handle_id": handle.handle_id,
         "status": result.status,
         "iterations": result.iterations,
         "tool_calls": [tc.get("name") if isinstance(tc, dict) else str(tc) for tc in (result.tool_calls or [])],
+        "error": None if success else result.error,
+    }
+
+
+async def continue_subagent(
+    parent_runner: Any,
+    handle_id: str,
+    task: str,
+) -> dict[str, Any]:
+    """Send a follow-up task to a previously created sub-agent handle."""
+    if not str(task or "").strip():
+        return {"success": False, "error": "后续任务描述不能为空"}
+    handles = (getattr(parent_runner, "context", {}) or {}).get("_subagent_handles") or {}
+    handle = handles.get(str(handle_id or ""))
+    if not isinstance(handle, SubagentHandle):
+        return {"success": False, "error": f"未找到可继续的子代理：{handle_id}"}
+    handle.runner.context["prior_messages"] = list(handle.history)
+    result = await handle.runner.run(str(task), session_id=handle.session_id)
+    success = result.status == "succeeded"
+    handle.history.extend([
+        {"role": "user", "content": str(task)},
+        {"role": "assistant", "content": str(result.answer or "")},
+    ])
+    handle.last_run_id = result.run_id
+    return {
+        "success": success,
+        "result": result.answer,
+        "answer": result.answer,
+        "run_id": result.run_id,
+        "session_id": handle.session_id,
+        "name": handle.name,
+        "handle_id": handle.handle_id,
+        "continued": True,
+        "status": result.status,
+        "iterations": result.iterations,
+        "tool_calls": [
+            tc.get("name") if isinstance(tc, dict) else str(tc)
+            for tc in (result.tool_calls or [])
+        ],
         "error": None if success else result.error,
     }

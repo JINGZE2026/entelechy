@@ -57,6 +57,7 @@ class SandboxConfig:
     timeout: int = 30
     max_output_bytes: int = 1024 * 1024  # 1MB
     writable_paths: list[str] = field(default_factory=list)
+    extra_read_paths: list[str] = field(default_factory=list)
     workspace_read_only: bool = False
     docker_image: str = "python:3.12-slim"
     auto_detect: bool = True  # Auto-detect best available isolation
@@ -371,11 +372,28 @@ class Sandbox:
         allow_network = self.config.network == NetworkPolicy.ALLOW_ALL
         wrap_argv, isolation = wrap_command(
             command, cwd, allow_network=allow_network,
+            extra_read_paths=self.config.extra_read_paths,
         )
         isolation = dict(isolation or {})
         isolation["level"] = "subprocess"
         if self.config.network == NetworkPolicy.WHITELIST:
             isolation["network"] = "deny_whitelist_fail_closed"
+        if wrap_argv is None:
+            # Never silently run an unconfined subprocess when a confining
+            # SandboxLevel was requested.  SandboxLevel.NONE is the explicit
+            # opt-out path (_execute_raw).
+            return SandboxResult(
+                exit_code=-1,
+                stdout="",
+                stderr=(
+                    f"Sandbox unavailable ({isolation.get('reason') or 'no backend'}); "
+                    "command blocked (fail-closed)"
+                ),
+                timed_out=False,
+                execution_time=time.time() - start_time,
+                sandbox_level=SandboxLevel.SUBPROCESS,
+                isolation=isolation,
+            )
         if wrap_argv is not None:
             restricted_env["MPLCONFIGDIR"] = os.path.join(
                 tempfile.gettempdir(), "entelechy-mplconfig"
@@ -501,6 +519,67 @@ class Sandbox:
             output = output[:half] + "\n... [truncated] ...\n" + output[-half:]
 
         return output
+
+    def probe(self, workspace: str | None = None) -> dict[str, Any]:
+        """Actually apply a minimal confinement profile and report the result."""
+        report = dict(self.isolation_report(workspace))
+        backend = str(report.get("backend") or "")
+        if backend not in {"seatbelt", "bwrap"}:
+            return report
+        import shutil
+
+        binary = shutil.which("sandbox-exec" if backend == "seatbelt" else "bwrap")
+        if not binary:
+            report.update({
+                "available": False, "degraded": True, "integrity": "none",
+                "reason": f"{backend} executable not found",
+            })
+            return report
+        if backend == "seatbelt":
+            from entelechy.core.seatbelt import get_seatbelt_status
+
+            status = get_seatbelt_status()
+            if not status.available:
+                report.update({
+                    "available": False, "degraded": True, "integrity": "none",
+                    "reason": status.reason[:300],
+                })
+            return report
+
+        argv = [binary, "--ro-bind", "/", "/", "--unshare-net", "/bin/true"]
+        try:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True, timeout=3, check=False,
+            )
+            if proc.returncode != 0:
+                report.update({
+                    "available": False, "degraded": True, "integrity": "none",
+                    "reason": (proc.stderr or "sandbox probe failed").strip()[:300],
+                })
+        except Exception as exc:  # noqa: BLE001
+            report.update({
+                "available": False, "degraded": True, "integrity": "none",
+                "reason": f"sandbox probe failed: {type(exc).__name__}: {exc}",
+            })
+        return report
+
+    def confine(
+        self,
+        argv: list[str] | tuple[str, ...],
+        workspace: str | None = None,
+        *,
+        allow_network: bool = False,
+    ) -> tuple[list[str] | None, dict[str, Any]]:
+        """Return confined argv + isolation info for an explicit argv call."""
+        from entelechy.core.sandbox_backend import wrap_command
+
+        command = shlex.join([str(arg) for arg in argv])
+        return wrap_command(
+            command,
+            workspace or os.getcwd(),
+            allow_network=allow_network,
+            extra_read_paths=self.config.extra_read_paths,
+        )
 
     async def health_check(self) -> dict[str, Any]:
         """Check sandbox health and configuration."""

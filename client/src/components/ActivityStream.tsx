@@ -4,6 +4,7 @@ import { t, tf, useLocale } from "../i18n/strings";
 import { approvalActionLabel, approvalImpact, buildActivity, type ActivityGroup, type ActivityRow } from "../lib/activity";
 import CodeToolCard from "./CodeToolCard";
 import BrowserToolCard from "./BrowserToolCard";
+import ComputerToolCard from "./ComputerToolCard";
 import MediaToolCard from "./MediaToolCard";
 import DocumentToolCard from "./DocumentToolCard";
 import type { Turn } from "../types";
@@ -119,6 +120,9 @@ function RowDetail({
   }
   if (row.kind === "tool" && row.detailKind === "browser") {
     return <BrowserToolCard name={tool} args={row.args} result={row.result} status={status} onOpenInWorkbench={onOpenBrowser} />;
+  }
+  if (row.kind === "tool" && row.detailKind === "computer") {
+    return <ComputerToolCard name={tool} args={row.args} result={row.result} status={status} />;
   }
   if (row.kind === "tool" && row.detailKind === "media") {
     return <MediaToolCard name={tool} args={row.args} result={row.result} status={status} />;

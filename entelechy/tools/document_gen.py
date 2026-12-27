@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,34 @@ _MISSING = (
     "缺少文档生成依赖。请安装：pip install python-pptx python-docx openpyxl，"
     "然后重启 Entelechy 后端。"
 )
+
+# 中文字体在现代无衬线体下呈现最干净；python-pptx 的 font.name 只写 latin，
+# 这里同时写入 a:ea（东亚字体），避免中文回退成主题宋体显得老气。
+_PPT_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei"
+
+
+def _apply_east_asian_font(font_obj: Any, name: str) -> None:
+    try:
+        from pptx.oxml.ns import qn
+
+        rPr = getattr(font_obj, "_rPr", None)
+        if rPr is None:
+            return
+        ea = rPr.find(qn("a:ea"))
+        if ea is None:
+            ea = rPr.makeelement(qn("a:ea"), {})
+            rPr.append(ea)
+        ea.set("typeface", name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _apply_font(font_obj: Any, name: str) -> None:
+    try:
+        font_obj.name = name
+    except Exception:  # noqa: BLE001
+        pass
+    _apply_east_asian_font(font_obj, name)
 
 def _parse_chart_numbers(raw) -> list[float]:
     out: list[float] = []
@@ -49,7 +78,7 @@ def add_native_chart_shape(
     *,
     accent_rgb: tuple[int, int, int] = (38, 89, 189),
     light_rgb: tuple[int, int, int] = (195, 214, 245),
-    font_name: str = "PingFang SC",
+    font_name: str = _PPT_FONT,
 ) -> bool:
     """Insert a native, editable PowerPoint chart (bar/line/pie/hbar).
 
@@ -106,14 +135,14 @@ def add_native_chart_shape(
                     for r in p.runs:
                         r.font.size = Pt(15)
                         r.font.bold = True
-                        r.font.name = font_name
+                        _apply_font(r.font, font_name)
             except Exception:
                 pass
         else:
             chart_obj.has_title = False
         try:
             chart_obj.font.size = Pt(11)
-            chart_obj.font.name = font_name
+            _apply_font(chart_obj.font, font_name)
         except Exception:
             pass
         chart_obj.has_legend = bool(values2 or ctype == "pie")
@@ -354,7 +383,7 @@ async def make_pptx(
         return shape
 
     def _textbox(slide, x, y, w, h, text, size, bold=False, color=DARK_TEXT,
-                 align=PP_ALIGN.LEFT, font="PingFang SC", italic=False,
+                 align=PP_ALIGN.LEFT, font=_PPT_FONT, italic=False,
                  wrap=True, anchor=None, line_spacing: float | None = None):
         tb = slide.shapes.add_textbox(x, y, w, h)
         tf = tb.text_frame
@@ -371,13 +400,19 @@ async def make_pptx(
         p.font.bold = bold
         p.font.italic = italic
         p.font.color.rgb = color
-        p.font.name = font
+        _apply_font(p.font, font)
+        for run in p.runs:
+            run.font.size = Pt(size)
+            run.font.bold = bold
+            run.font.italic = italic
+            run.font.color.rgb = color
+            _apply_font(run.font, font)
         if line_spacing is not None:
             p.line_spacing = line_spacing
         return tb
 
     def _rich_textbox(slide, x, y, w, h, text, size, color=DARK_TEXT, bold=False,
-                      font="PingFang SC"):
+                      font=_PPT_FONT):
         """Text box supporting ``**bold**`` inline emphasis (bullets etc.)."""
         tb = slide.shapes.add_textbox(x, y, w, h)
         tf = tb.text_frame
@@ -390,7 +425,7 @@ async def make_pptx(
             run = p.add_run()
             run.text = seg
             run.font.size = Pt(size)
-            run.font.name = font
+            _apply_font(run.font, font)
             run.font.color.rgb = color
             run.font.bold = bold or (i % 2 == 1)
         return tb
@@ -448,7 +483,7 @@ async def make_pptx(
             else:
                 run0.text = "▪  "
             run0.font.size = Pt(size)
-            run0.font.name = "PingFang SC"
+            _apply_font(run0.font, _PPT_FONT)
             run0.font.color.rgb = ACCENT if not sub else MUTED
             for i, seg in enumerate(segs):
                 if not seg:
@@ -456,7 +491,7 @@ async def make_pptx(
                 r = p.add_run()
                 r.text = seg
                 r.font.size = Pt(size if not sub else max(11, size - 2))
-                r.font.name = "PingFang SC"
+                _apply_font(r.font, _PPT_FONT)
                 r.font.color.rgb = DARK_TEXT if not sub else MUTED
                 r.font.bold = i % 2 == 1
             p.space_after = Pt(gap if not sub else 4)
@@ -634,7 +669,12 @@ async def make_pptx(
             para.font.bold = True
             para.font.size = Pt(header_pt)
             para.font.color.rgb = RGBColor(255, 255, 255)
-            para.font.name = "PingFang SC"
+            _apply_font(para.font, _PPT_FONT)
+            for run in para.runs:
+                run.font.bold = True
+                run.font.size = Pt(header_pt)
+                run.font.color.rgb = RGBColor(255, 255, 255)
+                _apply_font(run.font, _PPT_FONT)
             cell.fill.solid()
             cell.fill.fore_color.rgb = ACCENT
         for r, row in enumerate(rows, start=1):
@@ -643,8 +683,12 @@ async def make_pptx(
                 cell.text = str(val)
                 para = cell.text_frame.paragraphs[0]
                 para.font.size = Pt(body_pt)
-                para.font.name = "PingFang SC"
+                _apply_font(para.font, _PPT_FONT)
                 para.font.color.rgb = DARK_TEXT
+                for run in para.runs:
+                    run.font.size = Pt(body_pt)
+                    run.font.color.rgb = DARK_TEXT
+                    _apply_font(run.font, _PPT_FONT)
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = (RGBColor(*_lighten(pal["accent"], 0.93))
                                             if r % 2 == 0 else RGBColor(255, 255, 255))
@@ -653,6 +697,8 @@ async def make_pptx(
         quote = s.get("quote") or s.get("bullets") or ""
         if isinstance(quote, list):
             quote = "\n".join(str(q) for q in quote)
+        # 模型常自带引号/破折号，统一去重后再套版式，避免出现 ““…”” 与 — ——作者。
+        quote = str(quote).strip().strip("“”\"'‘’").strip()
         _box(slide, Inches(1.0), Inches(2.1), Inches(11.3), Inches(2.9),
              fill=LIGHTER, line=None, radius=0.06)
         big = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(1.35), Inches(2.45),
@@ -664,7 +710,7 @@ async def make_pptx(
                  "”", 34, bold=True, color=RGBColor(255, 255, 255), align=PP_ALIGN.CENTER)
         _textbox(slide, Inches(1.7), Inches(2.75), Inches(10.2), Inches(1.9),
                  f"“{quote}”", 24, color=HEADING, line_spacing=1.3)
-        q_by = s.get("quote_by") or ""
+        q_by = re.sub(r"^[\s—–\-·]+", "", str(s.get("quote_by") or "").strip())
         if q_by:
             _textbox(slide, Inches(1.7), Inches(4.8), Inches(10.0), Inches(0.6),
                      f"— {q_by}", 15, color=MUTED)
@@ -745,12 +791,11 @@ async def make_pptx(
         for i, c in enumerate(cards[:n]):
             x = x0 + (cw + gap) * i
             _box(slide, x, y, cw, ch, fill=RGBColor(255, 255, 255), line=RGBColor(*_lighten(pal["accent"], 0.82)), radius=0.07)
-            icon = c.get("icon", "")
-            if icon:
-                _box(slide, x + cw / 2 - Inches(0.4), y + Inches(0.4), Inches(0.8), Inches(0.8),
-                     fill=LIGHTER, radius=0.5)
-                _textbox(slide, x + cw / 2 - Inches(0.4), y + Inches(0.52), Inches(0.8), Inches(0.6),
-                         icon, 22, align=PP_ALIGN.CENTER)
+            # 统一用两位序号徽标替代 emoji 图标，避免不同端渲染成彩色表情/豆腐块。
+            _box(slide, x + cw / 2 - Inches(0.4), y + Inches(0.4), Inches(0.8), Inches(0.8),
+                 fill=LIGHTER, radius=0.28)
+            _textbox(slide, x + cw / 2 - Inches(0.4), y + Inches(0.52), Inches(0.8), Inches(0.6),
+                     f"{i + 1:02d}", 18, bold=True, color=ACCENT, align=PP_ALIGN.CENTER)
             _textbox(slide, x + Inches(0.2), y + Inches(1.5), cw - Inches(0.4), Inches(0.7),
                      str(c.get("title", "")), 16, bold=True, color=HEADING, align=PP_ALIGN.CENTER)
             desc = c.get("desc", "")
@@ -2076,42 +2121,26 @@ except Exception:
 
 
 def _analysis_env(gen_dir: Path, workspace: str | None = None) -> dict[str, str]:
-    """Build a clean subprocess env for analysis (no frozen-sidecar leakage)."""
+    """Build a small, secret-free env for the sandboxed analysis process."""
     import os
 
-    drop_prefixes = ("_PYI_", "ENTELECHY_")
-    if workspace:
-        # B4: re-inject the workspace explicitly below so analysis code can
-        # resolve workspace files without leaking other ENTELECHY_* vars.
-        drop_prefixes = ("_PYI_",)
-    drop_keys = {
-        "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "MPLCONFIGDIR",
-        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
-        "DYLD_FRAMEWORK_PATH", "DYLD_INSERT_LIBRARIES",
+    env: dict[str, str] = {
+        "PATH": os.environ.get(
+            "PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        ),
+        "HOME": str(gen_dir),
+        "LANG": os.environ.get("LANG", "en_US.UTF-8"),
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "MPLBACKEND": "Agg",
+        "MPLCONFIGDIR": str(Path(gen_dir) / ".mplconfig"),
     }
-    env: dict[str, str] = {}
-    for key, value in os.environ.items():
-        if key in drop_keys or key.startswith(drop_prefixes):
-            continue
-        env[key] = value
-    env.setdefault("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
-    env.setdefault("HOME", os.path.expanduser("~"))
-    env.setdefault("LANG", "en_US.UTF-8")
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUNBUFFERED"] = "1"
-    env["MPLBACKEND"] = "Agg"
-    mpl_cache = Path(env.get("HOME", os.path.expanduser("~"))) / ".entelechy" / "mplconfig"
     try:
-        mpl_cache.mkdir(parents=True, exist_ok=True)
+        Path(env["MPLCONFIGDIR"]).mkdir(parents=True, exist_ok=True)
     except Exception:
-        mpl_cache = gen_dir / ".mplconfig"
-        mpl_cache.mkdir(parents=True, exist_ok=True)
-    env["MPLCONFIGDIR"] = str(mpl_cache)
+        pass
     if workspace:
         env["ENTELECHY_WORKSPACE"] = str(workspace)
-        for key in list(env):
-            if key.startswith("ENTELECHY_") and key != "ENTELECHY_WORKSPACE":
-                env.pop(key, None)
     return env
 
 
@@ -2361,14 +2390,13 @@ async def run_python_analysis(
         # B6: path semantics — a relative path is resolved against the
         # workspace (like file_read/file_write) and then the generated dir,
         # not against the sidecar process cwd.
+        allowed_roots = [
+            Path(workspace_path).expanduser().resolve(),
+            Path(gen_dir).expanduser().resolve(),
+        ]
         cand = Path(str(input_data)).expanduser()
         if not cand.is_file() and not cand.is_absolute():
-            roots: list[Path] = []
-            ws = str((context or {}).get("workspace") or "").strip()
-            if ws:
-                roots.append(Path(ws).expanduser())
-            roots.extend([gen_dir, Path.cwd()])
-            for root in roots:
+            for root in allowed_roots:
                 try:
                     probe = root / cand
                     if probe.is_file():
@@ -2377,6 +2405,28 @@ async def run_python_analysis(
                 except OSError:
                     continue
         if cand.is_file():
+            try:
+                cand = cand.resolve()
+            except OSError as exc:
+                return {
+                    "success": False,
+                    "error": f"input_data 路径无效：{exc}",
+                    "stdout": "",
+                    "stderr": "",
+                    "files": [],
+                    "file_markdown": "",
+                }
+            if not any(
+                cand == root or root in cand.parents for root in allowed_roots
+            ):
+                return {
+                    "success": False,
+                    "error": "input_data 文件必须位于当前工作区或生成目录内",
+                    "stdout": "",
+                    "stderr": "",
+                    "files": [],
+                    "file_markdown": "",
+                }
             src_ext = cand.suffix.lower()
             if src_ext in (".xlsx", ".xls"):
                 target_name = f"input_data{src_ext}"
@@ -2434,38 +2484,49 @@ async def run_python_analysis(
     timed_out = False
     exit_code = -1
     stdout_bytes, stderr_bytes = b"", b""
-    proc = None
+    sandbox_info: dict[str, Any] = {}
     try:
-        proc = await asyncio.create_subprocess_exec(
-            python_cmd, str(code_file),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        from entelechy.core.sandbox import (
+            NetworkPolicy, Sandbox, SandboxConfig, SandboxLevel,
+        )
+
+        # Data analysis is a process tool: it must run inside the same OS
+        # sandbox as shell/code_execute.  Use the confining backend directly
+        # (no Docker fallback / no silent restricted-subprocess fallback) and
+        # fail closed unless the backend promises full file-effect isolation.
+        sandbox = Sandbox(SandboxConfig(
+            level=SandboxLevel.SUBPROCESS,
+            auto_detect=False,
+            network=NetworkPolicy.DENY_ALL,
+            timeout=int(timeout_sec),
+            # Generated outputs live under ~/.config/entelechy/generated;
+            # Seatbelt denies ~/.config by default, so explicitly allow this
+            # app-owned workspace for reads (writes are covered by workspace).
+            extra_read_paths=[str(gen_dir)],
+        ))
+        isolation = sandbox.isolation_report(workspace=str(gen_dir))
+        if isolation.get("integrity") != "full":
+            return {
+                "success": False,
+                "error": "沙箱不可用：run_python_analysis 需要完整 OS 隔离（Seatbelt/bwrap）",
+                "stdout": "",
+                "stderr": "sandbox unavailable",
+                "files": [],
+                "file_markdown": "",
+                "sandbox": isolation,
+                "isolation_integrity": isolation.get("integrity", "none"),
+            }
+        sandbox_result = await sandbox.execute(
+            f"{shlex.quote(python_cmd)} {shlex.quote(str(code_file))}",
             cwd=str(gen_dir),
             env=_analysis_env(gen_dir, workspace_path),
-            start_new_session=True,
+            timeout=timeout_sec,
         )
-        try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                proc.communicate(), timeout=timeout_sec
-            )
-            exit_code = proc.returncode if proc.returncode is not None else 0
-        except asyncio.TimeoutError:
-            timed_out = True
-            try:
-                if hasattr(os, "killpg"):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-            try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=3.0)
-            except Exception:
-                stdout_bytes, stderr_bytes = b"", b""
-            exit_code = -1
+        stdout_bytes = (sandbox_result.stdout or "").encode("utf-8")
+        stderr_bytes = (sandbox_result.stderr or "").encode("utf-8")
+        exit_code = sandbox_result.exit_code
+        timed_out = sandbox_result.timed_out
+        sandbox_info = dict(sandbox_result.isolation or {})
     except Exception as exc:
         logger.exception("run_python_analysis failed to launch")
         try:
@@ -2531,6 +2592,8 @@ async def run_python_analysis(
             "session": (session_key or None),
             "state_saved": bool(state_file and state_file.is_file()),
         },
+        "sandbox": sandbox_info,
+        "isolation_integrity": sandbox_info.get("integrity", "unknown"),
     }
     if code_fixes:
         result["code_fixes"] = code_fixes

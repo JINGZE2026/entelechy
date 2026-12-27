@@ -128,14 +128,15 @@ class TestShellRedTeam:
             assert "blocked" in result["stderr"].lower()
 
     @pytest.mark.asyncio
-    async def test_low_risk_allowed_when_sandbox_degraded(self, tmp_path):
+    async def test_low_risk_also_fail_closed_when_sandbox_degraded(self, tmp_path):
         from entelechy.tools.shell import shell_execute
 
         result = await shell_execute(
             "echo ok", context={"workspace": str(tmp_path), "force_sandbox_unavailable": True}
         )
-        assert result["success"] is True
-        assert "ok" in result["stdout"]
+        assert result["success"] is False
+        assert result.get("error_code") == "sandbox_unavailable"
+        assert "ok" not in result["stdout"]
         assert result["isolation_integrity"] == "partial"
 
 

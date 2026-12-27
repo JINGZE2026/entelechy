@@ -22,7 +22,7 @@ def test_windowbar_never_overlaps_inspector():
     assert 'className="chat__workspacebar"' not in chat
     assert 'className={`chat__panel-toggle' in chat
     assert "inspectorToggleLabel" in chat
-    assert "app.inspector.hide" in app
+    assert 'tr("app.workspace.open")' in app
     assert "windowbar__drag-region { height: 12px" in css
 
 

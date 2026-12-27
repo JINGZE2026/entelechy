@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from entelechy.tools.profiles import (
+    RETIRED_TOOLS,
     estimate_schema_tokens,
     filter_by_profile,
     profiles_for,
@@ -49,6 +50,12 @@ class ToolSpec:
     # C2: per-tool token budget for the result replayed to the model.
     # None falls back to the run policy's ``result_token_budget``.
     result_token_budget: int | None = None
+    # Phase 1 tool contract: canonical output shape, explicit path fields,
+    # cooperative cancellation and opt-in concurrency safety.
+    output_schema: dict[str, Any] | None = None
+    path_fields: tuple[str, ...] = ()
+    cancelable: bool = False
+    is_concurrency_safe: Callable[[dict[str, Any]], bool] | None = None
 
     def to_openai_function(self) -> dict:
         """Convert to OpenAI function-calling format."""
@@ -60,6 +67,55 @@ class ToolSpec:
                 "parameters": self.parameters,
             },
         }
+
+
+class ScopedToolRegistry:
+    """Read-only registry view restricted to a set of tool names."""
+
+    def __init__(self, base: "ToolRegistry", allowed: Any = None) -> None:
+        self._base = base
+        self._allowed = (
+            {str(name) for name in allowed if str(name).strip()}
+            if allowed is not None else None
+        )
+
+    def _visible(self, spec: Any) -> bool:
+        return self._allowed is None or str(getattr(spec, "name", "")) in self._allowed
+
+    def get(self, name: str) -> ToolSpec:
+        if self._allowed is not None and str(name) not in self._allowed:
+            raise KeyError(f"Tool '{name}' is outside this agent's scope")
+        return self._base.get(name)
+
+    def list_tools(
+        self, category: str | None = None, profile: str | None = None
+    ) -> list[ToolSpec]:
+        return [
+            spec for spec in self._base.list_tools(category=category, profile=profile)
+            if self._visible(spec)
+        ]
+
+    def to_openai_functions(self, profile: str | None = None) -> list[dict]:
+        return [spec.to_openai_function() for spec in self.list_tools(profile=profile)]
+
+    def profile_stats(self, profile: str = "core") -> dict[str, Any]:
+        tools = self.list_tools(profile=profile)
+        return {
+            "profile": profile,
+            "count": len(tools),
+            "schema_tokens": estimate_schema_tokens([t.to_openai_function() for t in tools]),
+            "tool_names": sorted(t.name for t in tools),
+        }
+
+    async def execute(self, name: str, arguments: dict[str, Any], context: dict[str, Any] | None = None, user_confirmed: bool = False) -> dict[str, Any]:
+        if self._allowed is not None and str(name) not in self._allowed:
+            return {"success": False, "result": None, "error": f"Tool '{name}' is outside this agent's scope"}
+        return await self._base.execute(
+            name, arguments, context=context, user_confirmed=user_confirmed
+        )
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._base, item)
 
 
 class ToolRegistry:
@@ -87,12 +143,26 @@ class ToolRegistry:
         tool_version: str = "1",
         profiles: list[str] | None = None,
         timeout: float | None = None,
+        output_schema: dict[str, Any] | None = None,
+        path_fields: tuple[str, ...] | None = None,
+        cancelable: bool = False,
+        is_concurrency_safe: Callable[[dict[str, Any]], bool] | None = None,
     ) -> Callable[[ToolHandler], ToolHandler]:
         """Decorator to register a tool handler.
 
         Metadata fields default to the deterministic W03 classification in
         ``entelechy.tools.profiles``; callers may override any field explicitly.
         """
+        if name in RETIRED_TOOLS:
+            # P0 工具收敛：已下线的内置工具不再暴露给模型；实现仍在
+            # entelechy/tools/ 中可直接 import 调用。
+            logger.debug("Retired built-in tool skipped: %s", name)
+
+            def _skip(handler: ToolHandler) -> ToolHandler:
+                return handler
+
+            return _skip
+
         def decorator(handler: ToolHandler) -> ToolHandler:
             confirm = (
                 requires_confirm
@@ -123,6 +193,10 @@ class ToolRegistry:
                 profiles=list(profiles) if profiles is not None else list(meta["profiles"]),
                 metadata_complete=bool(meta["metadata_complete"]) if side_effect_scope is None else True,
                 timeout=float(timeout) if timeout else None,
+                output_schema=output_schema,
+                path_fields=tuple(path_fields or ()),
+                cancelable=bool(cancelable),
+                is_concurrency_safe=is_concurrency_safe,
             )
             self._tools[name] = spec
             logger.debug("Registered tool: %s", name)
@@ -177,6 +251,10 @@ class ToolRegistry:
             raise KeyError(f"Tool '{name}' not found in registry")
         return self._tools[name]
 
+    def scoped(self, allowed: Any = None) -> ScopedToolRegistry:
+        """Return a filtered view for one agent/sub-agent."""
+        return ScopedToolRegistry(self, allowed)
+
     def list_tools(self, category: str | None = None, profile: str | None = None) -> list[ToolSpec]:
         tools = list(self._tools.values())
         if category:
@@ -219,7 +297,7 @@ class ToolRegistry:
     def all_profile_stats(self) -> dict[str, dict[str, Any]]:
         return {
             name: self.profile_stats(name)
-            for name in ("core", "office", "coding", "web", "admin")
+            for name in ("core", "office", "coding", "web", "computer", "experimental", "admin")
         }
 
     def to_openai_functions(self, profile: str | None = None) -> list[dict]:

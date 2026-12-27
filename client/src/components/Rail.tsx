@@ -14,8 +14,6 @@ export type ViewId =
   | "evolution"
   | "automations"
   | "skills"
-  | "files"
-  | "code"
   | "gateway"
   | "trace";
 
@@ -40,8 +38,6 @@ const RAIL_DEFS: RailDef[] = [
   { id: "automations", icon: "calendarCheck", labelKey: "rail.automations.label", hintKey: "rail.automations.hint" },
   { id: "skills", icon: "sparkles", labelKey: "rail.skills.label", hintKey: "rail.skills.hint" },
   { id: "evolution", icon: "brain", labelKey: "rail.evolution.label", hintKey: "rail.evolution.hint" },
-  { id: "code", icon: "code", labelKey: "rail.code.label", hintKey: "rail.code.hint" },
-  { id: "files", icon: "folder", labelKey: "rail.files.label", hintKey: "rail.files.hint" },
   { id: "gateway", icon: "radio", labelKey: "rail.gateway.label", hintKey: "rail.gateway.hint" },
   { id: "trace", icon: "trace", labelKey: "rail.trace.label", hintKey: "rail.trace.hint" },
 ];

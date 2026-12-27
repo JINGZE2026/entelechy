@@ -38,21 +38,28 @@ class TestCodeProfileMainChain:
         chosen = resolve_task_profile("修复测试失败并提交代码", policy)
         assert chosen == "coding"
         assert policy["tool_profile"] == "coding"
-        assert policy["max_iterations"] >= 45
-        assert policy["max_tool_calls"] >= 80
+        # Explicit user budgets are respected, never silently raised.
+        assert policy["max_iterations"] == 15
+        assert policy["max_tool_calls"] == 50
         assert policy["auto_plan"] is True
 
-        # A1: non-coding tasks are floored at 30 turns / 60 tool calls.
-        policy2 = {"tool_profile": "core", "max_iterations": 15, "max_tool_calls": 50}
+        # Missing budgets receive profile defaults.
+        policy2 = {"tool_profile": "core"}
         assert resolve_task_profile("写一份周报", policy2) == "core"
-        assert policy2["max_iterations"] >= 30
-        assert policy2["max_tool_calls"] >= 60
+        assert policy2["max_iterations"] == 30
+        assert policy2["max_tool_calls"] == 60
         assert policy2["auto_plan"] is True
 
+        coding_defaults = {"tool_profile": "core"}
+        resolve_task_profile("修复 bug", coding_defaults)
+        assert coding_defaults["max_iterations"] == 45
+        assert coding_defaults["max_tool_calls"] == 80
+
         # explicit override wins
-        policy3 = {"tool_profile": "core"}
+        policy3 = {"tool_profile": "core", "auto_plan": False}
         assert resolve_task_profile("修复 bug", policy3, explicit="web") == "web"
         assert policy3["tool_profile"] == "web"
+        assert policy3["auto_plan"] is False
 
     def test_task_request_accepts_tool_profile_field(self):
         from entelechy.api_server import TaskRequest

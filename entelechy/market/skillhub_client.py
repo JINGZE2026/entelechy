@@ -19,6 +19,8 @@ import re
 import urllib.parse
 from dataclasses import dataclass, field
 from enum import Enum
+from os import PathLike
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,6 +30,41 @@ logger = logging.getLogger(__name__)
 # SkillHub API endpoints
 SKILLHUB_API_BASE = "https://www.skillhub.club/api/v1"
 SKILLHUB_WEB = "https://skillhub.cn"
+
+# Public catalog API used by skillhub.cn itself (search / download need no key).
+SKILLHUB_PUBLIC_BASE = "https://api.skillhub.cn/api/v1"
+SKILLHUB_PUBLIC_HEADERS = {
+    "Accept": "application/json",
+    "User-Agent": "skills-store-cli/2026.8.5",
+}
+
+# Official scene taxonomy served by GET /api/v1/categories: (key, zh, en).
+SKILLHUB_CATEGORIES: list[tuple[str, str, str]] = [
+    ("office-efficiency", "办公效率", "Office"),
+    ("content-creation", "内容创作", "Content"),
+    ("dev-programming", "开发编程", "Development"),
+    ("data-analysis", "数据分析", "Data analysis"),
+    ("design-media", "设计多媒体", "Design & media"),
+    ("ai-agent", "AI Agent", "AI Agent"),
+    ("knowledge-management", "知识管理", "Knowledge"),
+    ("business-ops", "商业运营", "Business"),
+    ("education", "教育学习", "Education"),
+    ("professional", "行业专业", "Professional"),
+    ("it-ops-security", "IT 运维与安全", "IT & security"),
+    ("life-service", "生活服务", "Lifestyle"),
+    ("pay-skill", "Pay Skill", "Pay Skill"),
+]
+SKILLHUB_CATEGORY_NAMES = {key: zh for key, zh, _en in SKILLHUB_CATEGORIES}
+
+# Public search caps each request at 60 items; browsing the catalog fans out over
+# several broad seeds and merges the results (round-robin) so the storefront can
+# show hundreds of real skills instead of a single page of 48.
+SKILLHUB_PUBLIC_PAGE = 60
+SKILLHUB_PUBLIC_CATALOG_LIMIT = 300
+SKILLHUB_PUBLIC_SEEDS: list[str] = [
+    "", "AI", "数据", "文档", "写作", "PPT", "设计", "开发",
+    "办公", "自动化", "视频", "营销", "教育", "代码", "Excel", "PDF",
+]
 
 # skillhub.cn web search (no API key needed, fallback)
 SKILLHUB_WEB_SEARCH = "https://skillhub.cn/api/skills/search"
@@ -56,6 +93,19 @@ class SkillInfo:
     requires_api_key: bool = False
     platforms: list[str] = field(default_factory=list)
     raw: dict = field(default_factory=dict)
+    # Public catalog metadata (api.skillhub.cn)
+    title: str = ""
+    version: str = ""
+    namespace: str = ""
+    canonical: str = ""
+    source: str = ""
+    publisher: str = ""
+    verified: bool = False
+    certified_name: str = ""
+    icon_url: str = ""
+    homepage: str = ""
+    installs: int = 0
+    updated_at: int = 0
 
     @property
     def display_name(self) -> str:
@@ -270,6 +320,81 @@ class SkillHubClient:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _parse_public_skill(data: dict[str, Any]) -> SkillInfo:
+        """Parse one item from the public catalog search (api.skillhub.cn)."""
+        ns = data.get("namespace") or {}
+        pub = data.get("publisher") or {}
+        slug = str(data.get("slug") or "")
+        handle = str(ns.get("handle") or data.get("owner_name") or "")
+        canonical = str(ns.get("canonicalName") or (f"@{handle}/{slug}" if handle and slug else slug))
+        raw_desc = str(data.get("summary") or data.get("description_zh") or data.get("description") or "")
+        desc = re.sub(r"\s+", " ", raw_desc).strip()
+        page_url = f"{SKILLHUB_WEB}/skills/{urllib.parse.quote(canonical, safe='@/')}" if canonical else SKILLHUB_WEB
+        display = str(data.get("displayName") or data.get("name") or slug)
+        return SkillInfo(
+            name=str(data.get("name") or display),
+            slug=slug,
+            description=desc[:600],
+            category=str(data.get("category") or ""),
+            score=float(data.get("score") or 0),
+            stars=int(data.get("stars") or 0),
+            downloads=int(data.get("downloads") or 0),
+            author=str(pub.get("name") or ns.get("displayName") or handle),
+            tags=[str(t) for t in (data.get("tags") or [])][:8],
+            url=page_url,
+            requires_api_key=str((data.get("labels") or {}).get("requires_api_key") or "").lower() == "true",
+            title=display,
+            version=str(data.get("version") or ""),
+            namespace=handle,
+            canonical=canonical,
+            source=str(data.get("source") or "community"),
+            publisher=str(pub.get("name") or ""),
+            verified=bool(pub.get("verified")),
+            certified_name=str(pub.get("certifiedName") or ""),
+            icon_url=str(data.get("icon_url") or ""),
+            homepage=str(data.get("homepage") or page_url),
+            installs=int(data.get("installs") or 0),
+            updated_at=int(data.get("updatedAt") or data.get("updated_at") or 0),
+            raw=data,
+        )
+
+    @staticmethod
+    async def _public_search(client: httpx.AsyncClient, query: str, limit: int) -> list[dict[str, Any]]:
+        params = {"q": query, "limit": str(limit)}
+        resp = await client.get(f"{SKILLHUB_PUBLIC_BASE}/search", params=params)
+        resp.raise_for_status()
+        data = resp.json()
+        results = data.get("results") if isinstance(data, dict) else []
+        return [item for item in (results or []) if isinstance(item, dict)]
+
+    async def search_public(self, query: str = "", limit: int = 24) -> SearchResult:
+        """Search the public skillhub.cn catalog — no API key or login required."""
+        capped = max(1, min(int(limit or 24), SKILLHUB_PUBLIC_CATALOG_LIMIT))
+        term = (query or "").strip()
+        async with httpx.AsyncClient(timeout=self.timeout, headers=SKILLHUB_PUBLIC_HEADERS) as client:
+            if term or capped <= SKILLHUB_PUBLIC_PAGE:
+                raw = await self._public_search(client, term, min(capped, SKILLHUB_PUBLIC_PAGE))
+                skills = [self._parse_public_skill(item) for item in raw]
+                return SearchResult(
+                    query=term, skills=skills[:capped], total=len(skills), method="public", source="skillhub"
+                )
+            responses = await asyncio.gather(
+                *[self._public_search(client, seed, SKILLHUB_PUBLIC_PAGE) for seed in SKILLHUB_PUBLIC_SEEDS],
+                return_exceptions=True,
+            )
+        groups: list[list[SkillInfo]] = []
+        errors: list[BaseException] = []
+        for response in responses:
+            if isinstance(response, BaseException):
+                errors.append(response)
+                continue
+            groups.append([self._parse_public_skill(item) for item in response])
+        if not groups and errors:
+            raise errors[0]
+        skills, unique = merge_public_catalog(groups, capped)
+        return SearchResult(query="", skills=skills, total=unique, method="public", source="skillhub")
+
+    @staticmethod
     def _parse_api_skill(data: dict) -> SkillInfo:
         """Parse a skill from API response."""
         return SkillInfo(
@@ -349,6 +474,81 @@ class SkillHubClient:
                     break
 
         return skills
+
+
+# ---------------------------------------------------------------------------
+# Public download (no key): /api/v1/download -> 302 -> zip on COS
+# ---------------------------------------------------------------------------
+
+def merge_public_catalog(groups: list[list[SkillInfo]], limit: int) -> tuple[list[SkillInfo], int]:
+    """Round-robin merge seed result pages into one de-duplicated catalog.
+
+    Returns ``(skills[:limit], unique_total)``. Round-robin keeps the mixed seeds
+    (categories/use-cases) evenly represented instead of letting one seed dominate.
+    """
+    seen: set[str] = set()
+    merged: list[SkillInfo] = []
+    depth = max((len(group) for group in groups), default=0)
+    for index in range(depth):
+        for group in groups:
+            if index >= len(group):
+                continue
+            item = group[index]
+            key = item.canonical or (f"@{item.namespace}/{item.slug}" if item.namespace else item.slug or item.name)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    return merged[: max(1, int(limit))], len(seen)
+
+
+async def download_skill_zip(slug: str, namespace: str = "", version: str = "") -> bytes:
+    """Download a skill zip from the public catalog (follows the 302 to COS)."""
+    params: dict[str, str] = {"slug": slug}
+    if namespace:
+        params["namespace"] = namespace
+    if version:
+        params["version"] = version
+    async with httpx.AsyncClient(
+        timeout=40.0, follow_redirects=True, headers=SKILLHUB_PUBLIC_HEADERS
+    ) as client:
+        resp = await client.get(f"{SKILLHUB_PUBLIC_BASE}/download", params=params)
+        resp.raise_for_status()
+        return resp.content
+
+
+def extract_skill_zip(data: bytes, dest: PathLike | str) -> Path:
+    """Safely extract a skill zip into ``dest``; returns the folder holding SKILL.md."""
+    import io
+    import shutil as _shutil
+    import zipfile
+
+    dest_path = Path(dest)
+    if dest_path.exists():
+        _shutil.rmtree(dest_path, ignore_errors=True)
+    dest_path.mkdir(parents=True, exist_ok=True)
+    root = dest_path.resolve()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename.replace("\\", "/").lstrip("/")
+            if not name or ".." in Path(name).parts:
+                continue
+            out = (dest_path / name).resolve()
+            if root not in out.parents:
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(out, "wb") as dst:
+                _shutil.copyfileobj(src, dst)
+    if (dest_path / "SKILL.md").is_file():
+        return dest_path
+    for child in sorted(dest_path.iterdir()):
+        if child.is_dir() and (child / "SKILL.md").is_file():
+            return child
+    for md in sorted(dest_path.glob("*/*/SKILL.md")):
+        return md.parent
+    return dest_path
 
 
 # ---------------------------------------------------------------------------

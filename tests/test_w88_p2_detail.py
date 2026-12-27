@@ -51,19 +51,19 @@ def test_shortcuts_and_palette_commands_cover_core_surfaces():
     # 命令面板补齐侧栏/工作台切换，并标注已有快捷键
     assert 'id: "sidebar", name: tr("app.cmd.sidebar.name")' in app
     assert 'key: "⌘B"' in app
-    assert 'id: "inspector", name: tr("app.cmd.inspector.name")' in app
+    assert 'id: "newtab", name: tr("app.cmd.newtab.name")' in app
     assert 'key: "⌘⇧B"' in app
     assert 'key: "⌘,"' in app
-    assert "[theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, toggleSidebar, toggleInspector, railItems]" in app
+    assert "[theme, mode, newSession, checkConn, refreshStatus, toast, toggleTheme, toggleSidebar, openWorkspace, railItems]" in app
 
 
-def test_offline_error_banner_has_retry_and_focus_safe_markup():
+def test_offline_state_is_not_surfaced_as_a_top_banner():
     app = _read(SRC / "App.tsx")
-    assert '{conn === "offline" && (' in app
-    assert 'className="offline-banner" role="alert"' in app
-    assert 'tr("app.offline.title")' in app
-    assert 'tr("app.offline.retry")' in app
-    assert 'onClick={() => { checkConn(); refreshStatus(); }}' in app
+    # 1.15.0：顶部离线横幅已移除；连接状态仍由 TopBar 的 conn 指示呈现
+    assert "offline-banner" not in app
+    assert 'tr("app.offline.title")' not in app
+    assert 'tr("app.offline.retry")' not in app
+    assert 'conn={conn}' in app
 
 
 def test_detail_layer_loaded_last_and_covers_narrow_dark_edges():
@@ -74,10 +74,10 @@ def test_detail_layer_loaded_last_and_covers_narrow_dark_edges():
     assert "!important" not in css
     assert "html[data-theme][data-theme] .composer__queued {" in css
     assert "html[data-theme][data-theme] .composer__send.composer__queue {" in css
-    assert "html[data-theme][data-theme] .offline-banner {" in css
+    assert "offline-banner" not in css  # 离线横幅样式已移除
+    assert "approval-banner" not in css  # 待确认横幅样式已移除
     assert "@media (max-width: 900px)" in css
     assert "@media (max-width: 720px)" in css
-    assert 'html[data-theme="dark"] .approval-banner' in css
     assert 'html[data-theme="dark"] .session__pending' in css
 
 
@@ -89,15 +89,14 @@ def test_i18n_keys_exist_for_queue_offline_and_commands():
         '"chat.queuePlaceholder": "继续输入将加入队列，当前任务结束后自动发送…"',
         '"chat.queueTitle": "排队发送 (Enter)"',
         '"chat.queueCancel": "取消这条排队消息"',
-        '"app.offline.title": "无法连接本地服务，部分功能暂不可用"',
-        '"app.offline.retry": "重试连接"',
         '"app.cmd.sidebar.name": "切换侧栏"',
-        '"app.cmd.inspector.name": "切换成果工作台"',
+        '"app.cmd.newtab.name": "打开新标签页"',
         '"chat.queued": "{count} queued · sent automatically after the current task"',
         '"chat.queueCancel": "Remove this queued message"',
-        '"app.offline.title": "Cannot reach the local service; some features are unavailable"',
-        '"app.offline.retry": "Retry"',
         '"app.cmd.sidebar.name": "Toggle sidebar"',
-        '"app.cmd.inspector.name": "Toggle workbench"',
+        '"app.cmd.newtab.name": "Open a new tab"',
     ):
         assert line in strings, line
+    # 离线横幅文案已随横幅一起移除
+    assert '"app.offline.title"' not in strings
+    assert '"app.offline.retry"' not in strings

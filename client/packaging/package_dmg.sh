@@ -10,18 +10,34 @@
 # Usage:
 #   ./client/packaging/package_dmg.sh [path/to/App.app] [output.dmg]
 #
+# Environment:
+#   TAURI_TARGET  Rust target triple (e.g. aarch64-apple-darwin) for locating
+#                 target/<triple>/release/bundle when no explicit app is given.
+#   APPLE_SIGNING_IDENTITY  Optional Developer ID identity for signing the app
+#                           and DMG. Otherwise the app is ad-hoc signed/verified.
+#
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUNDLE_DIR="$CLIENT_DIR/src-tauri/target/release/bundle"
+TARGET_ROOT="$CLIENT_DIR/src-tauri/target"
 
-APP_PATH="${1:-$BUNDLE_DIR/macos/Entelechy.app}"
-if [ ! -d "$APP_PATH" ]; then
-  echo "!! app bundle not found: $APP_PATH" >&2
+if [ -n "${1:-}" ]; then
+  APP_PATH="$1"
+elif [ -n "${TAURI_TARGET:-}" ] && [ -d "$TARGET_ROOT/$TAURI_TARGET/release/bundle/macos/Entelechy.app" ]; then
+  APP_PATH="$TARGET_ROOT/$TAURI_TARGET/release/bundle/macos/Entelechy.app"
+elif [ -d "$TARGET_ROOT/release/bundle/macos/Entelechy.app" ]; then
+  APP_PATH="$TARGET_ROOT/release/bundle/macos/Entelechy.app"
+else
+  APP_PATH="$(find "$TARGET_ROOT" -maxdepth 5 -type d -path '*/release/bundle/macos/Entelechy.app' 2>/dev/null | head -1 || true)"
+fi
+
+if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+  echo "!! app bundle not found: ${APP_PATH:-<none>}" >&2
   exit 1
 fi
 
+BUNDLE_DIR="$(cd "$(dirname "$APP_PATH")/.." && pwd)"
 APP_NAME="$(basename "$APP_PATH" .app)"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
            "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo 0.0.0)"
@@ -35,8 +51,22 @@ rm -f "$OUT_DMG"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-echo "==> staging $APP_NAME.app"
-cp -R "$APP_PATH" "$STAGE/"
+echo "==> staging $APP_NAME.app from $APP_PATH"
+ditto "$APP_PATH" "$STAGE/$APP_NAME.app"
+
+if command -v codesign >/dev/null 2>&1; then
+  if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+    echo "==> signing app with $APPLE_SIGNING_IDENTITY"
+    codesign --force --deep --options runtime --timestamp \
+      --sign "$APPLE_SIGNING_IDENTITY" "$STAGE/$APP_NAME.app"
+  elif ! codesign --verify --deep --strict "$STAGE/$APP_NAME.app" >/dev/null 2>&1; then
+    echo "==> repairing app signature (ad-hoc)"
+    codesign --force --deep --sign - "$STAGE/$APP_NAME.app" >/dev/null
+  fi
+  codesign --verify --deep --strict "$STAGE/$APP_NAME.app" \
+    || { echo "!! app bundle signature verification failed" >&2; exit 1; }
+fi
+
 ln -s /Applications "$STAGE/Applications"
 
 echo "==> creating dmg"

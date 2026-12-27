@@ -14,7 +14,7 @@ export default function QualityCard({
   streaming?: boolean;
 }) {
   useLocale();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const items = quality.items || [];
   const failed = items.filter((i) => !i.passed);
   const sources = report?.sources || [];

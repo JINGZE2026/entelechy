@@ -1,0 +1,59 @@
+/* =========================================================================
+   20 — 欢迎页重做（对标豆包首页预览）：极简 Hero + 紧贴输入框
+   只有欢迎页（无消息）生效；任务会话仍沿用停靠底部的 Composer。
+   ========================================================================= */
+
+html[data-theme][data-theme] .chat--home { background: var(--bg); }
+html[data-theme][data-theme] .chat--home .messages {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 0; overflow: auto;
+}
+html[data-theme][data-theme] .chat--home .messages__inner {
+  max-width: none; width: 100%; margin: 0; padding: 0 26px 64px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+}
+html[data-theme][data-theme] .chat--home .hero {
+  max-width: 920px; margin: 0 auto; padding: 0;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+
+/* 品牌标：66px，间距 22px */
+html[data-theme][data-theme] .chat--home .hero__brand-lockup {
+  width: 74px; height: 74px; margin: 0 0 22px; padding: 0;
+  display: grid; place-items: center; background: transparent; border: 0; box-shadow: none;
+}
+html[data-theme][data-theme] .chat--home .hero__brand-lockup img,
+html[data-theme][data-theme] .chat--home .hero__brand-mark { width: 66px; height: 66px; border-radius: 0; box-shadow: none; }
+
+/* 标题 / 副标题：31px 标题 + 13.8px 说明 */
+html[data-theme][data-theme] .chat--home .hero .hero__title {
+  margin: 0; font-size: 31px; line-height: 1.25; font-weight: 650; letter-spacing: -0.028em;
+  color: var(--text); text-wrap: balance; animation: none;
+}
+html[data-theme][data-theme] .chat--home .hero__sub {
+  margin: 11px 0 0; max-width: none; font-size: 13.8px; line-height: 1.6; color: var(--text-3);
+  text-wrap: balance; animation: none;
+}
+
+/* 输入框：居中紧贴 Hero，宽 920px，不再沉底 */
+html[data-theme][data-theme] .chat--home .hero__composer { width: 100%; margin-top: 26px; text-align: left; }
+html[data-theme][data-theme] .chat--home .hero__composer .composer {
+  padding: 0; background: transparent; position: relative;
+}
+html[data-theme][data-theme] .chat--home .hero__composer .composer__box { max-width: none; }
+html[data-theme][data-theme] .chat--home .hero__composer .composer__inner { padding: 16px 14px 10px 20px; border-radius: 24px; }
+html[data-theme][data-theme] .chat--home .hero__composer .composer__toolbar { border-top: 0; padding-top: 2px; }
+
+@media (max-width: 900px) {
+  html[data-theme][data-theme] .chat--home .messages__inner { padding: 0 18px 48px; }
+  html[data-theme][data-theme] .chat--home .hero .hero__title { font-size: 26px; }
+}
+@media (max-width: 720px) {
+  html[data-theme][data-theme] .chat--home .messages__inner { padding: 0 14px 36px; }
+  html[data-theme][data-theme] .chat--home .hero__brand-lockup { width: 60px; height: 60px; margin-bottom: 16px; }
+  html[data-theme][data-theme] .chat--home .hero__brand-lockup img,
+  html[data-theme][data-theme] .chat--home .hero__brand-mark { width: 52px; height: 52px; }
+  html[data-theme][data-theme] .chat--home .hero .hero__title { font-size: 22px; }
+  html[data-theme][data-theme] .chat--home .hero__sub { font-size: 13px; }
+  html[data-theme][data-theme] .chat--home .hero__composer { margin-top: 18px; }
+}

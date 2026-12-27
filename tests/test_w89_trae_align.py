@@ -11,19 +11,19 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def test_approval_banner_does_not_duplicate_inline_card_in_active_session():
+def test_no_top_approval_banner_only_inline_card_and_sidebar_marker():
     app = _read(SRC / "App.tsx")
-    assert "const inlinePendingIds = useMemo(() => {" in app
-    assert "if (auth.status === \"pending\" && auth.request_id) ids.add(auth.request_id);" in app
-    assert "const bannerApprovals = useMemo(" in app
-    assert "pendingApprovals.filter((p) => !(isChat && inlinePendingIds.has(p.request_id)))" in app
-    assert "{bannerApprovals.length > 0 && (" in app
-    assert 'tf("app.approval.bannerTitle", { count: bannerApprovals.length })' in app
-    assert "quickApprovePending(bannerApprovals[0])" in app
-    assert "goToApproval(bannerApprovals[0])" in app
+    # 1.15.0：顶部待确认横幅整体移除，不再有横幅去重逻辑
+    assert "approval-banner" not in app
+    assert "bannerApprovals" not in app
+    assert "inlinePendingIds" not in app
+    assert "quickApprovePending" not in app
+    assert "goToApproval" not in app
     # 侧栏仍用全量待确认会话；首页仍有待确认时隐藏 resume-goal
     assert "pendingSessionIds={pendingApprovals" in app
-    assert "{resumableGoal && !busy && pendingApprovals.length === 0 && (" in app
+    # 1.15.0：顶部「继续上次任务」横幅已移除，不再出现任何 resumable-goal 横幅
+    assert "resume-goal" not in app
+    assert "resumableGoal" not in app
 
 
 def test_activity_stream_is_flat_and_approval_card_has_no_permanent_hint_line():
@@ -38,9 +38,9 @@ def test_activity_stream_is_flat_and_approval_card_has_no_permanent_hint_line():
 
 def test_header_and_workbench_proportions_are_compact():
     chat = _read(SRC / "components" / "ChatPanel.tsx")
-    assert 'title={`${project || "default"} / ${sessionTitleText}`}' in chat
+    assert 'title={`${projectLabel(project)} / ${sessionTitleText}`}' in chat
     app = _read(SRC / "App.tsx")
-    assert "const [inspectorW, setInspectorW] = useState(360);" in app
+    assert "onToggleInspector={openWorkspace}" in app
     css = _read(SRC / "styles" / "18-trae-align.css")
     assert "height: 44px; min-height: 44px;" in css
     assert "html[data-theme][data-theme] .chat__sub { display: none; }" in css
@@ -65,9 +65,6 @@ def test_canned_narrative_removed_and_composer_secondary_chips_folded():
 
 
 def test_workbench_defaults_to_artifacts_and_monitor_diagnostics_are_folded():
-    hook = _read(SRC / "hooks" / "useWorkbench.ts")
-    assert 'useState<WorkbenchTab>("artifacts")' in hook
-    assert ': "artifacts");' in hook
     panel = _read(SRC / "components" / "StatusPanel.tsx")
     assert '{ id: "artifacts", labelKey: "status.tab.artifacts", icon: "layers" },' in panel
     assert panel.index('id: "artifacts"') < panel.index('id: "monitor"')

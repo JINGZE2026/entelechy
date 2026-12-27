@@ -4,7 +4,7 @@ Usage (requires playwright + Pillow, e.g. system Python with Edge/Chromium):
     python3 client/e2e/visual_baseline.py --update   # rewrite baseline PNGs
     python3 client/e2e/visual_baseline.py            # compare against baseline
 
-Checks chat/workbench light, workbench dark and the terminal tab. Pixel changes
+Checks chat light, the new-tab workspace (dark) and the terminal tab. Pixel changes
 above a 1% ratio threshold fail with VISUAL_BASELINE_FAIL. Baseline images live
 in ``client/e2e/visual-baseline/``.
 """
@@ -24,9 +24,9 @@ BASELINE = Path(__file__).resolve().parent / "visual-baseline"
 VIEWPORT = {"width": 1440, "height": 900}
 DIFF_THRESHOLD = 0.01
 SHOTS = [
-    {"name": "chat-light.png", "theme": "light", "tab": "monitor", "wait": ".composer textarea"},
-    {"name": "workbench-dark.png", "theme": "dark", "tab": "monitor", "wait": ".composer textarea"},
-    {"name": "terminal-light.png", "theme": "light", "tab": "terminal", "wait": ".wbt-log"},
+    {"name": "chat-light.png", "theme": "light", "wait": ".composer textarea"},
+    {"name": "workbench-dark.png", "theme": "dark", "open_workspace": True, "wait": ".ws-newtab__search"},
+    {"name": "terminal-light.png", "theme": "light", "open_workspace": True, "clicks": ["text=打开终端"], "wait": ".wbt-log"},
 ]
 
 
@@ -66,12 +66,18 @@ def main() -> int:
                 page.add_init_script(
                     "localStorage.setItem('entelechy_api', 'http://localhost:8000');"
                     "localStorage.setItem('entelechy_theme_v2', %s);"
-                    "localStorage.setItem('entelechy_drawer_open_v2', '1');"
-                    "localStorage.setItem('entelechy_workbench_tab_v1:default', %s);"
-                    % (json.dumps(shot["theme"]), json.dumps(shot["tab"]))
+                    % json.dumps(shot["theme"])
                 )
                 page.route(api_re, mock.handle)
                 page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+                page.wait_for_selector(".composer textarea", timeout=15000)
+                if shot.get("open_workspace"):
+                    # 首页隐藏顶栏：用 ⌘⇧B 进入标签工作区（与命令面板 / 快捷键一致）。
+                    page.evaluate(
+                        "() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', metaKey: true, shiftKey: true }))"
+                    )
+                for selector in shot.get("clicks", []):
+                    page.click(selector)
                 page.wait_for_selector(shot["wait"], timeout=15000)
                 page.wait_for_timeout(450)
                 target = out_dir / shot["name"]

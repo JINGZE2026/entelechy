@@ -49,22 +49,33 @@ class TestPhase1Shell:
         for key, label in (
             ("sidebar.nav.skills", "能力中心"),
             ("sidebar.nav.evolution", "记忆中心"),
-            ("sidebar.nav.code", "代码工作台"),
-            ("sidebar.nav.files", "文件浏览"),
             ("sidebar.nav.gateway", "消息网关"),
         ):
             assert f'tr("{key}")' in sidebar, key
             assert f'"{key}": "{label}"' in strings, label
+        # 1.15.0：代码工作台 / 文件浏览入口已移除
+        for gone in ("sidebar.nav.code", "sidebar.nav.files"):
+            assert gone not in sidebar, gone
+            assert f'"{gone}"' not in strings, gone
         assert 'className={`sidebar__nav-btn sidebar__nav-btn--primary' in sidebar
 
-    def test_hero_scene_capsules_and_prompt_preview(self):
+    def test_welcome_hero_is_minimal_and_composer_sits_under_hero(self):
         chat = _read(SRC / "components" / "ChatPanel.tsx")
-        assert "const SCENES = [" in chat and "调研分析" in chat
-        assert "scene-caps" in chat and "scene-cap" in chat
-        assert "previewPrompt" in chat
-        assert "示例指令：" in chat
-        assert "今天想推进哪件事？" in chat
-        assert 'role="tablist"' in chat
+        # 1.15.0 欢迎页对标豆包预览：极简 Hero + 紧贴输入框
+        assert "今天想完成什么？" in chat
+        assert "说明目标，我会拆解步骤、调用工具，把可验收的成果交到你手上。" in chat
+        assert 'className="hero__composer"' in chat
+        assert "{!isHome && composerNode}" in chat
+        assert 'className={`chat${isHome ? " chat--home" : ""}' in chat
+        # 问候 / 场景切换 / 提示卡 / 最近继续 / 底部快捷键行已移除
+        for gone in ("const SCENES = [", "const PROMPTS = [", "scene-caps", "previewPrompt", "hero-recent", "composer__meta", "hero__greeting"):
+            assert gone not in chat, gone
+        css = _read(SRC / "styles" / "20-welcome.css")
+        assert "html[data-theme][data-theme] .chat--home .hero__composer {" in css
+        assert "html[data-theme][data-theme] .chat--home .messages__inner {" in css
+        assert "!important" not in css
+        entry = _read(SRC / "styles.css")
+        assert entry.index('@import "./styles/20-welcome.css";') > entry.index('@import "./styles/19-workspace-tabs.css";')
 
     def test_right_workbench_tabs_and_empty_states(self):
         status = _read(SRC / "components" / "StatusPanel.tsx")
@@ -86,14 +97,17 @@ class TestPhase1Shell:
         for icon in ("layers", "globe", "folder", "code", "terminal"):
             assert f'icon: "{icon}"' in status
 
-    def test_app_opens_workbench_on_wide_screens(self):
+    def test_app_opens_new_tab_workspace_instead_of_drawer(self):
         app = _read(SRC / "App.tsx")
-        assert "window.innerWidth >= 1180" in app
+        # 1.15.0：右侧抽屉收敛为顶部标签工作区，面板按钮改为打开新标签页
+        assert "useWorkspaceTabs({" in app
+        assert "onToggleInspector={openWorkspace}" in app
+        assert "onOpenLibrary" not in app  # 资料库入口已移除
         assert "sessionId={activeId}" in app
         assert "folder={activeProjectFolder}" in app
-        assert "onOpenView={(v) => setView(v)}" in app
-        assert 'tr("app.inspector.hide")' in app
-        assert '"app.inspector.hide": "隐藏右侧工作台"' in _read(SRC / "i18n" / "strings.ts")
+        assert "StatusPanel" not in app
+        assert 'tr("app.workspace.open")' in app
+        assert '"app.workspace.open": "打开新标签页"' in _read(SRC / "i18n" / "strings.ts")
 
 
 class TestBrowserShell:

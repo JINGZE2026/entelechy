@@ -5,7 +5,7 @@ import type { TaskPhase, Turn, TurnPlan } from "../types";
 
 export type ActivityStatus = "run" | "ok" | "err" | "pending";
 
-export type ToolCategory = "search" | "browse" | "files" | "docs" | "code" | "memory" | "exec" | "misc";
+export type ToolCategory = "search" | "browse" | "files" | "docs" | "code" | "memory" | "exec" | "computer" | "misc";
 
 export type ActivityRow = {
   id: string;
@@ -19,7 +19,7 @@ export type ActivityRow = {
   args?: Record<string, unknown> | null;
   result?: string | null;
   cached?: boolean;
-  detailKind?: "generic" | "code" | "browser" | "media" | "document";
+  detailKind?: "generic" | "code" | "browser" | "media" | "document" | "computer";
   requestId?: string;
   phase?: TaskPhase;
   at?: string;
@@ -127,8 +127,23 @@ function humanError(raw: string): string {
   return short(s.replace(/^(error|失败|exception)[:：]\s*/i, ""), 46);
 }
 
+export function isComputerTool(name: string): boolean {
+  const n = (name || "").toLowerCase();
+  return (
+    n === "screen_capture" ||
+    n === "computer_use_status" ||
+    n === "app_activate" ||
+    n === "window_list" ||
+    n === "ui_inspect" ||
+    n === "ui_action" ||
+    n.startsWith("mouse_") ||
+    n.startsWith("keyboard_")
+  );
+}
+
 function toolCategory(name: string): ToolCategory {
   const n = (name || "").toLowerCase();
+  if (isComputerTool(n)) return "computer";
   if (/web_search|search|research/.test(n)) return "search";
   if (/web_fetch|http|fetch|browser_|open_url|read_url/.test(n)) return "browse";
   if (/make_pptx|make_docx|make_xlsx|make_html|document|run_python_analysis|run_stata_analysis|video_generate|model3d/.test(n)) return "docs";
@@ -146,6 +161,7 @@ const CATEGORY_ICON: Record<ToolCategory, string> = {
   code: "terminal",
   memory: "db",
   exec: "terminal",
+  computer: "desktop",
   misc: "tool",
 };
 
@@ -175,10 +191,43 @@ function humanTool(tool: string, args: Record<string, unknown> | null | undefine
     };
     return { label: t(map[action] || "act.row.codeRun"), icon: "code", category: "code", detailKind: "code" };
   }
+  // computer use tools (macOS GUI 直操)
+  if (isComputerTool(name)) {
+    const spec = pick(args, ["spec"]);
+    const appName = pick(args, ["app_name", "app"]);
+    const computer = (label: string, icon: string) => ({
+      label, icon, category: "computer" as const, detailKind: "computer" as const,
+    });
+    if (name === "screen_capture") return computer(t("act.row.computerScreenshot"), "image");
+    if (name === "mouse_move") return computer(t("act.row.computerMove"), "desktop");
+    if (name === "mouse_click") return computer(t("act.row.computerClick"), "zap");
+    if (name === "mouse_drag") return computer(t("act.row.computerDrag"), "changes");
+    if (name === "mouse_scroll") return computer(t("act.row.computerScroll"), "desktop");
+    if (name === "keyboard_type") return computer(t("act.row.computerType"), "penLine");
+    if (name === "keyboard_hotkey") {
+      return computer(spec ? tf("act.row.computerHotkey", { spec: short(spec, 24) }) : t("act.row.computerHotkeyAny"), "command");
+    }
+    if (name === "app_activate") {
+      return computer(appName ? tf("act.row.computerApp", { app: short(appName, 24) }) : t("act.row.computerAppAny"), "desktop");
+    }
+    if (name === "window_list") return computer(t("act.row.computerWindows"), "desktop");
+    if (name === "ui_inspect") return computer(t("act.row.computerInspect"), "eye");
+    if (name === "ui_action") return computer(t("act.row.computerAction"), "zap");
+    return computer(t("act.row.computerStatus"), "shield");
+  }
   // browser tools
   if (name.startsWith("browser_")) {
     if (name.includes("open") || name.includes("goto") || name.includes("navigate")) {
       return { label: tf("act.row.browserOpen", { url: short(hostOf(url) || url, 36) }), icon: "globe", category: "browse", detailKind: "browser" };
+    }
+    // browser_interact 是合并入口：按 action 细分语义
+    if (name === "browser_interact") {
+      const action = pick(args, ["action"]).toLowerCase();
+      if (action === "snapshot") return { label: t("act.row.browserRead"), icon: "book", category: "browse", detailKind: "browser" };
+      if (action === "click") return { label: t("act.row.browserClick"), icon: "zap", category: "browse", detailKind: "browser" };
+      if (action === "fill" || action === "submit_form") return { label: t("act.row.browserType"), icon: "penLine", category: "browse", detailKind: "browser" };
+      if (action === "wait_for_element") return { label: t("act.row.browserWait"), icon: "clock", category: "browse", detailKind: "browser" };
+      return { label: t("act.row.browserAct"), icon: "globe", category: "browse", detailKind: "browser" };
     }
     if (name.includes("click")) return { label: t("act.row.browserClick"), icon: "zap", category: "browse", detailKind: "browser" };
     if (name.includes("type") || name.includes("fill")) return { label: t("act.row.browserType"), icon: "penLine", category: "browse", detailKind: "browser" };
@@ -217,6 +266,14 @@ function humanTool(tool: string, args: Record<string, unknown> | null | undefine
     return { label: cmd ? tf("act.row.command", { cmd: short(cmd, 42) }) : t("act.row.commandGeneric"), icon: "terminal", category: "exec", detailKind: "generic" };
   }
   if (/skill/.test(name)) return { label: skillName ? tf("act.row.skill", { name: short(skillName, 30) }) : t("act.row.skillGeneric"), icon: "sparkles", category: "misc", detailKind: "generic" };
+  if (name === "duckdb_query") return { label: t("act.row.queryData"), icon: "db", category: "docs", detailKind: "generic" };
+  if (name === "describe_image") return { label: t("act.row.describeImage"), icon: "image", category: "files", detailKind: "generic" };
+  if (name === "paper_outline" || name === "paper_build") return { label: t("act.row.paper"), icon: "doc", category: "docs", detailKind: "document" };
+  if (name === "app_scaffold" || name === "app_check") return { label: t("act.row.appBuild"), icon: "code", category: "code", detailKind: "generic" };
+  if (name === "delegate_task" || name === "spawn_job" || name === "job_status" || name === "task_board") {
+    return { label: t("act.row.delegate"), icon: "layers", category: "misc", detailKind: "generic" };
+  }
+  if (name.startsWith("automation_")) return { label: t("act.row.automation"), icon: "clock", category: "misc", detailKind: "generic" };
   if (category === "memory") return { label: t("act.row.memorySearch"), icon: "db", category: "memory", detailKind: "generic" };
   return { label: tf("act.row.tool", { name: short(tool || "tool", 28) }), icon, category, detailKind: "generic" };
 }
@@ -241,8 +298,10 @@ function resultMeta(tool: string, result?: string | null, cached?: boolean): str
     }
     if (typeof obj.pages === "number") return tf("act.meta.pages", { count: obj.pages });
     if (typeof obj.slides === "number") return tf("act.meta.pages", { count: obj.slides });
-    if (typeof obj.content === "string") return tf("act.meta.chars", { count: obj.content.length });
-    if (typeof obj.text === "string" && /fetch|read/.test(name)) return tf("act.meta.chars", { count: obj.text.length });
+    // 不展示预览字数（事件流里的预览上限 500 字，显示字数既误导又与豆包不一致）：
+    // 读取/抓取类统一给语义结果「已读取」，其它带 content 的工具视为已完成。
+    if (typeof obj.content === "string") return /fetch|read|http|url|web|browser/.test(name) ? t("act.meta.read") : t("act.meta.done");
+    if (typeof obj.text === "string" && /fetch|read/.test(name)) return t("act.meta.read");
     if (typeof obj.message === "string" && obj.message) return short(obj.message, 40);
     if (obj.success === true) return t("act.meta.done");
   }
@@ -252,13 +311,14 @@ function resultMeta(tool: string, result?: string | null, cached?: boolean): str
   if (/^(error|失败)|http\s*[45]\d\d|traceback|exception/i.test(text)) {
     return tf("act.meta.failed", { error: humanError(text) });
   }
-  if (/fetch|read|search/.test(name)) return tf("act.meta.chars", { count: text.length });
+  if (/fetch|read/.test(name)) return t("act.meta.read");
   return "";
 }
 
 function detailKindFor(tool: string): ActivityRow["detailKind"] {
   const n = tool.toLowerCase();
   if (n.startsWith("code_session_")) return "code";
+  if (isComputerTool(n)) return "computer";
   if (n.startsWith("browser_")) return "browser";
   if (n === "video_generate" || n === "model3d_generate") return "media";
   if (["make_pptx", "make_docx", "make_xlsx", "make_html", "run_python_analysis", "run_stata_analysis"].includes(n)) return "document";
@@ -311,6 +371,7 @@ function groupKeyForPhase(phase: TaskPhase | undefined, tools: string[]): { key:
       code: { key: "code", titleKey: "act.group.code", icon: "code" },
       exec: { key: "exec", titleKey: "act.group.exec", icon: "terminal" },
       memory: { key: "memory", titleKey: "act.group.memory", icon: "db" },
+      computer: { key: "computer", titleKey: "act.group.computer", icon: "desktop" },
       misc: { key: "execute", titleKey: "act.group.execute", icon: "zap" },
     };
     return map[only];

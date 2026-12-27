@@ -1,0 +1,705 @@
+/* 25-capability.css — 能力中心（高端极简 · 对齐 DeepSeek Harness 插件页语言）
+   白底画布、细描边白磁贴、20px 标题、黑胶囊主按钮、分段控件、克制的留白与层级。
+   Every rule is prefixed with html[data-theme][data-theme] so this layer
+   wins over legacy html[data-theme] rules in 06/09/10/13 regardless of load order. */
+
+html[data-theme][data-theme] .capability-hub {
+  --cap-soft: color-mix(in srgb, var(--text) 5%, var(--bg));
+  --cap-tint: color-mix(in srgb, var(--text) 7.5%, var(--bg));
+  --cap-hover: color-mix(in srgb, var(--text) 3.6%, var(--bg));
+  --cap-line: color-mix(in srgb, var(--text) 9%, var(--bg));
+  --cap-line-strong: color-mix(in srgb, var(--text) 16%, var(--bg));
+  --cap-black: #17191e;
+  --cap-on-black: #ffffff;
+  --cap-tile-top: color-mix(in srgb, var(--text) 1.2%, var(--bg));
+  --cap-tile-bottom: color-mix(in srgb, var(--text) 4.6%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+html[data-theme][data-theme][data-theme="dark"] .capability-hub {
+  --cap-black: #f4f5f7;
+  --cap-on-black: #14161a;
+  --cap-tile-top: color-mix(in srgb, var(--text) 3%, var(--bg));
+  --cap-tile-bottom: color-mix(in srgb, var(--text) 7%, var(--bg));
+}
+
+html[data-theme][data-theme] .capability-hub__shell { flex: 1 1 auto; min-height: 0; height: 100%; overflow-y: auto; }
+html[data-theme][data-theme] .capability-hub__head { border: 0; background: var(--bg); padding: 26px 40px 0; flex: 0 0 auto; }
+html[data-theme][data-theme] .capability-hub .capability-hub__col { width: 100%; max-width: 960px; margin: 0; padding: 0; gap: 0; }
+html[data-theme][data-theme] .capability-hub__head .capability-hub__col { gap: 0; }
+html[data-theme][data-theme] .capability-hub__head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+html[data-theme][data-theme] .capability-hub .capability-hub__title { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-hub__title > span {
+  font-size: 20px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; color: var(--text);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__title strong {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 400; line-height: 1.5; color: var(--text-3);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__hint {
+  display: inline-flex; align-items: center; color: var(--text-3); opacity: .8; cursor: default;
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__hint:hover { opacity: 1; color: var(--text-2); }
+html[data-theme][data-theme] .capability-hub .capability-hub__head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+
+/* ---- header buttons (DSH: light refresh pill + black split primary) ---- */
+html[data-theme][data-theme] .capability-hub .hub-head-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 13px; border-radius: 9px; border: 1px solid transparent;
+  background: transparent; color: var(--text); font-family: inherit; font-size: 13px; font-weight: 600;
+  line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .hub-head-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--refresh { background: var(--cap-soft); color: var(--text); }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--refresh:hover { background: var(--cap-tint); }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--refresh svg { color: var(--text-2); }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--primary { background: var(--cap-black); color: var(--cap-on-black); }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--primary:hover { opacity: .88; }
+html[data-theme][data-theme] .capability-hub .capability-hub__add { position: relative; display: inline-flex; align-items: stretch; }
+html[data-theme][data-theme] .capability-hub .capability-hub__add > .hub-head-btn--primary:first-child { border-radius: 9px 0 0 9px; padding-right: 11px; }
+html[data-theme][data-theme] .capability-hub .hub-head-btn--caret {
+  width: 28px; padding: 0; border-radius: 0 9px 9px 0;
+  border-left: 1px solid color-mix(in srgb, var(--cap-on-black) 20%, transparent);
+}
+html[data-theme][data-theme] .capability-hub .hub-head-btn--close {
+  width: 32px; padding: 0; color: var(--text-2);
+}
+html[data-theme][data-theme] .capability-hub .hub-head-btn--close:hover { background: var(--cap-soft); color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-hub__add-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  min-width: 196px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--bg); border: 1px solid var(--cap-line); border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__add-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text);
+  font-family: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__add-menu button:hover { background: var(--cap-soft); }
+html[data-theme][data-theme] .capability-hub .capability-hub__add-menu button svg { color: var(--text-2); flex: 0 0 auto; }
+
+/* ---- segmented tabs ---- */
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs {
+  display: inline-flex; align-items: center; gap: 2px; width: fit-content;
+  margin-top: 18px; padding: 3px; border: 0; border-radius: 10px; background: var(--cap-soft);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs button {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; min-width: 96px; padding: 0 18px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-2); font-family: inherit; font-size: 13px; font-weight: 560;
+  line-height: 1; cursor: pointer; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs button:hover { color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs button.active {
+  background: var(--bg); color: var(--text); font-weight: 650;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.04);
+}
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs button::after { display: none; content: none; }
+html[data-theme][data-theme] .capability-hub .capability-hub__tabs button.active::after { display: none; content: none; }
+
+/* ---- body ---- */
+html[data-theme][data-theme] .capability-hub .capability-hub__body { padding: 20px 40px 88px; }
+html[data-theme][data-theme] .capability-hub .capability-hub__body > .capability-hub__col { display: flex; flex-direction: column; gap: 4px; }
+html[data-theme][data-theme] .capability-hub .capability-hub__loading,
+html[data-theme][data-theme] .capability-hub .capability-hub__stale {
+  display: flex; align-items: center; gap: 8px; padding: 10px 0; font-size: 13px; color: var(--text-3);
+}
+
+/* ---- sections ---- */
+html[data-theme][data-theme] .capability-hub .capability-sec { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; background: transparent; }
+html[data-theme][data-theme] .capability-hub .capability-sec__title {
+  margin: 22px 0 6px; padding: 0; font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--text);
+}
+html[data-theme][data-theme] .capability-hub .capability-sec:first-child .capability-sec__title { margin-top: 4px; }
+html[data-theme][data-theme] .capability-hub .capability-rows { display: flex; flex-direction: column; gap: 0; }
+
+/* ---- rows (DSH: flat list, hover wash, white bordered icon tile) ---- */
+html[data-theme][data-theme] .capability-hub .capability-row-card,
+html[data-theme][data-theme] .capability-hub .capability-inv__card {
+  position: relative; margin: 0 -12px; padding: 0; border: 0; border-radius: 12px; background: transparent;
+  box-shadow: none; transition: background var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-row-card:hover,
+html[data-theme][data-theme] .capability-hub .capability-row-card.is-open,
+html[data-theme][data-theme] .capability-hub .capability-inv__card:hover,
+html[data-theme][data-theme] .capability-hub .capability-inv__card.is-open { background: var(--cap-hover); box-shadow: none; }
+html[data-theme][data-theme] .capability-hub .capability-row-card::before,
+html[data-theme][data-theme] .capability-hub .capability-row-card::after,
+html[data-theme][data-theme] .capability-hub .capability-inv__card::before,
+html[data-theme][data-theme] .capability-hub .capability-inv__card::after { display: none; content: none; }
+
+html[data-theme][data-theme] .capability-hub .capability-card__hit {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px;
+  padding: 10px 12px; border: 0; border-radius: 12px; background: transparent;
+  color: var(--text); font-family: inherit; text-align: left; cursor: pointer;
+  transition: none;
+}
+html[data-theme][data-theme] .capability-hub .capability-card__hit:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px; }
+html[data-theme][data-theme] .capability-hub .capability-card__main { display: flex; flex-direction: column; gap: 3px; flex: 1 1 auto; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-card__title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-card__title strong {
+  font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); letter-spacing: 0;
+}
+html[data-theme][data-theme] .capability-hub .capability-card__desc {
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 13px; font-weight: 400; line-height: 1.5; color: var(--text-3);
+}
+
+/* white raised tile with a hand-drawn two-tone glyph — the installed-page signature */
+html[data-theme][data-theme] .capability-hub .capability-icon {
+  position: relative; flex: 0 0 44px; width: 44px; height: 44px; border-radius: 13px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, #ffffff 0%, #f7f8fb 100%);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 5px 12px -6px rgba(15, 23, 42, 0.16), inset 0 1px 0 #ffffff;
+  transition: transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme][data-theme="dark"] .capability-hub .capability-icon {
+  background: linear-gradient(180deg, #23262e 0%, #1a1d24 100%);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 14px -6px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+html[data-theme][data-theme] .capability-hub .capability-icon svg { width: 26px; height: 26px; display: block; }
+html[data-theme][data-theme] .capability-hub .capability-card__hit:hover .capability-icon {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.06), 0 8px 16px -6px rgba(15, 23, 42, 0.2), inset 0 1px 0 #ffffff;
+}
+
+html[data-theme][data-theme] .capability-hub .capability-config__chevron,
+html[data-theme][data-theme] .capability-hub .capability-inv__chevron {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  color: var(--text-3); opacity: .55; transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-row-card:hover .capability-config__chevron,
+html[data-theme][data-theme] .capability-hub .capability-row-card.is-open .capability-config__chevron,
+html[data-theme][data-theme] .capability-hub .capability-inv__card:hover .capability-inv__chevron,
+html[data-theme][data-theme] .capability-hub .capability-inv__card.is-open .capability-inv__chevron { opacity: 1; }
+html[data-theme][data-theme] .capability-hub .capability-row-card.is-open .capability-act__chevron,
+html[data-theme][data-theme] .capability-hub .capability-inv__card.is-open .capability-inv__chevron { color: var(--text-2); }
+
+/* ---- badges & pills (subtle, DSH-like) ---- */
+html[data-theme][data-theme] .capability-hub .capability-badge,
+html[data-theme][data-theme] .capability-hub .capability-pill,
+html[data-theme][data-theme] .capability-hub .capability-status,
+html[data-theme][data-theme] .capability-hub .capability-summary {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 6px;
+  border: 0; background: color-mix(in srgb, var(--text) 5.5%, var(--bg)); color: var(--text-2);
+  font-family: inherit; font-size: 12px; font-weight: 560; line-height: 1; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-badge.warn,
+html[data-theme][data-theme] .capability-hub .capability-pill.warn,
+html[data-theme][data-theme] .capability-hub .capability-status.warn {
+  background: color-mix(in srgb, var(--amber) 14%, var(--bg)); color: var(--amber);
+}
+html[data-theme][data-theme] .capability-hub .capability-badge.ok,
+html[data-theme][data-theme] .capability-hub .capability-pill.ok,
+html[data-theme][data-theme] .capability-hub .capability-status.ok {
+  background: color-mix(in srgb, var(--green) 13%, var(--bg)); color: var(--green);
+}
+html[data-theme][data-theme] .capability-hub .capability-badge.err,
+html[data-theme][data-theme] .capability-hub .capability-status.err {
+  background: color-mix(in srgb, var(--red) 12%, var(--bg)); color: var(--red);
+}
+
+/* ---- expanded config body (DSH detail: white, indented, open inputs) ---- */
+html[data-theme][data-theme] .capability-hub .capability-config__body {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px;
+  margin: 0; padding: 8px 12px 20px 70px; border: 0; border-radius: 0; background: transparent;
+}
+html[data-theme][data-theme] .capability-hub .capability-config__foot {
+  grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 2px; padding-top: 16px; border-top: 1px solid var(--cap-line);
+}
+html[data-theme][data-theme] .capability-hub .capability-config__actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+html[data-theme][data-theme] .capability-hub .capability-config__error { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--red); }
+html[data-theme][data-theme] .capability-hub .capability-config__readonly { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); }
+
+html[data-theme][data-theme] .capability-hub .capability-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-field__label { display: flex; align-items: center; gap: 6px; }
+html[data-theme][data-theme] .capability-hub .capability-field__label label { font-size: 13px; font-weight: 600; color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-field__control { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-field__control input,
+html[data-theme][data-theme] .capability-hub .capability-field__control select,
+html[data-theme][data-theme] .capability-hub .capability-field__control textarea {
+  width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--cap-line); border-radius: 8px;
+  background: var(--bg); color: var(--text); font-family: inherit; font-size: 13px; line-height: 1.4;
+  box-shadow: none; outline: 2px solid transparent; transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-field__control textarea { height: auto; min-height: 84px; padding: 9px 11px; resize: vertical; }
+html[data-theme][data-theme] .capability-hub .capability-field__control input:focus,
+html[data-theme][data-theme] .capability-hub .capability-field__control select:focus,
+html[data-theme][data-theme] .capability-hub .capability-field__control textarea:focus {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--bg)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
+}
+html[data-theme][data-theme] .capability-hub .capability-field__control input:disabled,
+html[data-theme][data-theme] .capability-hub .capability-field__control select:disabled,
+html[data-theme][data-theme] .capability-hub .capability-field__control textarea:disabled { opacity: .55; cursor: not-allowed; }
+html[data-theme][data-theme] .capability-hub .capability-field__meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+html[data-theme][data-theme] .capability-hub .capability-field__hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-field__reset {
+  flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--text-2);
+  font-family: inherit; font-size: 12px; font-weight: 560; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+html[data-theme][data-theme] .capability-hub .capability-field__reset:hover { color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-field__reset:disabled { opacity: .4; cursor: not-allowed; }
+
+/* buttons inside capability hub (DSH: white bordered secondary, black primary, gray disabled) */
+html[data-theme][data-theme] .capability-hub .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 32px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--cap-line);
+  background: var(--bg); color: var(--text); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  box-shadow: none; cursor: pointer; transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .btn:hover { background: var(--cap-hover); border-color: var(--cap-line-strong); }
+html[data-theme][data-theme] .capability-hub .btn.primary { background: var(--cap-black); border-color: transparent; color: var(--cap-on-black); }
+html[data-theme][data-theme] .capability-hub .btn.primary:hover { opacity: .88; background: var(--cap-black); }
+html[data-theme][data-theme] .capability-hub .btn:disabled { background: color-mix(in srgb, var(--text) 9%, var(--bg)); border-color: transparent; color: var(--text-3); opacity: 1; cursor: not-allowed; }
+
+/* ---- expanded action bodies (computer / mcp / gateway / skills) ---- */
+html[data-theme][data-theme] .capability-hub .capability-act__body {
+  display: flex; flex-direction: column; gap: 12px;
+  margin: 0; padding: 8px 12px 20px 66px; border: 0; background: transparent;
+}
+html[data-theme][data-theme] .capability-hub .capability-act__note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-act__hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-act__row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-act__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-act__status { font-size: 13px; font-weight: 500; color: var(--text-2); }
+html[data-theme][data-theme] .capability-hub .capability-act__error { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--red); }
+html[data-theme][data-theme] .capability-hub .capability-act__form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-act__form input,
+html[data-theme][data-theme] .capability-hub .capability-act__search input {
+  height: 34px; padding: 0 10px; border: 1px solid var(--cap-line); border-radius: 8px;
+  background: var(--bg); color: var(--text); font-family: inherit; font-size: 13px; outline: 2px solid transparent;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-act__form input { flex: 1 1 220px; min-width: 180px; }
+html[data-theme][data-theme] .capability-hub .capability-act__form input:focus,
+html[data-theme][data-theme] .capability-hub .capability-act__search input:focus {
+  border-color: color-mix(in srgb, var(--text) 38%, var(--bg)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
+}
+html[data-theme][data-theme] .capability-hub .capability-act__search { display: flex; align-items: center; gap: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-act__search input { flex: 1 1 auto; }
+html[data-theme][data-theme] .capability-hub .capability-act__tabs { display: inline-flex; align-items: center; gap: 14px; }
+html[data-theme][data-theme] .capability-hub .capability-act__tabs button {
+  position: relative; padding: 4px 0; border: 0; background: transparent; color: var(--text-3);
+  font-family: inherit; font-size: 13px; font-weight: 560; cursor: pointer;
+}
+html[data-theme][data-theme] .capability-hub .capability-act__tabs button.active { color: var(--text); font-weight: 650; }
+html[data-theme][data-theme] .capability-hub .capability-act__tabs button.active::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--text);
+}
+html[data-theme][data-theme] .capability-hub .capability-act__list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+html[data-theme][data-theme] .capability-hub .capability-act__item {
+  display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 12px;
+  border: 1px solid var(--cap-line); border-radius: 10px; background: var(--bg);
+}
+html[data-theme][data-theme] .capability-hub .capability-act__item-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-act__item-main strong { font-size: 13px; font-weight: 600; color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-act__item-meta { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-theme][data-theme] .capability-hub .capability-act__item-url { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-theme][data-theme] .capability-hub .capability-act__item-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+html[data-theme][data-theme] .capability-hub .capability-act__mini,
+html[data-theme][data-theme] .capability-hub .capability-add {
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--cap-line); background: var(--bg); color: var(--text);
+  font-family: inherit; font-size: 12px; font-weight: 560; line-height: 1; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-act__mini:hover,
+html[data-theme][data-theme] .capability-hub .capability-add:hover { background: var(--cap-hover); border-color: var(--cap-line-strong); }
+html[data-theme][data-theme] .capability-hub .capability-act__mini:disabled { opacity: .45; cursor: not-allowed; }
+html[data-theme][data-theme] .capability-hub .capability-more {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: transparent;
+  color: var(--text-2); font-family: inherit; font-size: 12px; font-weight: 560; cursor: pointer;
+}
+html[data-theme][data-theme] .capability-hub .capability-more:hover { color: var(--text); }
+
+/* ---- inventory (已安装能力清单) ---- */
+html[data-theme][data-theme] .capability-hub .capability-inv { display: flex; flex-direction: column; gap: 2px; margin-top: 18px; }
+html[data-theme][data-theme] .capability-hub .capability-inv__bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 6px; padding: 0;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__bar .capability-sec__title { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+html[data-theme][data-theme] .capability-hub .capability-inv__count {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px;
+  border-radius: 6px; background: var(--cap-soft); color: var(--text-2); font-size: 12px; font-weight: 560; font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__search {
+  display: inline-flex; align-items: center; gap: 7px; width: 208px; height: 34px; padding: 0 10px;
+  border: 1px solid var(--cap-line); border-radius: 9px; background: var(--bg); color: var(--text-3);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__search:focus-within {
+  border-color: color-mix(in srgb, var(--text) 30%, var(--bg)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 5%, transparent);
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__search input {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: 2px solid transparent;
+  color: var(--text); font-family: inherit; font-size: 13px;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__search input::placeholder { color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-inv__chips-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; padding: 0 0 6px; border: 0; background: transparent;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__kindchip {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-family: inherit; font-size: 13px; font-weight: 560; line-height: 1; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__kindchip em { font-style: normal; font-size: 12px; font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; }
+html[data-theme][data-theme] .capability-hub .capability-inv__kindchip:hover { background: var(--cap-hover); color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-inv__kindchip.active {
+  background: var(--bg); color: var(--text); font-weight: 650; border-color: var(--cap-line-strong);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__kindchip.active em { color: var(--text-2); }
+html[data-theme][data-theme] .capability-hub .capability-inv__group { display: flex; flex-direction: column; gap: 0; margin: 12px 0 0; }
+html[data-theme][data-theme] .capability-hub .capability-inv__group-head {
+  display: flex; align-items: baseline; gap: 8px; margin: 0 0 2px; padding: 0; border: 0;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__group-head h4 { margin: 0; font-size: 13px; font-weight: 650; color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-inv__group-head span { font-size: 12px; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-inv__group-head em { margin-left: auto; font-style: normal; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+html[data-theme][data-theme] .capability-hub .capability-inv__list { display: flex; flex-direction: column; gap: 0; }
+html[data-theme][data-theme] .capability-hub .capability-inv__meta { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+html[data-theme][data-theme] .capability-hub .capability-inv__kind { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+html[data-theme][data-theme] .capability-hub .capability-inv__details {
+  display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 8px 12px 20px 70px; border: 0; background: transparent;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px 24px; margin: 0; padding: 0;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__fact { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; }
+html[data-theme][data-theme] .capability-hub .capability-inv__fact dt { margin: 0; font-size: 12px; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-inv__fact dd {
+  margin: 0; font-size: 13px; font-weight: 500; color: var(--text); overflow-wrap: anywhere;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__fact dd.mono { font-family: var(--font-mono); font-size: 12px; font-weight: 400; }
+html[data-theme][data-theme] .capability-hub .capability-inv__block { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; border: 0; background: transparent; }
+html[data-theme][data-theme] .capability-hub .capability-inv__block-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); }
+html[data-theme][data-theme] .capability-hub .capability-inv__chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+html[data-theme][data-theme] .capability-hub .capability-inv__chip {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 5%, var(--bg)); color: var(--text-2); font-size: 12px; font-weight: 500;
+}
+html[data-theme][data-theme] .capability-hub .capability-inv__chip.mono { font-family: var(--font-mono); font-weight: 400; }
+html[data-theme][data-theme] .capability-hub .capability-inv__error,
+html[data-theme][data-theme] .capability-hub .capability-inv__error {
+  display: flex; align-items: center; gap: 6px; margin: 6px 0; padding: 9px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--red) 8%, var(--bg)); color: var(--red); font-size: 12px;
+}
+
+/* ---- empty states & skeleton ---- */
+html[data-theme][data-theme] .capability-hub .capability-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 44px 20px; text-align: center; color: var(--text-3);
+}
+html[data-theme][data-theme] .capability-hub .capability-empty svg { color: var(--text-3); opacity: .7; }
+html[data-theme][data-theme] .capability-hub .capability-empty strong { font-size: 14px; font-weight: 600; color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-empty p { margin: 0; max-width: 360px; font-size: 13px; line-height: 1.6; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-empty--compact { padding: 28px 16px; border: 1px dashed var(--cap-line); border-radius: 14px; }
+html[data-theme][data-theme] .capability-hub .capability-empty .btn { margin-top: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-skel {
+  border-radius: 6px; background: linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, var(--bg)) 25%, color-mix(in srgb, var(--text) 9%, var(--bg)) 37%, color-mix(in srgb, var(--text) 5%, var(--bg)) 63%);
+  background-size: 400% 100%; animation: cap-shimmer 1.4s ease infinite;
+}
+html[data-theme][data-theme] .capability-hub .capability-skel--tile { width: 36px; height: 36px; border-radius: 10px; }
+html[data-theme][data-theme] .capability-hub .capability-skel--title { width: 62%; height: 14px; margin-top: 4px; }
+html[data-theme][data-theme] .capability-hub .capability-skel--line { width: 100%; height: 11px; }
+html[data-theme][data-theme] .capability-hub .capability-skel--short { width: 54%; }
+@keyframes cap-shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+html[data-theme][data-theme] .capability-hub .spin { animation: cap-spin .9s linear infinite; }
+@keyframes cap-spin { to { transform: rotate(360deg); } }
+
+/* ---- toast ---- */
+html[data-theme][data-theme] .capability-hub .capability-hub__toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60;
+  display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 10px;
+  background: var(--cap-black); color: var(--cap-on-black); font-size: 13px; font-weight: 500;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+}
+
+/* =====================================================================
+   Capability market — mirrors the DSH plugin market
+   ===================================================================== */
+html[data-theme][data-theme] .capability-hub .capability-market { display: flex; flex-direction: column; gap: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__mast {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 0;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__mast-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__mast-main strong {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--text);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__mast-main strong svg { color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-market__mast-main > span { font-size: 13px; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-market__mast-side { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+html[data-theme][data-theme] .capability-hub .capability-market__mast-link {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 12px; font-weight: 560;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 25%, transparent); text-underline-offset: 3px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__mast-link:hover { color: var(--text); }
+
+html[data-theme][data-theme] .capability-hub .capability-market__subtabs {
+  display: flex; align-items: center; gap: 22px; margin-top: 14px; padding: 0;
+  border-bottom: 1px solid var(--cap-line);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__subtabs button {
+  position: relative; height: 36px; padding: 0 1px; border: 0; border-radius: 0; background: transparent;
+  color: var(--text-3); font-family: inherit; font-size: 13px; font-weight: 560; line-height: 1; cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__subtabs button:hover { color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-market__subtabs button.active { color: var(--text); font-weight: 650; }
+html[data-theme][data-theme] .capability-hub .capability-market__subtabs button.active::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--text);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__scale {
+  margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--text-3); white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__pane { display: flex; flex-direction: column; gap: 0; padding-top: 16px; }
+
+html[data-theme][data-theme] .capability-hub .capability-market__search {
+  display: flex; align-items: center; gap: 9px; height: 40px; padding: 0 12px;
+  border: 1px solid var(--cap-line); border-radius: 10px; background: var(--bg); color: var(--text-3);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__search:focus-within {
+  border-color: color-mix(in srgb, var(--text) 30%, var(--bg)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 5%, transparent);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__search input {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: 2px solid transparent;
+  color: var(--text); font-family: inherit; font-size: 13px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__search input::placeholder { color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-market__clear {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__clear:hover { background: var(--cap-soft); color: var(--text); }
+
+html[data-theme][data-theme] .capability-hub .capability-market__cats {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 10px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__cats button {
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__cats button:hover { background: var(--cap-hover); color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-market__cats button.active {
+  background: var(--bg); color: var(--text); font-weight: 650; border-color: var(--cap-line-strong);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__cats .capability-market__cats-toggle { color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-market__notice {
+  display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; color: var(--text-3);
+}
+
+html[data-theme][data-theme] .capability-hub .capability-market__section { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+html[data-theme][data-theme] .capability-hub .capability-market__section-head { display: flex; align-items: baseline; gap: 8px; }
+html[data-theme][data-theme] .capability-hub .capability-market__section-head h4 { margin: 0; font-size: 13px; font-weight: 650; color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-market__section-head span { font-size: 12px; color: var(--text-3); }
+
+/* carousel (热门精选) */
+html[data-theme][data-theme] .capability-hub .capability-market__carousel {
+  display: flex; gap: 12px; overflow-x: auto; padding: 1px 1px 4px; scroll-snap-type: x proximity;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__carousel::-webkit-scrollbar { display: none; width: 0; height: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__feat {
+  flex: 0 0 272px; width: 272px; min-height: 138px; display: flex; flex-direction: column; gap: 8px;
+  padding: 13px 14px 11px; border: 1px solid var(--cap-line); border-radius: 14px; background: var(--bg);
+  scroll-snap-align: start; transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__feat:hover {
+  border-color: var(--cap-line-strong); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__feat-head { display: flex; align-items: center; gap: 10px; }
+html[data-theme][data-theme] .capability-hub .capability-market__feat-title { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__feat-title strong {
+  font-size: 13px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__feat-desc {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0;
+  font-size: 12px; line-height: 1.6; color: var(--text-2); min-height: 38px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__feat-foot {
+  display: flex; align-items: center; gap: 10px; margin-top: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__more {
+  display: inline-flex; align-items: center; gap: 1px; margin-left: auto; color: var(--text-2);
+  font-size: 12px; font-weight: 560; text-decoration: none;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__more:hover { color: var(--text); }
+
+/* grid & cards */
+html[data-theme][data-theme] .capability-hub .capability-market__grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch;
+  transition: opacity var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__grid.is-loading { opacity: .55; }
+html[data-theme][data-theme] .capability-hub .capability-market__grid--skeleton { margin-top: 4px; }
+html[data-theme][data-theme] .capability-hub .capability-market__skel {
+  display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--cap-line); border-radius: 14px; background: var(--bg);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__card {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 14px 13px;
+  border: 1px solid var(--cap-line); border-radius: 14px; background: var(--bg);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__card:hover {
+  border-color: var(--cap-line-strong); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__card-head { display: flex; align-items: flex-start; gap: 10px; }
+html[data-theme][data-theme] .capability-hub .capability-market__card-title { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__card-title strong {
+  font-size: 14px; font-weight: 650; line-height: 1.35; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__card-sub { font-size: 12px; color: var(--text-3); }
+html[data-theme][data-theme] .capability-hub .capability-market__card-actions { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+html[data-theme][data-theme] .capability-hub .capability-market__card-desc {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0;
+  font-size: 13px; line-height: 1.6; color: var(--text-2); min-height: 42px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
+
+/* tiles: tinted monogram or real icon from SkillHub */
+html[data-theme][data-theme] .capability-hub .capability-market__tile {
+  position: relative; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 9px; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center;
+  --tone: #4f7cff;
+  background: color-mix(in srgb, var(--tone) 11%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--tone) 20%, var(--bg));
+  color: var(--tone);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t0 { --tone: #4f7cff; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t1 { --tone: #7c5cff; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t2 { --tone: #0d9488; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t3 { --tone: #d97706; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t4 { --tone: #db2777; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--t5 { --tone: #0284c7; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile--glyph { background: linear-gradient(180deg, var(--cap-tile-top), var(--cap-tile-bottom)); border-color: var(--cap-line); color: #10b981; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile-mono { font-size: 14px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+html[data-theme][data-theme] .capability-hub .capability-market__tile-img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--bg);
+}
+
+/* author row */
+html[data-theme][data-theme] .capability-hub .capability-market__author { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+html[data-theme][data-theme] .capability-hub .capability-market__avatar {
+  flex: 0 0 16px; width: 16px; height: 16px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--text) 9%, var(--bg)); color: var(--text-2); font-size: 12px; font-weight: 700; line-height: 1;
+  overflow: hidden; transform: scale(.86);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__author-name {
+  font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 128px;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__verified {
+  display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--accent);
+}
+
+/* install / installed / ghost buttons */
+html[data-theme][data-theme] .capability-hub .capability-market__install {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--cap-line);
+  background: var(--bg); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
+  cursor: pointer; transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__install:hover { background: var(--cap-hover); border-color: var(--cap-line-strong); }
+html[data-theme][data-theme] .capability-hub .capability-market__install:disabled { opacity: .55; cursor: wait; }
+html[data-theme][data-theme] .capability-hub .capability-market__install--ghost { border-color: var(--cap-line); background: transparent; }
+html[data-theme][data-theme] .capability-hub .capability-market__installed {
+  display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 8px; border-radius: 8px;
+  background: color-mix(in srgb, var(--green) 12%, var(--bg)); color: var(--green); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__iconlink {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text-3); cursor: pointer; text-decoration: none;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__iconlink:hover { background: var(--cap-soft); color: var(--text); }
+html[data-theme][data-theme] .capability-hub .capability-market__iconlink:disabled { opacity: .45; cursor: not-allowed; }
+
+/* meta line & tags */
+html[data-theme][data-theme] .capability-hub .capability-market__meta {
+  display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__ver { font-weight: 560; }
+html[data-theme][data-theme] .capability-hub .capability-market__stat { display: inline-flex; align-items: center; gap: 3px; }
+html[data-theme][data-theme] .capability-hub .capability-market__star { font-size: 12px; line-height: 1; transform: translateY(-0.5px); }
+html[data-theme][data-theme] .capability-hub .capability-market__meta-end { margin-left: auto; display: inline-flex; align-items: center; }
+html[data-theme][data-theme] .capability-hub .capability-market__tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+html[data-theme][data-theme] .capability-hub .capability-market__tags > span {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 4.5%, var(--bg)); color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__tags > .capability-market__tag--cat {
+  background: transparent; border: 1px solid var(--cap-line); color: var(--text-2);
+}
+html[data-theme][data-theme] .capability-hub .capability-market__pill {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 5.5%, var(--bg)); color: var(--text-2); font-size: 12px; font-weight: 560; white-space: nowrap;
+}
+html[data-theme][data-theme] .capability-hub .capability-market__pill.ok { background: color-mix(in srgb, var(--green) 13%, var(--bg)); color: var(--green); }
+
+/* neutral focus: kill the browser blue outline, keep our hairline ring on the field wrapper */
+html[data-theme][data-theme] .capability-hub input,
+html[data-theme][data-theme] .capability-hub textarea,
+html[data-theme][data-theme] .capability-hub select,
+html[data-theme][data-theme] .capability-hub button { outline: 2px solid transparent; }
+html[data-theme][data-theme] .capability-hub input:focus,
+html[data-theme][data-theme] .capability-hub input:focus-visible,
+html[data-theme][data-theme] .capability-hub textarea:focus,
+html[data-theme][data-theme] .capability-hub textarea:focus-visible,
+html[data-theme][data-theme] .capability-hub select:focus,
+html[data-theme][data-theme] .capability-hub select:focus-visible { outline: 2px solid transparent; box-shadow: none; }
+html[data-theme][data-theme] .capability-hub button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 34%, transparent); outline-offset: 2px;
+}
+html[data-theme][data-theme] .capability-hub .capability-card__hit:focus-visible { outline-offset: -2px; }
+
+/* 13-panels 的 .view-host input:focus 权重更高（含 :not 链），这里用同权更高的作用域把蓝环收成中性灰环 */
+html[data-theme][data-theme] .view-host .capability-hub input:focus,
+html[data-theme][data-theme] .view-host .capability-hub input:focus-visible,
+html[data-theme][data-theme] .view-host .capability-hub select:focus,
+html[data-theme][data-theme] .view-host .capability-hub select:focus-visible,
+html[data-theme][data-theme] .view-host .capability-hub textarea:focus,
+html[data-theme][data-theme] .view-host .capability-hub textarea:focus-visible {
+  outline: 2px solid transparent; border-color: color-mix(in srgb, var(--text) 38%, var(--bg));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
+}
+html[data-theme][data-theme] .view-host .capability-hub .capability-inv__search input:focus,
+html[data-theme][data-theme] .view-host .capability-hub .capability-inv__search input:focus-visible,
+html[data-theme][data-theme] .view-host .capability-hub .capability-market__search input:focus,
+html[data-theme][data-theme] .view-host .capability-hub .capability-market__search input:focus-visible {
+  outline: 2px solid transparent; border-color: transparent; box-shadow: none;
+}
+/* 13-panels 的 .view-host input 规则含三个 :not([type]) 权重更高，搜索框内部 input 需显式复位 */
+html[data-theme][data-theme] .view-host .capability-hub .capability-inv__search input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme][data-theme] .view-host .capability-hub .capability-market__search input:not([type="checkbox"]):not([type="radio"]) {
+  height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--text); font-family: inherit; font-size: 13px; outline: 2px solid transparent;
+}
+
+/* responsive */
+@media (max-width: 1180px) {
+  html[data-theme][data-theme] .capability-hub .capability-market__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  html[data-theme][data-theme] .capability-hub__head { padding: 20px 24px 0; }
+  html[data-theme][data-theme] .capability-hub .capability-hub__body { padding: 16px 24px 72px; }
+  html[data-theme][data-theme] .capability-hub .capability-config__body { grid-template-columns: minmax(0, 1fr); padding-left: 12px; }
+  html[data-theme][data-theme] .capability-hub .capability-act__body,
+  html[data-theme][data-theme] .capability-hub .capability-inv__details { padding-left: 12px; }
+  html[data-theme][data-theme] .capability-hub .capability-market__grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-theme][data-theme] .capability-hub .capability-market__scale { display: none; }
+}
+

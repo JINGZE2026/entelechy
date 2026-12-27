@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -244,6 +244,7 @@ async def generate_plan(
     available_tools: Sequence[str] | None = None,
     max_tool_calls: int = 50,
     max_iterations: int = 15,
+    on_usage: Callable[[Any], None] | None = None,
 ) -> Plan | None:
     """单次无工具规划调用；解析失败重试一次，再失败返回 None（静默降级）。"""
     tool_cap = max(1, int(max_tool_calls))
@@ -279,6 +280,11 @@ async def generate_plan(
             else:
                 coro = gateway(messages, None)
             resp = normalize_response(await asyncio.wait_for(coro, timeout=max(5.0, float(timeout))))
+            if on_usage is not None:
+                try:
+                    on_usage(resp)
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception as exc:  # noqa: BLE001
             logger.info("task planning call failed (%s); falling back to free execution", exc)
             return None

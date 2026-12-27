@@ -6,8 +6,12 @@ import { useFocusTrap } from "../lib/focus";
 
 interface Props {
   name: string;
+  /** 本地项目文件路径：产物预览失败时按纯文本读取（新建文件等场景）。 */
+  fsPath?: string;
   onClose: () => void;
 }
+
+const TEXT_FILE_RE = /\.(md|markdown|txt|json|csv|log|ya?ml|toml|ini|ts|tsx|js|jsx|py|html|css|sh)$/i;
 
 function assetUrl(path?: string): string {
   if (!path) return "";
@@ -28,9 +32,10 @@ const RENDERER_LABEL: Record<string, string> = {
   native: "原生文件",
 };
 
-export default function ArtifactPreview({ name, onClose }: Props) {
+export default function ArtifactPreview({ name, fsPath, onClose }: Props) {
   const [data, setData] = useState<api.ArtifactPreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [localText, setLocalText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState(1);
@@ -69,6 +74,7 @@ export default function ArtifactPreview({ name, onClose }: Props) {
     setLoading(true);
     setError(null);
     setData(null);
+    setLocalText(null);
     setPage(1);
 
     api
@@ -76,7 +82,18 @@ export default function ArtifactPreview({ name, onClose }: Props) {
       .then((res) => {
         if (alive) setData(res);
       })
-      .catch((e: any) => {
+      .catch(async (e: any) => {
+        if (!alive) return;
+        // 新建文件等本地项目文件不是受版本管理的产物：退回 /fs/read 纯文本预览。
+        if (fsPath && TEXT_FILE_RE.test(fsPath)) {
+          try {
+            const file = await api.readFile(fsPath);
+            if (alive) setLocalText(file.content);
+            return;
+          } catch {
+            /* 读取失败按原错误展示 */
+          }
+        }
         if (!alive) return;
         const message =
           e?.name === "AbortError"
@@ -94,7 +111,7 @@ export default function ArtifactPreview({ name, onClose }: Props) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [activeName, attempt]);
+  }, [activeName, attempt, fsPath]);
 
   async function resolveActiveArtifact(): Promise<api.ArtifactInfo> {
     const list = await api.listArtifacts(200);
@@ -218,6 +235,10 @@ export default function ArtifactPreview({ name, onClose }: Props) {
               <span className="spin" />
               正在生成预览…
             </div>
+          )}
+
+          {!loading && localText !== null && !error && (
+            <pre className="preview-localtext">{localText || "（空文件，内容将在此显示）"}</pre>
           )}
 
           {!loading && error && (

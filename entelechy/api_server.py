@@ -27,11 +27,7 @@ from pydantic import BaseModel, Field
 import httpx
 
 from entelechy import __version__ as ENTELECHY_VERSION
-from entelechy.artifacts import (
-    ArtifactPreviewError,
-    build_artifact_preview,
-    warm_preview_imports,
-)
+from entelechy.artifacts import warm_preview_imports
 from entelechy.config import AgentConfig, PROVIDER_PRESETS, get_config_dir, get_data_paths
 from entelechy.daemon import daemon_status, install as install_daemon, uninstall as uninstall_daemon
 from entelechy.memory.session_manager import SessionManager
@@ -423,6 +419,8 @@ _LOCAL_ONLY_MUTATION_PREFIXES = (
     "/fs/roots/authorize",
     "/terminal/",
     "/config/save",
+    "/capabilities/config",
+    "/capabilities/market",
     "/workspace/trust",
     "/permissions/approve",
     "/permissions/mode",
@@ -1026,6 +1024,29 @@ def _attachment_context_for(file_ids, query: str, cfg=None):
     )
 
 
+def _apply_run_tool_profile(policy: Any, selected_profile: str, stored_policy: dict[str, Any]) -> Any:
+    """Apply the per-run tool profile + stored budget overrides to a runtime policy.
+
+    Uses VALID_PROFILES (not a hardcoded subset) so newer profiles such as
+    ``computer`` and ``experimental`` are honored when a run is created.
+    """
+    from dataclasses import fields, replace
+
+    from entelechy.core.runner import AgentRuntimePolicy as _ARP
+    from entelechy.tools.profiles import VALID_PROFILES
+
+    if selected_profile not in VALID_PROFILES:
+        return policy
+    allowed = {f.name for f in fields(_ARP)}
+    overrides = {k: v for k, v in (stored_policy or {}).items() if k in allowed}
+    overrides["tool_profile"] = selected_profile
+    try:
+        return replace(policy, **overrides)
+    except Exception:
+        policy.tool_profile = selected_profile
+        return policy
+
+
 def _select_runner_gateway(agent: Any, task: str) -> tuple[Any, str]:
     """C7/C6: route the runner to a task-specialised model + fallback chain.
 
@@ -1140,17 +1161,7 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
     stored_policy = run_row.get("policy") if isinstance(run_row.get("policy"), dict) else {}
     run_spec = run_row.get("spec") if isinstance(run_row.get("spec"), dict) else {}
     selected_profile = str(run_spec.get("tool_profile") or stored_policy.get("tool_profile") or policy.tool_profile or "core")
-    if selected_profile in {"core", "office", "coding", "web", "admin", "all"}:
-        from dataclasses import fields, replace
-        from entelechy.core.runner import AgentRuntimePolicy as _ARP
-
-        allowed = {f.name for f in fields(_ARP)}
-        overrides = {k: v for k, v in stored_policy.items() if k in allowed}
-        overrides["tool_profile"] = selected_profile
-        try:
-            policy = replace(policy, **overrides)
-        except Exception:
-            policy.tool_profile = selected_profile
+    policy = _apply_run_tool_profile(policy, selected_profile, stored_policy)
     workspace = (
         folder
         or getattr(agent, "session_workspace", None)
@@ -1275,6 +1286,18 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
     from entelechy.core.runner_prompt import build_runner_system_prompt
 
     resolved_profile = policy.tool_profile or getattr(tools_cfg, "default_profile", "core") or "core"
+    runtime_facts: dict[str, Any] = {"workspace_trusted": bool(trusted)}
+    try:
+        permission_mode = getattr(getattr(agent, "permissions", None), "mode", None)
+        if permission_mode is not None:
+            runtime_facts["permission_mode"] = getattr(permission_mode, "value", str(permission_mode))
+        from entelechy.core.sandbox_backend import resolve_sandbox_backend
+
+        runtime_facts["sandbox"] = resolve_sandbox_backend(
+            workspace=workspace, allow_network=False
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug("runner runtime facts unavailable", exc_info=True)
     runner_kwargs: dict[str, Any] = {
         "store": store,
         "gateway": gateway,
@@ -1282,7 +1305,9 @@ def _build_runner_for_run(run_id: str, session_id: str, folder: str = ""):
         "policy": policy,
         "worker_id": f"api-worker-{run_id[-6:]}-{os.getpid()}",
         "system_prompt": build_runner_system_prompt(
-            workspace=str(workspace), tool_profile=str(resolved_profile)
+            workspace=str(workspace), tool_profile=str(resolved_profile),
+            task_text=task_text,
+            runtime_facts=runtime_facts,
         ),
         "tool_profile": resolved_profile,
         "context": context,
@@ -1637,338 +1662,13 @@ def create_app():
             headers["X-Content-Type-Options"] = "nosniff"
         return FileResponse(target, headers=headers or None)
 
-    @app.get("/artifacts/preview")
-    async def artifact_preview(name: str):
-        """Return a renderable preview manifest for a generated artifact."""
-        try:
-            return await asyncio.to_thread(build_artifact_preview, name)
-        except ArtifactPreviewError as exc:
-            return JSONResponse(
-                status_code=exc.status,
-                content={"error": exc.message, "code": exc.code},
-            )
-        except Exception as exc:  # pragma: no cover - 防御性兜底
-            logger.warning("artifact preview failed for %s: %s", name, exc)
-            return JSONResponse(
-                status_code=500,
-                content={"error": "预览生成失败，请下载查看", "code": "preview_error"},
-            )
+    from entelechy.api_artifacts import register_artifact_routes
 
-    def _artifact_error(exc):
-        return JSONResponse(
-            status_code=getattr(exc, "status", 400),
-            content={"error": getattr(exc, "message", str(exc)), "code": getattr(exc, "code", "artifact_error")},
-        )
-
-    async def _read_json_body(request: Request, *, required: bool = False) -> dict[str, Any]:
-        try:
-            data = await request.json()
-        except Exception:
-            if required:
-                raise HTTPException(status_code=400, detail="JSON body is required")
-            return {}
-        if not isinstance(data, dict):
-            raise HTTPException(status_code=400, detail="JSON object body is required")
-        return data
-
-    @app.get("/artifacts/templates")
-    async def artifact_templates(kind: str | None = None):
-        """List built-in DOCX / PPTX templates (W11)."""
-        from entelechy.artifacts.templates import list_templates
-
-        templates = list_templates(kind)
-        return {"templates": templates, "count": len(templates)}
-
-    @app.get("/artifacts/environment")
-    async def artifact_environment():
-        """Report LibreOffice / QuickLook availability for office preview (W12)."""
-        from entelechy.artifacts.preview import get_preview_environment
-
-        return get_preview_environment()
-
-    @app.get("/artifacts")
-    async def artifact_list(limit: int = 50, source_run_id: str | None = None):
-        """List artifact deliverables ordered by most recently updated."""
-        from entelechy.artifacts.model import ArtifactError
-
-        try:
-            store = _get_artifact_store()
-            items = store.list_artifacts(limit=max(1, min(200, int(limit or 50))), source_run_id=source_run_id)
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return {"artifacts": items, "count": len(items)}
-
-    @app.post("/artifacts/generate")
-    async def artifact_generate(request: Request):
-        """Generate a versioned DOCX/PPTX artifact from structured spec + template."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact generation requires a local client")
-        from entelechy.artifacts.generate import generate_artifact
-        from entelechy.artifacts.model import ArtifactError
-
-        data = await _read_json_body(request, required=True)
-        kind = str(data.get("kind") or "").strip().lower()
-        nested = data.get("spec")
-        meta_keys = {"kind", "template", "source_run_id", "source_files", "filename", "spec"}
-        spec = nested if isinstance(nested, dict) else {k: v for k, v in data.items() if k not in meta_keys}
-        try:
-            artifact = await asyncio.to_thread(
-                generate_artifact,
-                kind,
-                spec,
-                template=data.get("template"),
-                store=_get_artifact_store(),
-                source_run_id=data.get("source_run_id"),
-                source_files=list(data.get("source_files") or []),
-                filename=data.get("filename"),
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return artifact
-
-    @app.post("/artifacts/adopt")
-    async def artifact_adopt(request: Request):
-        """Register an existing generated file as a versioned artifact (idempotent)."""
-        from entelechy.artifacts.model import ArtifactError
-
-        data = await _read_json_body(request, required=True)
-        name = str(data.get("name") or "").strip()
-        try:
-            artifact = await asyncio.to_thread(
-                _get_artifact_store().adopt_generated_file,
-                name,
-                source_run_id=data.get("source_run_id"),
-                title=data.get("title"),
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return artifact
-
-    @app.get("/artifacts/{artifact_id}")
-    async def artifact_detail(artifact_id: str):
-        """Return one artifact with its current version and lineage chain."""
-        from entelechy.artifacts.model import ArtifactError
-
-        try:
-            return await asyncio.to_thread(_get_artifact_store().get_artifact, artifact_id)
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-
-    @app.post("/artifacts/{artifact_id}/edit")
-    async def artifact_edit(artifact_id: str, request: Request):
-        """Apply a partial paragraph/slide edit; always creates a new version."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact edits require a local client")
-        from entelechy.artifacts.edit import edit_artifact
-        from entelechy.artifacts.model import ArtifactError
-
-        payload = await _read_json_body(request, required=True)
-        try:
-            updated = await asyncio.to_thread(
-                edit_artifact, artifact_id, payload, store=_get_artifact_store()
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return updated
-
-    @app.post("/artifacts/{artifact_id}/rewrite")
-    async def artifact_rewrite_slide(artifact_id: str, request: Request):
-        """AI rewrite one PPTX slide (title + bullets) into a new immutable version."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact edits require a local client")
-        import json as _json
-        from entelechy.artifacts.edit import extract_pptx_slide, upgrade_pptx_slide
-        from entelechy.artifacts.model import ArtifactError
-        from entelechy.config import AgentConfig
-        from entelechy.models.llm_adapter import Message, create_adapter
-
-        payload = await _read_json_body(request, required=True)
-        try:
-            slide_index = int(payload.get("slide_index") or 1)
-            instruction = str(
-                payload.get("instruction") or "精简表达、突出结论与关键数据，保持中文专业汇报风格"
-            ).strip()[:500]
-            store = _get_artifact_store()
-            info = await asyncio.to_thread(extract_pptx_slide, artifact_id, slide_index, store=store)
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="slide_index must be an integer")
-
-        prompt = (
-            "你是专业的演示文稿编辑。请按用户要求重写下面这一页 PowerPoint 的文字。\n"
-            f"改写要求：{instruction}\n"
-            f"原始标题：{info.get('title') or '（无）'}\n"
-            "原始正文：\n" + "\n".join(f"- {ln}" for ln in (info.get("lines") or [])) + "\n\n"
-            "输出严格 JSON（不要 Markdown 代码块/解释）："
-            '{"title":"新的标题（不超过28个字）","bullets":["要点1","要点2","要点3"]}\n'
-            "要求：bullets 3-6 条，每条不超过 45 个字，事实/数字不得编造，保留原意。"
-        )
-        cfg = AgentConfig.load_default()
-        llm = create_adapter(cfg)
-        try:
-            kwargs: dict[str, Any] = {"temperature": 0.4, "max_tokens": 1500, "reasoning_effort": "low"}
-            try:
-                try:
-                    resp = await llm.chat([Message(role="user", content=prompt)], **kwargs)
-                except TypeError:
-                    kwargs.pop("reasoning_effort", None)
-                    resp = await llm.chat([Message(role="user", content=prompt)], **kwargs)
-            except Exception as exc:
-                logger.warning("artifact slide rewrite LLM failed: %s", exc)
-                raise HTTPException(status_code=502, detail=f"AI 改写失败: {exc}") from exc
-        finally:
-            try:
-                await llm.close()
-            except Exception:
-                pass
-
-        raw = (getattr(resp, "content", "") or "").strip()
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.S).strip()
-        m = re.search(r"\{[\s\S]*\}", raw)
-        parsed: dict[str, Any] = {}
-        if m:
-            try:
-                parsed = _json.loads(m.group(0))
-            except Exception:
-                parsed = {}
-        title = str(parsed.get("title") or "").strip()[:60]
-        raw_bullets = parsed.get("bullets")
-        bullets = (
-            [str(b).strip() for b in raw_bullets if str(b).strip()][:6]
-            if isinstance(raw_bullets, list) else []
-        )
-        if not title and not bullets:
-            raise HTTPException(status_code=502, detail="AI 改写结果格式无效，请重试")
-        try:
-            return await asyncio.to_thread(
-                upgrade_pptx_slide,
-                artifact_id,
-                slide_index,
-                title=title or str(info.get("title") or ""),
-                bullets=bullets or list(info.get("lines") or [])[:6],
-                instruction=instruction,
-                store=store,
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-
-    @app.post("/artifacts/{artifact_id}/export")
-    async def artifact_export(artifact_id: str, request: Request):
-        """Export the current artifact version to a local file."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact export requires a local client")
-        from entelechy.artifacts.edit import export_artifact
-        from entelechy.artifacts.model import ArtifactError
-
-        payload = await _read_json_body(request, required=False)
-        try:
-            result = await asyncio.to_thread(
-                export_artifact,
-                artifact_id,
-                target_dir=payload.get("target_dir"),
-                filename=payload.get("filename"),
-                overwrite=bool(payload.get("overwrite", False)),
-                format=payload.get("format"),
-                store=_get_artifact_store(),
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return result
-
-    @app.post("/artifacts/{artifact_id}/handoff")
-    async def artifact_handoff(artifact_id: str, request: Request):
-        """Hand complex edits to the OS external editor (dry_run skips launching)."""
-        from entelechy.artifacts.edit import handoff_artifact
-        from entelechy.artifacts.model import ArtifactError
-
-        payload = await _read_json_body(request, required=False)
-        dry_run = bool(payload.get("dry_run", False))
-        if not dry_run and not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="external editor handoff requires a local client")
-        try:
-            result = await asyncio.to_thread(
-                handoff_artifact, artifact_id, dry_run=dry_run, store=_get_artifact_store()
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return result
-
-    @app.post("/artifacts/{artifact_id}/verify")
-    async def artifact_verify(artifact_id: str, request: Request):
-        """Run the independent verifier and persist verified_success separately (W12)."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact verification requires a local client")
-        from entelechy.artifacts.model import ArtifactError
-        from entelechy.artifacts.verifier import verify_artifact_file
-
-        payload = await _read_json_body(request, required=False)
-        try:
-            store = _get_artifact_store()
-            artifact = await asyncio.to_thread(store.get_artifact, artifact_id)
-            lineage = artifact.get("lineage") or {}
-            expected_citations = payload.get("expected_citations")
-            if expected_citations is None:
-                expected_citations = lineage.get("citations") or None
-            constraints = payload.get("constraints") if isinstance(payload.get("constraints"), dict) else {}
-            result = await asyncio.to_thread(
-                verify_artifact_file,
-                artifact["name"],
-                constraints=constraints,
-                expected_citations=expected_citations,
-                expected_numbers=payload.get("expected_numbers"),
-                source_text=payload.get("source_text"),
-                strict_numbers=bool(payload.get("strict_numbers", False)),
-                exported_path=payload.get("exported_path"),
-            )
-            recorded = await asyncio.to_thread(
-                store.record_verification, artifact_id, result, version=artifact["latest_version"]
-            )
-            detail = await asyncio.to_thread(store.get_artifact, artifact_id)
-            return {
-                "ok": True,
-                "artifact_id": artifact_id,
-                "version": artifact["latest_version"],
-                "verified_success": bool(result["verified_success"]),
-                "verification": recorded,
-                "artifact": detail,
-            }
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-
-    @app.post("/artifacts/{artifact_id}/accept")
-    async def artifact_accept(artifact_id: str, request: Request):
-        """Record explicit user acceptance; never changes verified_success (W12)."""
-        if not _is_loopback_client(request):
-            raise HTTPException(status_code=403, detail="artifact acceptance requires a local client")
-        from entelechy.artifacts.model import ArtifactError
-
-        payload = await _read_json_body(request, required=False)
-        accepted = bool(payload.get("accepted", True))
-        version = payload.get("version")
-        if version is not None:
-            try:
-                version = int(version)
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=400, detail="version must be an integer")
-        try:
-            record = await asyncio.to_thread(
-                _get_artifact_store().record_user_acceptance,
-                artifact_id,
-                accepted=accepted,
-                accepted_by=str(payload.get("accepted_by") or "local-user"),
-                note=payload.get("note"),
-                version=version,
-            )
-        except ArtifactError as exc:
-            return _artifact_error(exc)
-        return {
-            "ok": True,
-            "artifact_id": artifact_id,
-            "version": record["version"],
-            "user_accepted": accepted,
-            "acceptance": record,
-        }
+    register_artifact_routes(
+        app,
+        get_artifact_store=lambda: _get_artifact_store(),
+        is_loopback_client=lambda request: _is_loopback_client(request),
+    )
 
     @app.get("/office/eval/tasks")
     async def office_eval_tasks():
@@ -3153,16 +2853,9 @@ def create_app():
         them into a JSON file would undo that protection and would also make
         the file useless to sync or inspect.
         """
-        data = cfg.model_dump(mode="json")
-        if isinstance(data.get("llm"), dict):
-            data["llm"]["api_key"] = None
-        path = get_config_dir() / "config.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        tmp.replace(path)
-        os.chmod(path, 0o600)
+        from entelechy.capabilities import persist_config
+
+        persist_config(cfg)
 
     async def _reset_agent_pool() -> None:
         """Drop cached agents so the next request picks up the new credentials."""
@@ -4104,6 +3797,82 @@ def create_app():
             raise HTTPException(status_code=500, detail=f"cannot save config: {exc}")
         return {"saved": True, "path": str(config_path)}
 
+    # ------------------------------------------------------------------
+    # Capability center: DSH-style capability config + capability inventory
+    # ------------------------------------------------------------------
+    @app.get("/capabilities/config")
+    async def capabilities_config_get():
+        """Read-only snapshot of every editable capability namespace."""
+        from entelechy.capabilities import get_capabilities_config
+
+        cfg: AgentConfig = _api_state["config"]
+        return get_capabilities_config(cfg)
+
+    @app.post("/capabilities/config")
+    async def capabilities_config_save(payload: dict):
+        """Apply a staged patch; stale revisions are rejected with 409."""
+        from entelechy.capabilities import (
+            CapabilityConflictError,
+            CapabilityValidationError,
+            save_capabilities_config,
+        )
+
+        cfg: AgentConfig = _api_state["config"]
+        body = payload if isinstance(payload, dict) else {}
+        try:
+            config = save_capabilities_config(
+                cfg,
+                str(body.get("namespace") or ""),
+                body.get("patch"),
+                str(body.get("revision") or ""),
+            )
+        except CapabilityConflictError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={"ok": False, "code": "conflict", "detail": str(exc)},
+            )
+        except CapabilityValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (PermissionError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"cannot save capability config: {exc}") from exc
+        return {"ok": True, "config": config}
+
+    @app.get("/capabilities/inventory")
+    async def capabilities_inventory():
+        """Live inventory of tool profiles, skills, MCP, gateway, browser, computer."""
+        from entelechy.capabilities import build_inventory
+
+        cfg: AgentConfig = _api_state["config"]
+        marketplace = _api_state.get("skill_marketplace") or get_marketplace()
+        return await build_inventory(cfg, marketplace=marketplace)
+
+    @app.get("/capabilities/market")
+    async def capabilities_market(query: str = "", limit: int = 24):
+        """Local skill catalog + SkillHub ecosystem for the capability market view."""
+        from entelechy.capabilities import search_market
+
+        marketplace = _api_state.get("skill_marketplace") or get_marketplace()
+        return await search_market(query=query, limit=limit, marketplace=marketplace)
+
+    @app.post("/capabilities/market/key")
+    async def capabilities_market_key_save(payload: dict):
+        """Bind (or clear) the SkillHub API key that unlocks the remote ecosystem."""
+        from entelechy.capabilities import save_market_key, verify_market_key
+
+        body = payload if isinstance(payload, dict) else {}
+        key = str(body.get("api_key") or "").strip()
+        if len(key) > 512:
+            raise HTTPException(status_code=400, detail="api_key too long")
+        if key:
+            valid, note = await verify_market_key(key)
+        else:
+            valid, note = True, ""
+        try:
+            saved = save_market_key(key)
+        except (PermissionError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"cannot save skillhub key: {exc}") from exc
+        return {"ok": True, "configured": saved["configured"], "valid": valid, "note": note}
+
     @app.get("/session/export")
     async def session_export(session_id: str, format: str = "md"):
         """Export a session's transcript as Markdown or JSON."""
@@ -4748,7 +4517,19 @@ def create_app():
         pool = _agent_pool()
         for agent in pool.values():
             agent.permissions.set_mode(pm)
-        return {"mode": mode, "status": "updated", "updated_sessions": len(pool)}
+        # 原生会话运行时同样持有一份 PermissionManager；只更新旧 Agent 池会让
+        # 界面显示「完全自主」而实际会话仍逐次弹审批。
+        updated_native = 0
+        for runtime in (_api_state.get("native_runtimes") or {}).values():
+            manager = getattr(runtime, "permissions", None)
+            if manager is not None:
+                manager.set_mode(pm)
+                updated_native += 1
+        return {
+            "mode": mode,
+            "status": "updated",
+            "updated_sessions": len(pool) + updated_native,
+        }
 
     @app.post("/permissions/approve")
     async def approve_permission(req: PermissionApprovalRequest, request: Request):
@@ -4819,13 +4600,71 @@ def create_app():
             raise HTTPException(status_code=400, detail="tool is required when request_id is not provided")
         from entelechy.core.permissions import ActionType, PermissionRule
         pool = _agent_pool()
-        targets = [pool[req.session_id]] if req.session_id and req.session_id in pool else list(pool.values())
+        session_id = str(req.session_id or "").strip()
+        config_workspace = str(getattr(_api_state.get("config"), "workspace", "") or "").strip()
+
+        def _matches(obj: Any) -> bool:
+            if session_id:
+                return str(getattr(obj, "session_id", "") or "") == session_id
+            if not config_workspace:
+                return False
+            ws = str(getattr(obj, "session_workspace", "") or "")
+            if not ws:
+                ws = str(getattr(getattr(obj, "config", None), "workspace", "") or "")
+            try:
+                return Path(ws).expanduser().resolve() == Path(config_workspace).expanduser().resolve()
+            except OSError:
+                return False
+
+        trust_store = None
+        if req.scope == "project":
+            try:
+                from entelechy.core.workspace_trust import WorkspaceTrustStore
+
+                trust_store = WorkspaceTrustStore()
+            except Exception:
+                trust_store = None
+        targets = [agent for agent in pool.values() if _matches(agent)]
         for agent in targets:
-            agent.permissions.add_rule(PermissionRule(
-                ActionType.TOOL_CALL, req.tool, allowed=True,
-                requires_confirmation=False, description=f"用户批准（{req.scope}）", one_shot=req.scope == "once",
-            ))
-        return {"ok": True, "tool": req.tool, "scope": req.scope, "updated_sessions": len(targets)}
+            if req.scope == "project":
+                agent.permissions.allow_tool(req.tool)
+                if trust_store is not None:
+                    ws = str(getattr(agent, "session_workspace", "") or "")
+                    if not ws:
+                        ws = str(getattr(getattr(agent, "config", None), "workspace", "") or "")
+                    if ws:
+                        trust_store.allow_tool(ws, req.tool)
+            else:
+                agent.permissions.add_rule(PermissionRule(
+                    ActionType.TOOL_CALL, req.tool, allowed=True,
+                    requires_confirmation=False, description=f"用户批准（{req.scope}）", one_shot=True,
+                ))
+        # 原生运行时（默认执行路径）也必须收到「本项目总是允许」的规则。
+        updated_native = 0
+        for runtime in (_api_state.get("native_runtimes") or {}).values():
+            if not _matches(runtime):
+                continue
+            manager = getattr(runtime, "permissions", None)
+            if manager is None:
+                continue
+            if req.scope == "project":
+                manager.allow_tool(req.tool)
+                if trust_store is not None:
+                    ws = str(getattr(runtime, "session_workspace", "") or "")
+                    if ws:
+                        trust_store.allow_tool(ws, req.tool)
+            else:
+                manager.add_rule(PermissionRule(
+                    ActionType.TOOL_CALL, req.tool, allowed=True,
+                    requires_confirmation=False, description=f"用户批准（{req.scope}）", one_shot=True,
+                ))
+            updated_native += 1
+        return {
+            "ok": True,
+            "tool": req.tool,
+            "scope": req.scope,
+            "updated_sessions": len(targets) + updated_native,
+        }
 
     @app.get("/sandbox/health")
     async def sandbox_health():
@@ -4966,7 +4805,12 @@ def create_app():
         source = (payload or {}).get("source", "skillhub")
         if not slug:
             raise HTTPException(status_code=400, detail="missing 'slug'")
-        res = await mp.install(slug, source=source)
+        meta = {
+            "namespace": (payload or {}).get("namespace", ""),
+            "version": (payload or {}).get("version", ""),
+            "name": (payload or {}).get("name", ""),
+        }
+        res = await mp.install(slug, source=source, meta=meta)
         return res.to_dict()
 
     @app.post("/skills/market/uninstall")
@@ -4997,10 +4841,65 @@ def create_app():
         return res.to_dict()
 
     # ------------------------------------------------------------------
+    # P2-1: MCP connectors (servers config + tool call passthrough)
+    # ------------------------------------------------------------------
+    @app.get("/mcp/servers")
+    async def mcp_list_servers():
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        return {"servers": await get_runtime().list_servers()}
+
+    @app.post("/mcp/servers")
+    async def mcp_add_server(payload: dict):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        try:
+            return await get_runtime().add_server(payload or {})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail=f"MCP 服务器连接失败：{type(exc).__name__}: {exc}"
+            ) from exc
+
+    @app.delete("/mcp/servers/{name}")
+    async def mcp_remove_server(name: str):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        removed = await get_runtime().remove_server(name)
+        return {"ok": True, "removed": removed}
+
+    @app.post("/mcp/servers/{name}/refresh")
+    async def mcp_refresh_server(name: str):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        total = await get_runtime().refresh(name)
+        return {"ok": True, "tools": total}
+
+    @app.post("/mcp/call")
+    async def mcp_call_tool(payload: dict):
+        from entelechy.tools.mcp_runtime import get_runtime
+
+        server = str((payload or {}).get("server") or "").strip()
+        tool = str((payload or {}).get("tool") or "").strip()
+        arguments = (payload or {}).get("arguments") or {}
+        if not server or not tool:
+            raise HTTPException(status_code=400, detail="server and tool are required")
+        try:
+            result = await get_runtime().call_tool(server, tool, arguments if isinstance(arguments, dict) else {})
+        except (KeyError, ConnectionError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"MCP 调用失败：{type(exc).__name__}: {exc}") from exc
+        return {"ok": True, "result": result}
+
+    # ------------------------------------------------------------------
     # P1-4: Browser automation (Playwright-backed, optional)
     # ------------------------------------------------------------------
     @app.get("/browser/status")
     async def browser_status():
+        from entelechy.tools.native_browser import native_status
+
         eng = get_browser_engine()
         st = eng.status()
         return {
@@ -5008,7 +4907,35 @@ def create_app():
             "browser_installed": st.browser_installed,
             "running": st.running,
             "message": st.message,
+            "native": native_status(),
         }
+
+    # P1-4 前端中继：桌面端 WKWebView「网页」标签长轮询领取命令 / 回传结果。
+    @app.get("/browser/native/next")
+    async def browser_native_next(request: Request, wait: float = 20.0):
+        if not _is_local_or_test_client(request):
+            raise HTTPException(status_code=403, detail="native browser relay is loopback-only")
+        from entelechy.tools.native_browser import get_relay
+
+        wait_s = max(0.0, min(float(wait or 0.0), 25.0))
+        return {"op": await get_relay().wait_next(wait_s)}
+
+    @app.post("/browser/native/result")
+    async def browser_native_result(request: Request, payload: dict):
+        if not _is_local_or_test_client(request):
+            raise HTTPException(status_code=403, detail="native browser relay is loopback-only")
+        from entelechy.tools.native_browser import get_relay
+
+        cmd_id = str((payload or {}).get("id") or "")
+        if not cmd_id:
+            raise HTTPException(status_code=400, detail="missing 'id'")
+        resolved = get_relay().resolve(
+            cmd_id,
+            bool((payload or {}).get("ok")),
+            (payload or {}).get("result"),
+            str((payload or {}).get("error") or ""),
+        )
+        return {"ok": True, "resolved": resolved}
 
     @app.get("/browser/policy")
     async def browser_policy_get():
@@ -5161,6 +5088,26 @@ def create_app():
         eng = get_browser_engine()
         res = await eng.install_browser()
         return res
+
+    # ------------------------------------------------------------------
+    # Computer use (macOS GUI automation) — capability & permission status
+    # ------------------------------------------------------------------
+    @app.get("/computer/status")
+    async def computer_status():
+        from entelechy.tools.computer_use import computer_use_status
+
+        return computer_use_status()
+
+    @app.post("/computer/request-permissions")
+    async def computer_request_permissions(request: Request, payload: dict | None = None):
+        """引导授权：触发 macOS 屏幕录制 / 辅助功能系统弹窗（自动加入系统设置列表），
+        可选同时打开系统设置对应面板。仅本机可用。"""
+        if not _is_local_or_test_client(request):
+            raise HTTPException(status_code=403, detail="computer permission prompts are local-only")
+        from entelechy.tools.computer_use import request_permissions
+
+        open_settings = bool((payload or {}).get("open_settings"))
+        return request_permissions(open_settings=open_settings)
 
     # ------------------------------------------------------------------
     # Managed Python environment (data-science stack for code_execute / terminal)

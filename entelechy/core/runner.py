@@ -37,9 +37,10 @@ from entelechy.core.run_store import (
     RunStore,
     TERMINAL_RUN_STATES,
 )
+from entelechy.core.token_meter import TokenMeter
+from entelechy.core.quality_gate import QualityGate, RepairLoop
 from entelechy.core.quality_rubric import (
     RubricReport,
-    evaluate_rubric,
     infer_task_type,
     llm_quality_review,
 )
@@ -61,8 +62,8 @@ EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
 # C1: 检索/取证类工具（预算提示按此统计，避免模型无限检索耗尽工具预算）。
 _RETRIEVAL_TOOLS = frozenset({
     "web_search", "web_fetch", "deep_research", "browser_extract",
-    "web_extract_structured", "web_take_snapshot",
 })
+
 
 # ---- Recovery nudges (A1/A2/A3) -------------------------------------------
 # They are appended as trailing user turns for a single model call and are
@@ -98,10 +99,10 @@ _PPT_RESEARCH_SKIP_RE = re.compile(
     re.IGNORECASE,
 )
 _PPT_RESEARCH_NUDGE = (
-    "【系统提示】这是 PPT/演示稿任务。在填写数据与调用 make_pptx 之前，必须先用 web_search / "
-    "web_fetch 或 deep_research 至少检索一次，取得可核验的数据与来源（记录来源名称/链接/年份），"
-    "禁止凭记忆编造数字；数据来自用户提供的材料时也要在页内标注出处。"
-    "随后再生成演示稿，并用 make_pptx 返回的 design_audit / render_audit（若存在）自查版式与渲染结果。"
+    "【系统提示】这是 PPT/演示稿任务。若主题涉及具体数据、最新事实或外部案例，先用 web_search / "
+    "web_fetch 检索 1–2 次并记录来源（名称/链接/年份），禁止凭记忆编造数字；通用概念或用户已提供"
+    "材料时可直接编写，不要反复检索。随后用 make_pptx 一次性提交完整演示稿（避免多轮重写），"
+    "并根据返回的 design_audit / render_audit 只修正空白、溢出、缺页等明显问题后交付。"
 )
 
 # B9: coding deliverables must pass a real smoke run before being delivered.
@@ -130,10 +131,10 @@ _CODE_VERIFY_SIGNALS = (
 # Write/stateful tools (file_write, shell_execute, browser_navigate/click,
 # code_execute, generation tools...) stay strictly serial.
 _PARALLEL_READONLY_TOOLS = frozenset({
-    "web_search", "web_fetch", "web_extract_structured", "web_take_snapshot",
+    "web_search", "web_fetch",
     "file_read", "read_file", "file_list", "get_file_info", "get_directory_tree",
-    "analyze_spreadsheet", "process_document", "json_query", "csv_to_json",
-    "yaml_to_json", "git_status", "git_diff", "git_log", "git_show",
+    "analyze_spreadsheet", "process_document",
+    "git_status", "git_diff", "git_log", "git_show",
     "memory_search", "skill_search", "skill_list", "duckdb_query",
 })
 
@@ -319,9 +320,15 @@ class NativeAgentRunner:
         self._finalize_attempts = 0
         self._plan_checkpoint_done = False
         self._repair_nudged: set[str] = set()
+        self.quality_gate = QualityGate()
+        self.repair_loop = RepairLoop(
+            max_attempts=max(0, int(getattr(self.policy, "rubric_repair_limit", 2) or 0))
+        )
         # B7: token/cost accounting + context compression state.
-        self._tokens = {"input": 0, "output": 0, "total": 0}
+        self.token_meter = TokenMeter()
+        self._tokens = self.token_meter.tokens
         self._cost_usd = 0.0
+        self._estimate_error = None
         self._compressor: Any = None
         self._compression_count = 0
         # C2: 估算校准 — 上次主模型调用的输入估算与真实 usage 的比值。
@@ -573,36 +580,24 @@ class NativeAgentRunner:
         if not isinstance(usage, dict) or not usage:
             self._last_input_estimate = None
             return
-        input_tokens = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
-        if self._last_input_estimate and input_tokens > 0:
-            self._estimate_error = round(input_tokens / self._last_input_estimate, 3)
-        self._last_input_estimate = None
-        output_tokens = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
-        total = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
-        if total < input_tokens + output_tokens:
-            total = input_tokens + output_tokens
-        self._tokens["input"] += input_tokens
-        self._tokens["output"] += output_tokens
-        self._tokens["total"] += total
         rate_in = float(getattr(self.policy, "cost_per_1k_input", 0.0) or 0.0)
         rate_out = float(getattr(self.policy, "cost_per_1k_output", 0.0) or 0.0)
-        if rate_in or rate_out:
-            self._cost_usd += (input_tokens / 1000.0) * rate_in + (output_tokens / 1000.0) * rate_out
+        self.token_meter.record_usage(
+            usage,
+            input_estimate=self._last_input_estimate,
+            cost_per_1k_input=rate_in,
+            cost_per_1k_output=rate_out,
+        )
+        self._tokens = self.token_meter.tokens
+        self._cost_usd = self.token_meter.cost_usd
+        self._estimate_error = self.token_meter.estimate_error
+        self._last_input_estimate = None
 
     def _budget_error(self) -> tuple[str, str] | None:
-        budget = self.policy.max_total_tokens
-        if budget and self._tokens["total"] >= int(budget):
-            return (
-                f"budget_exceeded: token 预算耗尽（{self._tokens['total']}/{budget} tokens）",
-                "max_total_tokens",
-            )
-        cost_budget = self.policy.max_cost_usd
-        if cost_budget and self._cost_usd >= float(cost_budget):
-            return (
-                f"budget_exceeded: 费用预算耗尽（${self._cost_usd:.4f}/${float(cost_budget):.4f}）",
-                "max_cost_usd",
-            )
-        return None
+        return self.token_meter.budget_error(
+            max_total_tokens=self.policy.max_total_tokens,
+            max_cost_usd=self.policy.max_cost_usd,
+        )
 
     async def _summarize_complete(self, messages: list[Message]) -> ModelResponse:
         """One auxiliary model call used by the compressor (no tools)."""
@@ -642,12 +637,34 @@ class NativeAgentRunner:
                 return messages
         except Exception:  # noqa: BLE001
             return messages
+        started = {
+            "run_id": run_id,
+            "threshold": threshold,
+            "message_count": len(messages),
+        }
+        try:
+            self.store.append_event(run_id, "run.compaction_started", started)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist compaction_started event", exc_info=True)
+        await self._emit("run.compaction_started", started)
         try:
             compressed = await compressor.compress(messages)
         except Exception as exc:  # noqa: BLE001
             logger.warning("context compression failed for run %s: %s", run_id, exc)
+            failed = {"run_id": run_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            try:
+                self.store.append_event(run_id, "run.compaction_finished", failed)
+            except Exception:  # noqa: BLE001
+                logger.debug("failed to persist compaction_finished event", exc_info=True)
+            await self._emit("run.compaction_finished", failed)
             return messages
         if not compressed or len(compressed) >= len(messages):
+            skipped = {"run_id": run_id, "ok": False, "reason": "not_reduced"}
+            try:
+                self.store.append_event(run_id, "run.compaction_finished", skipped)
+            except Exception:  # noqa: BLE001
+                logger.debug("failed to persist compaction_finished event", exc_info=True)
+            await self._emit("run.compaction_finished", skipped)
             return messages
         self._compression_count += 1
         metrics = compressor.last_metrics
@@ -658,12 +675,22 @@ class NativeAgentRunner:
             "compressed_messages": len(compressed),
             "original_tokens": getattr(metrics, "original_tokens", None),
             "compressed_tokens": getattr(metrics, "compressed_tokens", None),
+            "compression_ratio": getattr(metrics, "compression_ratio", None),
+            "key_facts_preserved": getattr(metrics, "key_facts_preserved", None),
+            "shadowed_messages": max(0, len(messages) - len(compressed)),
+            "threshold": threshold,
         }
         try:
             self.store.append_event(run_id, "run.context_compressed", payload)
         except Exception:  # noqa: BLE001
             logger.debug("failed to persist context_compressed event", exc_info=True)
         await self._emit("run.context_compressed", payload)
+        finished = {"run_id": run_id, "ok": True, **payload}
+        try:
+            self.store.append_event(run_id, "run.compaction_finished", finished)
+        except Exception:  # noqa: BLE001
+            logger.debug("failed to persist compaction_finished event", exc_info=True)
+        await self._emit("run.compaction_finished", finished)
         return compressed
 
     async def _emit_progress(self, run_id: str, iteration: int) -> None:
@@ -747,6 +774,15 @@ class NativeAgentRunner:
         timeout = float(self.policy.model_call_timeout or 0)
         retries = max(0, int(self.policy.model_call_retries or 0))
         last_error: Exception | None = None
+
+        def _retryable(exc: BaseException) -> bool:
+            if isinstance(exc, ModelCallError):
+                return bool(exc.retryable) and not bool(getattr(exc, "truncated", False))
+            if isinstance(exc, (asyncio.TimeoutError, TimeoutError, ConnectionError)):
+                return True
+            status = getattr(exc, "status_code", None)
+            return isinstance(status, int) and (status in {408, 429} or 500 <= status < 600)
+
         for attempt in range(retries + 1):
             try:
                 coro = _call()
@@ -783,6 +819,22 @@ class NativeAgentRunner:
                 raise ModelCallError(
                     f"模型调用超时（>{timeout:.0f}s，已重试 {retries} 次）",
                     retryable=True,
+                    raw=exc,
+                ) from exc
+            except Exception as exc:
+                last_error = exc
+                if attempt < retries and _retryable(exc):
+                    logger.warning(
+                        "model call failed transiently (attempt %d/%d) for run %s: %s: %s",
+                        attempt + 1, retries + 1, run_id, type(exc).__name__, exc,
+                    )
+                    await asyncio.sleep(min(2.0 * (attempt + 1), 10.0))
+                    continue
+                if isinstance(exc, ModelCallError):
+                    raise
+                raise ModelCallError(
+                    f"模型调用失败：{type(exc).__name__}: {exc}",
+                    retryable=_retryable(exc),
                     raw=exc,
                 ) from exc
         raise ModelCallError(f"模型调用失败：{last_error}", retryable=True, raw=last_error)
@@ -908,10 +960,14 @@ class NativeAgentRunner:
                 preflight = classify(inv["tool_name"], inv["arguments"], context)
             except Exception:
                 preflight = {}
-            if preflight.get("requires_confirmation"):
-                return True
             if preflight.get("allowed") is False:
                 return False
+            # The classifier is the authoritative policy result.  Do not
+            # fall through to ToolSpec.requires_confirm: that legacy flag is
+            # already reflected in the classifier, and checking it again
+            # makes FULL_AUTO and project-scoped allows wait for approval.
+            if "requires_confirmation" in preflight:
+                return bool(preflight["requires_confirmation"])
         spec = None
         if self.registry is not None:
             try:
@@ -919,6 +975,53 @@ class NativeAgentRunner:
             except Exception:
                 spec = None
         return bool(spec is not None and getattr(spec, "requires_confirm", False))
+
+    async def _watch_tool_cancel(self, run_id: str, cancel_event: asyncio.Event) -> None:
+        """Wake a running tool when the durable run requests cancellation."""
+        while not cancel_event.is_set():
+            await asyncio.sleep(0.2)
+            try:
+                run = self.store.get_run(run_id)
+            except Exception:  # noqa: BLE001
+                return
+            if not run:
+                return
+            if run.get("cancel_requested") or run.get("status") in {"cancelling", "cancelled"}:
+                cancel_event.set()
+                return
+            if run.get("status") in TERMINAL_RUN_STATES:
+                return
+
+    def _budgeted_tool_content(
+        self, run_id: str, inv: dict[str, Any], output: Any, budget: int | None
+    ) -> str | None:
+        """Bound model-facing result content and spill the full value when needed."""
+        content = budget_tool_result(output, budget)
+        if content is None:
+            return None
+        workspace = self.context.get("workspace")
+        if not workspace:
+            return content
+        try:
+            from entelechy.core.spill import SpillStore
+
+            raw = (
+                output
+                if isinstance(output, str)
+                else json.dumps(output, ensure_ascii=False, default=str)
+            )
+            ref = SpillStore(workspace=workspace).save_text(
+                str(self.context.get("session_id") or run_id),
+                raw,
+                suggested_name=f"{inv.get('tool_name') or 'tool'}.txt",
+            )
+            return (
+                f"{content}\n\n[完整工具结果已保存到 {ref['path']} "
+                f"（{ref['bytes']} bytes）；可用 file_read/grep 分段读取]"
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("tool result spill skipped", exc_info=True)
+            return content
 
     async def _execute_tool(self, run_id: str, inv: dict[str, Any], fence: int) -> str:
         invocation_id = inv["invocation_id"]
@@ -976,6 +1079,7 @@ class NativeAgentRunner:
             except Exception:
                 spec = None
         sandbox_requirement = getattr(spec, "sandbox_requirement", "none") if spec else "none"
+        cancel_event = asyncio.Event()
         context = {
             **self.context,
             "run_id": run_id,
@@ -994,6 +1098,7 @@ class NativeAgentRunner:
             "_runner": self,
             # C3: sub-agents / deep research report live progress through this.
             "progress_callback": self._make_progress_callback(run_id, inv["tool_name"]),
+            "cancel_event": cancel_event,
         }
         idempotent = bool(getattr(spec, "idempotency_support", False)) if spec else bool(
             inv.get("idempotency_support")
@@ -1014,14 +1119,34 @@ class NativeAgentRunner:
                     True, duplicate_output, inv["tool_name"], None
                 )
             else:
-                result = await self.executor.execute_tool(
-                    inv["tool_name"], inv["arguments"], context=context
-                )
+                watcher = asyncio.create_task(self._watch_tool_cancel(run_id, cancel_event))
+                try:
+                    result = await self.executor.execute_tool(
+                        inv["tool_name"], inv["arguments"], context=context
+                    )
+                finally:
+                    watcher.cancel()
+                    try:
+                        await watcher
+                    except (asyncio.CancelledError, Exception):
+                        pass
         except asyncio.CancelledError:
             raise
         except BaseException:
             # Leave executing for W08 recovery; never rewrite status here.
             raise
+        output_dict = result.output if isinstance(result.output, dict) else {}
+        if output_dict.get("cancelled"):
+            self.store.complete_tool_invocation(
+                invocation_id, success=False, error="tool_cancelled", fence_token=fence,
+                tool_content=json.dumps(output_dict, ensure_ascii=False, default=str),
+            )
+            self._untrusted_content_seen = True
+            await self._emit("tool.completed", {
+                "run_id": run_id, "invocation_id": invocation_id,
+                "tool": inv["tool_name"], "success": False, "cancelled": True,
+            })
+            return "cancelled"
         current_run = self.store.get_run(run_id)
         cancel_race = bool(
             current_run
@@ -1047,12 +1172,14 @@ class NativeAgentRunner:
                 budget = self.policy.result_token_budget
             self.store.complete_tool_invocation(
                 invocation_id, success=True, result=result.output, fence_token=fence,
-                tool_content=budget_tool_result(result.output, budget),
+                tool_content=self._budgeted_tool_content(
+                    run_id, inv, result.output, budget
+                ),
             )
             self._queue_repair_nudge(result.output)
             if inv["tool_name"] in {
                 "web_search", "web_fetch", "deep_research", "browser_extract",
-                "web_extract_structured", "web_take_snapshot", "browser_navigate",
+                "browser_navigate",
             }:
                 self._ppt_research_done = True
             if (
@@ -1203,8 +1330,17 @@ class NativeAgentRunner:
     ) -> RunResult:
         run, fence = self._prepare(prompt, session_id, run_id)
         run_id = run["run_id"]
-        self._untrusted_content_seen = bool(self.context.get("untrusted_content", False)) or any(
-            m.get("role") == "tool" for m in self.store.get_transcript(run_id)
+        self._untrusted_content_seen = (
+            bool(self.context.get("untrusted_content", False))
+            or any(m.get("role") == "tool" for m in self.store.get_transcript(run_id))
+            or any(
+                bool(self.context.get(key))
+                for key in (
+                    "attachment_context_text",
+                    "memory_context_text",
+                    "explicit_memory_text",
+                )
+            )
         )
         if run["status"] in TERMINAL_RUN_STATES or run["status"] in {
             "waiting_approval", "paused", "budget_exceeded",
@@ -1221,7 +1357,8 @@ class NativeAgentRunner:
         self._pending_nudges = []
         self._repair_nudged = set()
         # B7/B8/B9 per-run state.
-        self._tokens = {"input": 0, "output": 0, "total": 0}
+        self.token_meter = TokenMeter()
+        self._tokens = self.token_meter.tokens
         self._cost_usd = 0.0
         self._compressor = None
         self._compression_count = 0
@@ -1253,8 +1390,38 @@ class NativeAgentRunner:
             except Exception:  # noqa: BLE001
                 task_text = ""
         self._gen_cache = {}
+        if not self.context.get("project"):
+            self.context["project"] = str(
+                self.context.get("workspace") or session_id or "default"
+            )
         if task_text:
             self.context["task_text"] = task_text[:4000]
+            # Phase B: persist the derived task brief once per run so it is
+            # replayable and can drive quality gates/repair feedback later.
+            try:
+                from entelechy.playbooks import resolve_playbook
+
+                playbook = resolve_playbook(task_text)
+                if playbook is not None:
+                    brief = playbook.build_brief(task_text)
+                    self.context["task_playbook"] = playbook.id
+                    self.context["task_brief"] = asdict(brief)
+                    if not any(
+                        e.get("type") == "run.task_brief"
+                        for e in self.store.get_events(run_id, limit=100000)
+                    ):
+                        self.store.append_event(run_id, "run.task_brief", {
+                            "playbook": playbook.id,
+                            "brief": asdict(brief),
+                        })
+                    try:
+                        from entelechy.core.task_workspace import TaskWorkspace
+
+                        TaskWorkspace(self.context.get("workspace"), run_id).save_brief(brief)
+                    except Exception:  # noqa: BLE001
+                        logger.debug("task workspace brief save skipped", exc_info=True)
+            except Exception:  # noqa: BLE001
+                logger.debug("task brief derivation skipped", exc_info=True)
         # C12: report style derived from task wording (research/paper plans).
         try:
             from entelechy.research.report_styles import style_for_task
@@ -1273,6 +1440,7 @@ class NativeAgentRunner:
                     session_id=session_id,
                     db_path=str(getattr(self.store, "db_path", "") or "") or None,
                     memory_dir=self.context.get("memory_dir") or None,
+                    project=str(self.context.get("project") or ""),
                 )
                 if layered.get("text"):
                     self.context["memory_context_text"] = layered["text"]
@@ -1303,7 +1471,7 @@ class NativeAgentRunner:
         if is_resume:
             self._restore_plan(run_id)
             self._restore_gate_state(run_id)
-        elif self.policy.enable_planning and len(task_text) >= 12:
+        elif self.policy.enable_planning and len(task_text) >= 12 and not self._ppt_task:
             await self._set_phase(run_id, "planning", "正在拆解任务")
             try:
                 plan = await self._lease_guarded(generate_plan(
@@ -1315,6 +1483,7 @@ class NativeAgentRunner:
                     available_tools=self._available_tool_names(),
                     max_tool_calls=self.policy.max_tool_calls,
                     max_iterations=self.policy.max_iterations,
+                    on_usage=self._record_usage,
                 ))
             except Exception:  # noqa: BLE001
                 logger.debug("task planning failed", exc_info=True)
@@ -1410,7 +1579,7 @@ class NativeAgentRunner:
                                 self._execute_tool(run_id, inv, fence)
                             )]
                             idx += 1
-                    if any(o in {"waiting_approval", "unknown"} for o in outcomes):
+                    if any(o in {"waiting_approval", "unknown", "cancelled"} for o in outcomes):
                         break
                     for outcome in outcomes:
                         if outcome == "failed":
@@ -1640,13 +1809,13 @@ class NativeAgentRunner:
                     self._rubric_report = rubric_report
                     if (
                         not rubric_report.passed
-                        and self._rubric_repair_attempts < self.policy.rubric_repair_limit
+                        and self.repair_loop.can_repair(self._rubric_repair_attempts)
                         and self._repair_headroom_ok(run_id)
                     ):
                         self._rubric_repair_attempts += 1
                         await self._set_phase(run_id, "verifying", "正在按质量 rubric 修复产物")
-                        self._pending_nudges.append(rubric_report.repair_feedback(
-                            self._rubric_repair_attempts, self.policy.rubric_repair_limit
+                        self._pending_nudges.append(self.repair_loop.feedback(
+                            rubric_report, self._rubric_repair_attempts
                         ))
                         rubric_payload = {
                             "run_id": run_id,
@@ -1700,6 +1869,14 @@ class NativeAgentRunner:
                 run_id, task_text=task_text, gaps=gaps, deliverables=deliverables,
                 quality=quality_dict, iterations=model_calls + 1,
             )
+            try:
+                from entelechy.core.task_workspace import TaskWorkspace
+
+                TaskWorkspace(self.context.get("workspace"), run_id).save_manifest(
+                    deliverables=deliverables, quality=quality_dict, status="succeeded",
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("task workspace manifest save skipped", exc_info=True)
             result_payload: dict[str, Any] = {"answer": answer, "deliverables": deliverables}
             if quality_dict is not None:
                 result_payload["quality_report"] = quality_dict
@@ -1851,12 +2028,17 @@ class NativeAgentRunner:
         # 无计划的通用任务不强行套 rubric（纯问答/小改动不打扰），领域任务与有计划任务才验收。
         if self._plan is None and task_type == "general":
             return None
+        # A coding rubric must inspect real workspace files; an embedder that
+        # provides no workspace cannot be judged by it (and should not be
+        # forced through an unverifiable repair loop).
+        if task_type == "coding" and not self.context.get("workspace"):
+            return None
         hints = [
             str(d.get("path_hint") or "")
             for d in (self._plan.deliverables if self._plan is not None else [])
             if isinstance(d, dict)
         ]
-        report = evaluate_rubric(
+        report = self.quality_gate.evaluate(
             task_type,
             workspace=self.context.get("workspace"),
             task_text=task_text,
@@ -1864,8 +2046,16 @@ class NativeAgentRunner:
             plan_hints=hints,
             answer=answer,
         )
+        try:
+            from entelechy.core.task_workspace import TaskWorkspace
+
+            TaskWorkspace(self.context.get("workspace"), run_id).save_verification(report)
+        except Exception:  # noqa: BLE001
+            logger.debug("task workspace verification save skipped", exc_info=True)
         if self.policy.rubric_llm_review and not report.passed:
-            note = await llm_quality_review(self.gateway, task_text, report)
+            note = await llm_quality_review(
+                self.gateway, task_text, report, on_usage=self._record_usage
+            )
             if note:
                 self._rubric_review_note = note
         return report
@@ -2067,7 +2257,6 @@ class NativeAgentRunner:
             args = inv.get("arguments") if isinstance(inv.get("arguments"), dict) else {}
             if name in {
                 "code_execute", "run_python_analysis", "run_stata_analysis",
-                "code_session_run", "code_session_verify",
             }:
                 return False
             if name == "shell_execute":

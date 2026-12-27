@@ -100,6 +100,7 @@ def wrap_command(
     *,
     allow_network: bool = False,
     force_unavailable: bool = False,
+    extra_read_paths: list[str] | tuple[str, ...] = (),
 ) -> tuple[list[str] | None, dict[str, Any]]:
     """Return ``(argv, isolation_info)``.
 
@@ -116,6 +117,7 @@ def wrap_command(
         argv = wrap_with_seatbelt(
             command, workspace, allow_network=allow_network,
             status=get_seatbelt_status(force_unavailable=force_unavailable),
+            extra_read_paths=extra_read_paths,
         )
         return argv, info
     if backend == "bwrap":

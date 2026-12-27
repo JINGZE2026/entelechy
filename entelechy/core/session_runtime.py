@@ -124,6 +124,16 @@ def build_native_runtime(
     try:
         mode = PermissionMode(permission_mode or "suggest")
         permissions = PermissionManager(mode=mode, workspace=workspace)
+        # "Always allow for this project" is persisted per workspace; reload
+        # it for new runtimes instead of applying one session's choice to every
+        # project in the process.
+        try:
+            from entelechy.core.workspace_trust import WorkspaceTrustStore
+
+            for tool_name in WorkspaceTrustStore().allowed_tools(workspace):
+                permissions.allow_tool(tool_name)
+        except Exception:
+            pass
         executor.set_permission_manager(permissions)
     except Exception as exc:  # noqa: BLE001
         logger.debug("native runtime permission manager init skipped: %s", exc)

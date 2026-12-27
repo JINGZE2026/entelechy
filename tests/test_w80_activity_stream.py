@@ -55,7 +55,7 @@ def test_chat_panel_renders_narrative_and_activity_stream_without_raw_observatio
     assert "buildBlocks" not in chat
     assert "currentActivityLabel" in chat or "activity.current" in chat
     assert 'tf("chat.liveDoing"' in chat
-    assert 'tf("chat.goalPrefix"' in chat
+    assert 't("chat.aiDisclaimer")' in chat
     assert 't("chat.mode.task")' in chat
 
 
@@ -67,7 +67,7 @@ def test_app_wires_narrative_phase_timestamps_multi_approval_and_cancel():
     assert 'kind: "approval"' in app and "authorizations" in app
     assert 'api.cancelRun(runId)' in app and 'tr("app.toast.runCancelled")' in app
     assert "const chatRunning = busy || runParked" in app
-    assert "orphanApprovals" in app
+    assert "WorkspaceTabBar" in app
     assert "busy={chatRunning}" in app
     assert 'decision === "allowed_project"' in app
 

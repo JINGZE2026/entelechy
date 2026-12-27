@@ -24,9 +24,11 @@ AXE_JS = Path(os.environ.get("AXE_CORE_PATH") or CLIENT_DIR / "node_modules" / "
 VIEWPORT = {"width": 1440, "height": 900}
 BLOCKING_IMPACTS = {"serious", "critical"}
 SHOTS = [
-    {"name": "chat-light", "theme": "light", "tab": "monitor", "wait": ".composer textarea"},
-    {"name": "chat-dark", "theme": "dark", "tab": "monitor", "wait": ".composer textarea"},
-    {"name": "terminal-light", "theme": "light", "tab": "terminal", "wait": ".wbt-log"},
+    {"name": "chat-light", "theme": "light", "wait": ".composer textarea"},
+    {"name": "chat-dark", "theme": "dark", "wait": ".composer textarea"},
+    {"name": "newtab-light", "theme": "light", "open_workspace": True, "wait": ".ws-newtab__search"},
+    {"name": "newtab-dark", "theme": "dark", "open_workspace": True, "wait": ".ws-newtab__search"},
+    {"name": "terminal-light", "theme": "light", "open_workspace": True, "clicks": ["text=打开终端"], "wait": ".wbt-log"},
 ]
 
 
@@ -56,12 +58,18 @@ def main() -> int:
                 page.add_init_script(
                     "localStorage.setItem('entelechy_api', 'http://localhost:8000');"
                     "localStorage.setItem('entelechy_theme_v2', %s);"
-                    "localStorage.setItem('entelechy_drawer_open_v2', '1');"
-                    "localStorage.setItem('entelechy_workbench_tab_v1:default', %s);"
-                    % (json.dumps(shot["theme"]), json.dumps(shot["tab"]))
+                    % json.dumps(shot["theme"])
                 )
                 page.route(api_re, mock.handle)
                 page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+                page.wait_for_selector(".composer textarea", timeout=15000)
+                if shot.get("open_workspace"):
+                    # 首页隐藏顶栏：用 ⌘⇧B 进入标签工作区（与命令面板 / 快捷键一致）。
+                    page.evaluate(
+                        "() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', metaKey: true, shiftKey: true }))"
+                    )
+                for selector in shot.get("clicks", []):
+                    page.click(selector)
                 page.wait_for_selector(shot["wait"], timeout=15000)
                 page.wait_for_timeout(450)
                 page.add_script_tag(path=str(AXE_JS))

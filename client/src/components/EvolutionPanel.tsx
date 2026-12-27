@@ -5,6 +5,7 @@
 // plus durable episodic memory. Data comes from GET /evolution and /memory/search.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { projectLabel } from "../lib/projectLabel";
 import { t, tf, localeTag, useLocale } from "../i18n/strings";
 import { useEscape, useFocusTrap } from "../lib/focus";
 import * as api from "../api";
@@ -577,7 +578,7 @@ export default function EvolutionPanel({ onClose }: Props) {
                           </span>
                         </div>
                         <div className="memory-card__query">{item.query}</div>
-                        <div className="memory-card__tags"><span>{item.project || "default"}</span>{(item.tags || []).map((tag) => <span key={tag}>#{tag}</span>)}</div>
+                        <div className="memory-card__tags"><span>{projectLabel(item.project)}</span>{(item.tags || []).map((tag) => <span key={tag}>#{tag}</span>)}</div>
                         <CollapsibleText className="memory-card__response" text={item.response || t("evo.memory.noResponse")} />
                         {item.score > 0 && <div className="memory-card__score">{tf("evo.memory.relevance", { score: item.score.toFixed(3) })}</div>}
                       </article>

@@ -89,10 +89,14 @@ touch "$STAGE_DIR/.gitkeep"
 # Remove stale legacy onefile sidecar so we never accidentally ship/launch it.
 rm -f "$BIN_DIR/entelechy-backend-$TARGET_TRIPLE$EXT" 2>/dev/null || true
 
-# macOS: ad-hoc sign the main executable so Gatekeeper does not kill it on
-# first launch (PyInstaller already ad-hoc signs collected dylibs).
+# macOS: ad-hoc sign the main executable. PyInstaller signs collected dylibs;
+# the enclosing .app bundle is deep-signed and verified by package_dmg.sh /
+# release.sh after Tauri finishes bundling (plain resource directories cannot
+# be codesigned directly).
 if [[ "$TARGET_TRIPLE" == *apple-darwin* ]] && command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "$STAGE_DIR/entelechy-backend$EXT" >/dev/null 2>&1 || true
+  codesign --force --sign - "$STAGE_DIR/entelechy-backend$EXT" >/dev/null
+  codesign --verify --strict "$STAGE_DIR/entelechy-backend$EXT" >/dev/null \
+    || { echo "!! backend executable signature verification failed" >&2; exit 1; }
 fi
 
 SIZE="$(du -sh "$STAGE_DIR" | awk '{print $1}')"

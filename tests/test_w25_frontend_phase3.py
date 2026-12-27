@@ -19,7 +19,7 @@ class TestWorkbenchTabsWiring:
         assert 'from "./workbench/ChangesTab"' in status
         assert "<ArtifactsTab toast={toast} onQuoteToChat={onQuoteToChat} />" in status
         assert "<FilesTab" in status and "onQuoteToChat={onQuoteToChat}" in status
-        assert "<ChangesTab toast={toast} onQuoteToChat={onQuoteToChat} onOpenView={onOpenView} />" in status
+        assert "<ChangesTab toast={toast} onQuoteToChat={onQuoteToChat} />" in status
         assert "onQuoteToChat?: (text: string) => void;" in status
 
     def test_quote_to_chat_and_per_session_tabs(self):
@@ -28,7 +28,7 @@ class TestWorkbenchTabsWiring:
         assert "const quoteToChat = useCallback" in hook
         assert "setChatDraft({ text, nonce: Date.now() })" in hook
         assert "draftRequest={chatDraft}" in app
-        assert "entelechy_workbench_tab_v1:" in hook
+        assert "setBrowserRequest({ url, nonce: Date.now() })" in hook
         assert "onQuoteToChat={quoteToChat}" in app
         chat = _read(SRC / "components" / "ChatPanel.tsx")
         assert "draftRequest?: { text: string; nonce: number } | null;" in chat

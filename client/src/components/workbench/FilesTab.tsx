@@ -63,12 +63,10 @@ export default function FilesTab({
   folder,
   toast,
   onQuoteToChat,
-  onOpenView,
 }: {
   folder?: string;
   toast: (msg: string, kind?: "ok" | "err" | "info") => void;
   onQuoteToChat?: (text: string) => void;
-  onOpenView?: (view: "files" | "code") => void;
 }) {
   const [tree, setTree] = useState<FsNode[]>([]);
   const [root, setRoot] = useState("");
@@ -178,11 +176,6 @@ export default function FilesTab({
           <button type="button" className="wbp-iconbtn" onClick={() => void loadTree()} disabled={loading} title="刷新文件树" aria-label="刷新文件树">
             <Icon name="refresh" size={13} className={loading ? "spin" : ""} />
           </button>
-          {onOpenView && (
-            <button type="button" className="wbp-iconbtn" onClick={() => onOpenView("files")} title="打开完整文件浏览" aria-label="打开完整文件浏览">
-              <Icon name="externalLink" size={13} />
-            </button>
-          )}
         </div>
       </div>
 
@@ -200,9 +193,6 @@ export default function FilesTab({
           <span className="wb-empty__ic"><Icon name="folder" size={20} /></span>
           <strong>工作区暂无可预览文件</strong>
           <p>{folder ? `当前目录：${folder}` : "选择项目文件夹后，可在这里浏览并编辑任务涉及的文件。"}</p>
-          {onOpenView && (
-            <button type="button" className="btn" onClick={() => onOpenView("files")}>打开文件浏览</button>
-          )}
         </div>
       )}
       {!loading && !error && tree.length > 0 && (

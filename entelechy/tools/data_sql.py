@@ -43,10 +43,16 @@ def _table_name(raw: str) -> str:
 
 
 def _resolve_path(workspace: Path, raw: str) -> Path:
+    root = workspace.expanduser().resolve()
     path = Path(str(raw)).expanduser()
     if not path.is_absolute():
-        path = workspace / path
-    return path
+        path = root / path
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise PermissionError(f"数据文件必须位于当前工作区内: {raw}") from exc
+    return resolved
 
 
 def _discover_sources(workspace: Path) -> list[tuple[str, Path]]:

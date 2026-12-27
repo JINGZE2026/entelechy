@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
+import { projectLabel } from "../lib/projectLabel";
 import type { SessionItem } from "../types";
 import { fmtTime } from "../lib/util";
 import { t as tr, tf, useLocale } from "../i18n/strings";
@@ -29,8 +30,6 @@ interface Props {
   onView: (view: ViewId) => void;
   onToggleSidebar: () => void;
   onSettings: () => void;
-  theme: "dark" | "light";
-  onToggleTheme: () => void;
   /** 会话 id 列表：这些会话有等待用户确认的操作，侧栏高亮提示。 */
   pendingSessionIds?: string[];
   /** 会话 id 列表：这些会话正在执行任务。 */
@@ -52,13 +51,12 @@ export default function Sidebar({
   onView,
   onToggleSidebar,
   onSettings,
-  theme,
-  onToggleTheme,
   pendingSessionIds = [],
   runningSessionIds = [],
 }: Props) {
   useLocale();
   const [q, setQ] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [projOpen, setProjOpen] = useState(false);
@@ -170,21 +168,13 @@ export default function Sidebar({
           <div className="sidebar__brand-actions">
             <button
               type="button"
-              className="sidebar__brand-btn"
-              onClick={onToggleTheme}
-              title={theme === "dark" ? tr("sidebar.theme.toLight") : tr("sidebar.theme.toDark")}
-              aria-label={tr("sidebar.theme.toggle")}
+              className={`sidebar__brand-btn${searchOpen ? " is-on" : ""}`}
+              onClick={() => setSearchOpen((open) => !open)}
+              title={tr("sidebar.search.placeholder")}
+              aria-label={tr("sidebar.search.placeholder")}
+              aria-expanded={searchOpen}
             >
-              <Icon name={theme === "dark" ? "sun" : "moon"} size={15} />
-            </button>
-            <button
-              type="button"
-              className="sidebar__brand-btn"
-              onClick={onSettings}
-              title={tr("sidebar.settings")}
-              aria-label={tr("sidebar.settings")}
-            >
-              <Icon name="settings" size={15} />
+              <Icon name="search" size={15} />
             </button>
             <button
               type="button"
@@ -199,28 +189,17 @@ export default function Sidebar({
         </div>
         <div className="sidebar__nav" aria-label={tr("sidebar.nav.aria")}>
           <button type="button" className={`sidebar__nav-btn sidebar__nav-btn--primary${view === "chat" ? " is-active" : ""}`} onClick={() => { onNew(activeProject); onView("chat"); }} title={tr("sidebar.newTask")}>
-            <Icon name="newTask" size={16} />
+            <Icon name="pen" size={17} />
             <span>{tr("sidebar.newTask")}</span>
-            <kbd>⌘N</kbd>
           </button>
-          {/* 一级导航：新建任务 / 任务中心 / 定时任务 / 能力中心；文件浏览、代码工作台、
-              消息网关与轨迹检查收进折叠的「更多」，仍可通过 ⌘K 与设置直达。 */}
-          <button
-            type="button"
-            className={`sidebar__nav-btn${view === "tasks" ? " is-active" : ""}`}
-            onClick={() => onView("tasks")}
-            title={tr("sidebar.nav.tasks")}
-          >
-            <Icon name="listChecks" size={15} />
-            <span>{tr("sidebar.nav.tasks")}</span>
-          </button>
+          {/* 一级导航：新建任务 / 定时任务 / 能力中心；记忆中心与消息网关收进折叠的「更多」。 */}
           <button
             type="button"
             className={`sidebar__nav-btn${view === "automations" ? " is-active" : ""}`}
             onClick={() => onView("automations")}
             title={tr("sidebar.nav.automations")}
           >
-            <Icon name="automation" size={15} />
+            <Icon name="automation" size={16} />
             <span>{tr("sidebar.nav2.automations")}</span>
           </button>
           <button
@@ -229,7 +208,7 @@ export default function Sidebar({
             onClick={() => onView("skills")}
             title={tr("sidebar.nav.skills")}
           >
-            <Icon name="capability" size={15} />
+            <Icon name="grid" size={16} />
             <span>{tr("sidebar.nav2.capabilities")}</span>
           </button>
           <button
@@ -239,28 +218,19 @@ export default function Sidebar({
             aria-expanded={moreOpen}
             aria-label={tr("sidebar.more.toggle")}
           >
-            <Icon name={moreOpen ? "chevronDown" : "chevronRight"} size={13} />
+            <Icon name="more" size={16} />
             <span>{tr("sidebar.more.toggle")}</span>
           </button>
           {moreOpen && (
             <div className="sidebar__more" role="group" aria-label={tr("sidebar.more.toggle")}>
               <button
                 type="button"
-                className={`sidebar__nav-btn${view === "files" ? " is-active" : ""}`}
-                onClick={() => onView("files")}
-                title={tr("sidebar.nav.files")}
+                className={`sidebar__nav-btn${view === "evolution" ? " is-active" : ""}`}
+                onClick={() => onView("evolution")}
+                title={tr("sidebar.nav.evolution")}
               >
-                <Icon name="folder" size={15} />
-                <span>{tr("sidebar.nav.files")}</span>
-              </button>
-              <button
-                type="button"
-                className={`sidebar__nav-btn${view === "code" ? " is-active" : ""}`}
-                onClick={() => onView("code")}
-                title={tr("sidebar.nav.code")}
-              >
-                <Icon name="code" size={15} />
-                <span>{tr("sidebar.nav.code")}</span>
+                <Icon name="memory" size={15} />
+                <span>{tr("sidebar.nav2.library")}</span>
               </button>
               <button
                 type="button"
@@ -271,30 +241,24 @@ export default function Sidebar({
                 <Icon name="gateway" size={15} />
                 <span>{tr("sidebar.nav.gateway")}</span>
               </button>
-              <button
-                type="button"
-                className={`sidebar__nav-btn${view === "trace" ? " is-active" : ""}`}
-                onClick={() => onView("trace")}
-                title={tr("sidebar.nav.trace")}
-              >
-                <Icon name="trace" size={15} />
-                <span>{tr("sidebar.more.trace")}</span>
-              </button>
             </div>
           )}
         </div>
-        <div className="search">
-          <Icon name="search" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={tr("sidebar.search.placeholder")}
-            spellCheck={false}
-          />
-        </div>
+        {searchOpen && (
+          <div className="search">
+            <Icon name="search" />
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={tr("sidebar.search.placeholder")}
+              aria-label={tr("sidebar.search.placeholder")}
+              spellCheck={false}
+            />
+          </div>
+        )}
         <div className="sidebar__topline">
           <div className="sidebar__section-label">{tr("sidebar.section.projects")}</div>
-          <span className="sidebar__scope">{tr("sidebar.scope.local")}</span>
         </div>
         {/* Project selector dropdown (Codex "Codex v" style) — also where new
             projects are created. No separate "新建项目" button elsewhere. */}
@@ -304,9 +268,9 @@ export default function Sidebar({
             onClick={() => setProjOpen((o) => !o)}
             title={tr("sidebar.project.switch")}
           >
-            <span className="proj-select__ic"><Icon name="folderOpen" size={16} /></span>
-            <span className="proj-select__name">{activeProject}</span>
-            <span className="proj-select__caret"><Icon name="chevronDown" size={12} /></span>
+            <span className="proj-select__ic"><Icon name="folder" size={16} /></span>
+            <span className="proj-select__name">{projectLabel(activeProject)}</span>
+            <span className="proj-select__caret"><Icon name="chevronRight" size={12} /></span>
           </button>
           {projOpen && (
             <div className="proj-select__menu">
@@ -324,7 +288,7 @@ export default function Sidebar({
                   }}
                 >
                   <Icon name="folderOpen" size={14} />
-                  <span>{p}</span>
+                  <span>{projectLabel(p)}</span>
                   {p === activeProject && <span className="mi-check"><Icon name="check" size={13} /></span>}
                 </div>
               ))}
@@ -345,7 +309,6 @@ export default function Sidebar({
 
         <div className="sidebar__history-label">
           <span>{tr("sidebar.history.recent")}</span>
-          <span>{sessions.length || ""}</span>
         </div>
       </div>
 
@@ -368,7 +331,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   className={`proj-caret${isCollapsed ? "" : " open"}`}
-                  aria-label={isCollapsed ? tf("sidebar.project.expand", { name: p }) : tf("sidebar.project.collapse", { name: p })}
+                  aria-label={isCollapsed ? tf("sidebar.project.expand", { name: projectLabel(p) }) : tf("sidebar.project.collapse", { name: projectLabel(p) })}
                   aria-expanded={!isCollapsed}
                   onClick={() => toggle(p)}
                 >
@@ -376,7 +339,7 @@ export default function Sidebar({
                 </button>
                 <button type="button" className="proj__select" onClick={() => onSelectProject(p)}>
                   <span className="proj__ic"><Icon name="folderOpen" size={13} /></span>
-                  <span className="proj__name">{p}</span>
+                  <span className="proj__name">{projectLabel(p)}</span>
                   <span className="proj__count">{items.length}</span>
                 </button>
               </div>
@@ -408,6 +371,11 @@ export default function Sidebar({
                           </span>
                         </span>
                       </button>
+                      {pendingSessionIds.includes(s.id) && (
+                        <span className="session__shield" aria-hidden="true">
+                          <Icon name="shield" size={13} />
+                        </span>
+                      )}
                       <button type="button"
                         className="session__more"
                         title={tr("sidebar.session.more")}
@@ -489,26 +457,29 @@ export default function Sidebar({
       <div className="sidebar__foot">
         <button
           type="button"
-          className={`sidebar__secondary${view === "evolution" ? " is-active" : ""}`}
-          onClick={() => onView("evolution")}
-          title={tr("sidebar.nav.evolution")}
-          aria-label={tr("sidebar.nav.evolution")}
+          className="sidebar__account"
+          onClick={onSettings}
+          title={`${tr("sidebar.account.signIn")} · ${tr("sidebar.account.local")}`}
         >
-          <Icon name="library" size={15} />
-          <span>{tr("sidebar.nav2.library")}</span>
+          <span className="sidebar__avatar" aria-hidden="true">
+            <Icon name="user" size={15} />
+          </span>
+          <span className="sidebar__account-main">
+            <span className="sidebar__account-title">
+              {tr("sidebar.account.signIn")}
+              <Icon name="chevronRight" size={11} />
+            </span>
+            <span className="sidebar__account-sub">{tr("sidebar.account.local")}</span>
+          </span>
         </button>
         <button
           type="button"
-          className="sidebar__user"
+          className="sidebar__account-settings"
           onClick={onSettings}
-          title={`${tr("sidebar.user.title")} · v${version}`}
+          title={`${tr("sidebar.settings")} · v${version}`}
+          aria-label={tr("sidebar.settings")}
         >
-          <span className="sidebar__user-avatar" aria-hidden="true">{tr("sidebar.user.avatar")}</span>
-          <span className="sidebar__user-text">
-            <b>{tr("sidebar.user.name")}</b>
-            <span>{tr("sidebar.user.sub")}</span>
-          </span>
-          <span className="sidebar__user-caret" aria-hidden="true"><Icon name="chevronDown" size={14} /></span>
+          <Icon name="settings" size={15} />
         </button>
       </div>
 

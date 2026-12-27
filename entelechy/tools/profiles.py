@@ -17,8 +17,19 @@ PROFILE_CORE = "core"
 PROFILE_OFFICE = "office"
 PROFILE_CODING = "coding"
 PROFILE_WEB = "web"
+PROFILE_COMPUTER = "computer"
 PROFILE_ADMIN = "admin"
-VALID_PROFILES = {PROFILE_CORE, PROFILE_OFFICE, PROFILE_CODING, PROFILE_WEB, PROFILE_ADMIN, "all"}
+PROFILE_EXPERIMENTAL = "experimental"
+VALID_PROFILES = {
+    PROFILE_CORE,
+    PROFILE_OFFICE,
+    PROFILE_CODING,
+    PROFILE_WEB,
+    PROFILE_COMPUTER,
+    PROFILE_ADMIN,
+    PROFILE_EXPERIMENTAL,
+    "all",
+}
 
 VALID_SIDE_EFFECT_SCOPES = {
     "none",
@@ -38,14 +49,43 @@ VALID_SANDBOX_REQUIREMENTS = {"none", "workspace", "sandbox", "network", "deskto
 # Populated after READ_ONLY_SCOPES / SIDE_EFFECT_TOOLS below.
 BUILTIN_TOOL_NAMES: frozenset[str] = frozenset()
 
+# P0 工具收敛：这些内置工具不再注册给模型（实现仍保留在 entelechy/tools/ 供内部调用，
+# 智能体/API 可直接 import 函数）。下线原因见每组注释。
+RETIRED_TOOLS: frozenset[str] = frozenset({
+    # 定时任务两套并存：统一保留持久化的 automation_* 引擎
+    "schedule_task", "list_tasks", "cancel_task", "run_scheduled_task",
+    # 通知：保留 send_notification（桌面/邮件/webhook）与 gateway_send（IM 推送）
+    "send_alert", "gateway_status",
+    # 浏览器两套 WebBridge 接口：合并为 browser_interact 一个工具
+    "web_interact", "web_form_submit", "web_wait_for_element", "web_take_snapshot",
+    # 模型自带能力，纯占 schema 且易误触发
+    "text_summarize", "text_extract_entities", "text_extract_keywords", "text_detect_language",
+    "json_query", "csv_to_json", "yaml_to_json",
+    # 手机配对/推送是 REST 内部接口，不是 Agent 能力
+    "remote_status", "remote_pair", "remote_set_mode", "remote_qr",
+    "remote_push", "remote_pull", "remote_execute",
+    # 代码工作台入口已下线，worktree 链路没有 UI 承载
+    "code_session_create", "code_session_run", "code_session_verify", "code_session_pr",
+    "code_session_list", "code_session_cleanup",
+    # 技能安装/卸载/更新走能力中心 UI，不交给模型
+    "skill_install", "skill_uninstall", "skill_update",
+})
+
+# 重依赖外部程序或占位实现：仍注册，但不进入任何默认 profile，仅 experimental 显式启用。
+EXPERIMENTAL_TOOLS: frozenset[str] = frozenset({
+    "image_generate",
+    "video_generate",
+    "model3d_generate",
+    "run_stata_analysis",
+    "voice_transcribe",
+})
+
 # Read-only tools and their read scope.
 READ_ONLY_SCOPES: dict[str, str] = {
     "browser_extract": "network_read",
     "browser_screenshot": "network_read",
     "web_search": "network_read",
     "web_fetch": "network_read",
-    "web_wait_for_element": "network_read",
-    "web_take_snapshot": "network_read",
     "file_read": "read",
     "read_file": "read",
     "file_list": "read",
@@ -55,7 +95,6 @@ READ_ONLY_SCOPES: dict[str, str] = {
     "get_system_info": "read",
     "get_file_info": "read",
     "get_directory_tree": "read",
-    "list_tasks": "read",
     "automation_list": "read",
     "git_status": "read",
     "git_diff": "read",
@@ -63,21 +102,11 @@ READ_ONLY_SCOPES: dict[str, str] = {
     "git_show": "read",
     "skill_list": "read",
     "skill_search": "read",
-    "code_session_list": "read",
-    "remote_status": "read",
-    "remote_qr": "read",
-    "gateway_status": "read",
+    "mcp_list_tools": "network_read",
     "computer_use_status": "read",
+    "window_list": "read",
+    "ui_inspect": "read",
     "voice_transcribe": "read",
-    "text_summarize": "none",
-    "text_extract_entities": "none",
-    "text_extract_keywords": "none",
-    "text_detect_language": "none",
-    "json_query": "none",
-    "csv_to_json": "none",
-    "json_to_csv": "none",
-    "yaml_to_json": "none",
-    "xml_to_json": "none",
     "suggest_next": "none",
     "artifact_list": "read",
     "memory_search": "read",
@@ -116,57 +145,41 @@ SIDE_EFFECT_TOOLS: dict[str, tuple[str, bool]] = {
     "git_commit": ("workspace_write", False),
     "git_branch": ("workspace_write", False),
     "git_stash": ("workspace_write", False),
-    "skill_install": ("workspace_write", False),
-    "skill_uninstall": ("workspace_write", False),
-    "skill_update": ("workspace_write", False),
-    "code_session_create": ("workspace_write", False),
-    "code_session_cleanup": ("workspace_write", False),
     # process / sandboxed execution
     "shell_execute": ("process", False),
     "code_execute": ("process", False),
     "run_python_analysis": ("process", False),
     "run_stata_analysis": ("process", False),
     "skill_run": ("process", False),
-    "code_session_run": ("process", False),
-    "code_session_verify": ("process", False),
     "automation_run": ("process", False),
-    "run_scheduled_task": ("process", False),
-    "remote_execute": ("process", False),
     # external / network side effects
     "image_generate": ("external_write", False),
     "video_generate": ("external_write", False),
     "model3d_generate": ("external_write", False),
     "send_notification": ("external_write", False),
-    "send_alert": ("external_write", False),
     "gateway_send": ("external_write", False),
-    "remote_pair": ("external_write", False),
-    "remote_set_mode": ("external_write", False),
-    "remote_push": ("external_write", False),
-    "remote_pull": ("external_write", False),
-    "code_session_pr": ("external_write", False),
     "browser_click": ("network_write", False),
     "browser_fill": ("network_write", False),
     "browser_navigate": ("network_read", False),
-    "web_interact": ("network_write", False),
-    "web_form_submit": ("external_write", False),
+    "browser_interact": ("network_write", False),
+    "mcp_call_tool": ("network_write", False),
     # local state mutations
-    "schedule_task": ("state_write", False),
-    "cancel_task": ("state_write", False),
     "automation_create": ("state_write", False),
     "automation_delete": ("state_write", False),
     "browser_close": ("state_write", True),
     # delegation / agent-level orchestration
     "parallel_solve": ("delegation", False),
     "deep_research": ("delegation", False),
-    "spawn_background_task": ("state_write", False),
     # desktop control
     "screen_capture": ("desktop", False),
     "mouse_move": ("desktop", False),
     "mouse_click": ("desktop", False),
+    "mouse_drag": ("desktop", False),
     "mouse_scroll": ("desktop", False),
     "keyboard_type": ("desktop", False),
     "keyboard_hotkey": ("desktop", False),
     "app_activate": ("desktop", False),
+    "ui_action": ("desktop", False),
 }
 
 BUILTIN_TOOL_NAMES = frozenset(READ_ONLY_SCOPES) | frozenset(SIDE_EFFECT_TOOLS)
@@ -191,6 +204,7 @@ CORE_TOOLS: set[str] = {
     "browser_extract",
     "browser_click",
     "browser_fill",
+    "browser_interact",
     "browser_close",
     "shell_execute",
     "code_execute",
@@ -208,15 +222,6 @@ CORE_TOOLS: set[str] = {
     "job_status",
     "task_board",
     "deep_research",
-    "text_summarize",
-    "text_extract_entities",
-    "text_extract_keywords",
-    "text_detect_language",
-    "json_query",
-    "csv_to_json",
-    "json_to_csv",
-    "yaml_to_json",
-    "xml_to_json",
     "make_docx",
     "make_pptx",
     "make_xlsx",
@@ -236,6 +241,8 @@ CORE_TOOLS: set[str] = {
     "git_show",
     "skill_list",
     "skill_search",
+    "mcp_list_tools",
+    "mcp_call_tool",
     "suggest_next",
 }
 
@@ -258,18 +265,6 @@ OFFICE_TOOLS: set[str] = {
     "process_document",
     "analyze_spreadsheet",
     "describe_image",
-    "image_generate",
-    "video_generate",
-    "model3d_generate",
-    "text_summarize",
-    "text_extract_entities",
-    "text_extract_keywords",
-    "text_detect_language",
-    "json_query",
-    "csv_to_json",
-    "json_to_csv",
-    "yaml_to_json",
-    "xml_to_json",
 }
 
 CODING_TOOLS: set[str] = {
@@ -293,29 +288,36 @@ CODING_TOOLS: set[str] = {
     "git_branch",
     "git_stash",
     "run_python_analysis",
-    "run_stata_analysis",
-    "code_session_create",
-    "code_session_run",
-    "code_session_verify",
-    "code_session_pr",
-    "code_session_list",
-    "code_session_cleanup",
 }
 
 WEB_TOOLS: set[str] = {
     "web_search",
     "web_fetch",
-    "web_extract_structured",
-    "web_interact",
-    "web_form_submit",
-    "web_wait_for_element",
-    "web_take_snapshot",
     "browser_navigate",
     "browser_click",
     "browser_fill",
+    "browser_interact",
     "browser_screenshot",
     "browser_extract",
     "browser_close",
+}
+
+# Computer use (macOS GUI 直操)：看到屏幕 → 读界面元素 → 鼠标/键盘/窗口操作。
+# 独立成 computer profile，不常驻 core；命中电脑/桌面/GUI 意图时自动升级，
+# 也可用 tool_profile="computer" 显式启用。
+COMPUTER_TOOLS: set[str] = {
+    "computer_use_status",
+    "screen_capture",
+    "mouse_move",
+    "mouse_click",
+    "mouse_drag",
+    "mouse_scroll",
+    "keyboard_type",
+    "keyboard_hotkey",
+    "app_activate",
+    "window_list",
+    "ui_inspect",
+    "ui_action",
 }
 
 
@@ -344,13 +346,23 @@ TOOL_PROFILES: dict[str, ToolProfile] = {
     ),
     PROFILE_WEB: ToolProfile(
         PROFILE_WEB,
-        "Browser and web research tools",
+        "Browser and web research tools (desktop native browser relay first)",
         frozenset(CORE_TOOLS | WEB_TOOLS),
+    ),
+    PROFILE_COMPUTER: ToolProfile(
+        PROFILE_COMPUTER,
+        "macOS desktop GUI control (screen capture, accessibility tree, mouse/keyboard/window)",
+        frozenset(CORE_TOOLS | COMPUTER_TOOLS),
     ),
     PROFILE_ADMIN: ToolProfile(
         PROFILE_ADMIN,
         "All registered tools (admin/debug profile)",
         frozenset(),
+    ),
+    PROFILE_EXPERIMENTAL: ToolProfile(
+        PROFILE_EXPERIMENTAL,
+        "Heavy or placeholder tools (media generation, Stata) — opt-in only",
+        frozenset(EXPERIMENTAL_TOOLS),
     ),
 }
 
@@ -362,6 +374,9 @@ def profiles_for(name: str, category: str = "", source: str = "builtin") -> list
     to ``core`` so they remain visible to the model.  ``admin`` always matches
     via the filter.
     """
+    if source == "builtin" and name in EXPERIMENTAL_TOOLS:
+        # 重依赖/占位工具：不因 category 落进 office/coding，只在显式 experimental 下可见。
+        return [PROFILE_EXPERIMENTAL]
     profiles: list[str] = []
     if name in CORE_TOOLS or source != "builtin":
         profiles.append(PROFILE_CORE)
@@ -371,6 +386,8 @@ def profiles_for(name: str, category: str = "", source: str = "builtin") -> list
         profiles.append(PROFILE_CODING)
     if name in WEB_TOOLS or category == "browser":
         profiles.append(PROFILE_WEB)
+    if name in COMPUTER_TOOLS or category == "computer_use":
+        profiles.append(PROFILE_COMPUTER)
     if not profiles:
         # Built-in tools outside the named profiles remain available via
         # the admin/all profile rather than silently bloating core.
@@ -496,10 +513,30 @@ _INTENT_RULES: dict[str, list[tuple[str, int]]] = {
         (r"(?i)\b(?:docx|xlsx|pptx|word|excel|powerpoint|spreadsheet|slide deck)\b", 2),
         (r"(?i)word\s*文档|excel\s*工作簿|工作簿|幻灯片|演示文稿|\bppt\b", 2),
     ],
+    PROFILE_COMPUTER: [
+        (
+            r"(?i)\b(?:computer\s*use|desktop\s*app|gui\s*automation|screen\s*capture|"
+            r"screenshot|mouse|keyboard|double[- ]click|right[- ]click|accessibility\s*tree)\b",
+            2,
+        ),
+        (
+            r"截屏|屏幕录制|屏幕截图|桌面截图|全屏截图|桌面软件|桌面应用|桌面上的|屏幕上的|"
+            r"图形界面|鼠标|键盘|双击|右键|拖拽|拖动|操作电脑|控制电脑|操作桌面|控制桌面|"
+            r"点击.{0,10}(?:按钮|图标|菜单|选项|输入框|链接)|"
+            r"(?:操作|切换|拖动|移动|调整|关闭|聚焦).{0,4}窗口|"
+            r"(?:打开|操作|控制).{0,6}(?:系统设置|访达|备忘录|提醒事项|日历|邮件|微信客户端|"
+            r"Finder|Safari|Excel|Word|PowerPoint|Photoshop|Figma)",
+            2,
+        ),
+        # 弱信号：单独出现不足以升级 profile，只与同类弱信号叠加生效。
+        (r"电脑|桌面|菜单栏|系统设置|访达|Finder|应用图标|菜单项", 1),
+    ],
 }
 
 # Tie-break order when two profiles score equally.
-_INTENT_PRIORITY = {PROFILE_CODING: 3, PROFILE_WEB: 2, PROFILE_OFFICE: 1}
+_INTENT_PRIORITY = {
+    PROFILE_CODING: 3, PROFILE_WEB: 2, PROFILE_OFFICE: 1, PROFILE_COMPUTER: 0,
+}
 _INTENT_THRESHOLD = 2
 
 
@@ -541,21 +578,21 @@ def resolve_task_profile(task: str, policy: dict[str, Any], explicit: str | None
     Mutates ``policy`` (tool_profile / step + tool budgets / auto_plan) and
     returns the chosen profile name. Used by the canonical Run creation path.
 
-    Budgets (A1): every task gets at least 30 model turns / 60 tool calls —
-    the old 15/50 default made multi-deliverable office/research tasks hit
-    ``budget_exceeded`` while the file was already finished.  Coding keeps its
-    larger 45/80 budget.
+    Budget defaults only fill missing values; explicit user config is never
+    silently raised.  Coding tasks default to 45/80, others to 30/60.
     """
     base = str(policy.get("tool_profile") or PROFILE_CORE)
     exp = (explicit or "").strip().lower()
     selected = exp if exp in VALID_PROFILES else select_tool_profile(task, base)
     policy["tool_profile"] = selected
-    min_iterations, min_tool_calls = (45, 80) if selected == PROFILE_CODING else (30, 60)
+    default_iterations, default_tool_calls = (45, 80) if selected == PROFILE_CODING else (30, 60)
     try:
-        policy["max_iterations"] = max(int(policy.get("max_iterations") or 0), min_iterations)
-        policy["max_tool_calls"] = max(int(policy.get("max_tool_calls") or 0), min_tool_calls)
-        # auto_plan is now actually honoured by the runner (plan checkpoint).
-        policy["auto_plan"] = True
+        if not policy.get("max_iterations"):
+            policy["max_iterations"] = default_iterations
+        if not policy.get("max_tool_calls"):
+            policy["max_tool_calls"] = default_tool_calls
+        if "auto_plan" not in policy:
+            policy["auto_plan"] = True
     except (TypeError, ValueError):
         pass
     return selected

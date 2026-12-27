@@ -19,22 +19,17 @@ def test_pending_approvals_are_polled_globally_and_surfaced_everywhere():
     assert "void refreshActiveRuns();" in app
     assert "}, 3000);" in app
     assert 'document.addEventListener("visibilitychange", onVisible)' in app
-    # 全局横幅（所有视图）+ 一键允许 / 去确认
-    assert 'className="approval-banner"' in app
-    assert 'role="alert" aria-live="assertive"' in app
-    assert 'tf("app.approval.bannerTitle", { count: bannerApprovals.length })' in app
-    # 当前会话已有内联待确认卡时，顶部横幅不重复出现
-    assert "const bannerApprovals = useMemo(" in app
-    assert "inlinePendingIds.has(p.request_id)" in app
-    assert "const goToApproval = useCallback(" in app
-    assert "const quickApprovePending = useCallback(" in app
-    assert "onClick={() => void quickApprovePending(bannerApprovals[0])}" in app
-    assert "onClick={() => void goToApproval(bannerApprovals[0])}" in app
-    # 旧的内联 orphan 横幅被统一横幅取代
+    # 1.15.0：顶部待确认横幅已移除，待确认只在对话内联审批卡与侧栏标记中呈现
+    assert "approval-banner" not in app
+    assert "bannerApprovals" not in app
+    assert "quickApprovePending" not in app
+    assert "goToApproval" not in app
+    # 旧的内联 orphan 横幅同样不存在
     assert "orphan-approval" not in app
-    assert "orphanApprovals" in app  # 仍用于 runSummary / 兼容
     # 有待确认时不再显示误导性的"继续上次任务"
-    assert "{resumableGoal && !busy && pendingApprovals.length === 0 && (" in app
+    # 1.15.0：顶部「继续上次任务」横幅已移除，不再出现任何 resumable-goal 横幅
+    assert "resume-goal" not in app
+    assert "resumableGoal" not in app
     # 侧栏接收待确认会话列表
     assert "pendingSessionIds={pendingApprovals" in app
 
@@ -57,11 +52,12 @@ def test_approval_card_is_prominent_auto_scrolled_and_has_project_hint():
     # 常驻说明行已移除，改为按钮 tooltip，避免审批卡过高
     assert 'className="approval-inline__hint"' not in stream
     assert 'title={t("act.approval.projectHint")}' in stream
-    # 内联审批处理抽成 callback，供横幅一键允许复用
+    # 内联审批处理抽成 callback
     app = _read(SRC / "App.tsx")
     assert "const handleApprovePermission = useCallback(" in app
     assert "onApprovePermission={handleApprovePermission}" in app
-    assert "const scrollToApproval = useCallback(" in app
+    # 横幅移除后不再需要跨视图滚动定位待确认卡片
+    assert "scrollToApproval" not in app
 
 
 def test_taskflow_layer_is_last_and_styles_pending_states():
@@ -72,7 +68,7 @@ def test_taskflow_layer_is_last_and_styles_pending_states():
     css = _read(SRC / "styles" / "15-taskflow.css")
     assert "P0 任务流与审批闭环" in css
     assert "!important" not in css
-    assert "html[data-theme][data-theme] .approval-banner {" in css
+    assert "approval-banner" not in css  # 顶部横幅样式已移除
     assert "html[data-theme][data-theme] .approval-inline--pending {" in css
     assert "box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-sm);" in css
     assert "html[data-theme][data-theme] .approval-inline--approved .approval-inline__impact { display: none; }" in css
@@ -82,21 +78,18 @@ def test_taskflow_layer_is_last_and_styles_pending_states():
 def test_i18n_keys_exist_in_both_locales():
     strings = _read(SRC / "i18n" / "strings.ts")
     zh_pairs = [
-        ('"app.approval.bannerTitle": "有 {count} 个操作等待你确认"',),
-        ('"app.approval.bannerHint": "确认后任务会自动继续"',),
-        ('"app.approval.goReview": "去确认"',),
         ('"sidebar.session.pending": "待确认"',),
         ('"act.approval.projectHint": "选择「本项目总是允许」后，本项目内同一工具不再逐次询问。"',),
     ]
     en_pairs = [
-        ('"app.approval.bannerTitle": "{count} action(s) waiting for your confirmation"',),
-        ('"app.approval.bannerHint": "The task continues automatically after you confirm"',),
-        ('"app.approval.goReview": "Review"',),
         ('"sidebar.session.pending": "Needs review"',),
         ('"act.approval.projectHint": "After choosing this, the same tool will not ask again in this project."',),
     ]
     for (line,) in zh_pairs + en_pairs:
         assert line in strings
+    # 顶部横幅文案已随横幅一起移除
+    for gone in ('"app.approval.bannerTitle"', '"app.approval.bannerHint"', '"app.approval.goReview"'):
+        assert gone not in strings
 
 
 def test_non_blocking_verification_warning_no_longer_asks_model_to_retry():

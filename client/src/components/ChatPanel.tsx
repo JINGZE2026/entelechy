@@ -2,8 +2,9 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { t, tf } from "../i18n/strings";
 import { modelCapabilityKeys } from "../lib/models";
 import { windowTurns } from "../lib/turnWindow";
-import type { BackgroundTask, BackgroundTaskEvent, SessionItem, Turn } from "../types";
+import type { BackgroundTask, BackgroundTaskEvent, Turn } from "../types";
 import { Icon } from "../lib/icons";
+import { projectLabel } from "../lib/projectLabel";
 import { Markdown } from "../lib/markdown";
 import ActivityStream, { ApprovalCard } from "./ActivityStream";
 import { approvalActionLabel, buildActivity, turnNarrative } from "../lib/activity";
@@ -38,6 +39,9 @@ interface Props {
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   inspectorToggleLabel?: string;
+  /** 侧栏是否处于收起态：仅在收起态于聊天头左侧渲染唯一的「展开侧栏」入口。 */
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   model: { provider: string; model: string } | null;
   models: ModelProviderInfo[];
   onSelectModel: (provider: string, model: string) => void;
@@ -77,11 +81,8 @@ interface Props {
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
-  onOpenArtifacts?: () => void;
+  onOpenArtifacts?: (name?: string) => void;
   draftRequest?: { text: string; nonce: number } | null;
-  /** 欢迎区「最近继续」：最近会话（最多展示 2 条）。 */
-  recentSessions?: SessionItem[];
-  onOpenSession?: (id: string) => void;
 }
 
 type Attachment = {
@@ -95,43 +96,6 @@ type Attachment = {
 };
 
 const TEXT_FILE_RE = /\.(txt|md|mdx|json|csv|tsv|js|jsx|ts|tsx|py|rs|go|java|c|cpp|h|css|scss|html|xml|yaml|yml|toml|log|sql)$/i;
-
-const SCENES = ["全部", "调研分析", "写文档", "代码开发", "数据处理"] as const;
-
-const PROMPTS = [
-  {
-    i: "folder",
-    cat: "调研分析",
-    b: "梳理当前项目",
-    s: "扫描结构、依赖与风险，按优先级列出注意点",
-    e: "例如：找出重复代码与失效配置",
-    prompt: "请扫描当前项目，梳理整体结构、关键依赖与潜在风险，按优先级列出需要关注的点。",
-  },
-  {
-    i: "tool",
-    cat: "代码开发",
-    b: "修复这个 Bug",
-    s: "粘贴报错或现象，定位根因并修复验证",
-    e: "例如：crash 日志、接口 500",
-    prompt: "我遇到了一个 bug，请先定位问题根因，给出修复方案并实现，最后运行测试验证修复有效。",
-  },
-  {
-    i: "listChecks",
-    cat: "写文档",
-    b: "整理会议记录",
-    s: "提取关键决定与待办，输出行动清单",
-    e: "例如：本周产品周会纪要",
-    prompt: "请整理我的会议记录，提取关键决定、待办事项与负责人，输出一份清晰的行动清单。",
-  },
-  {
-    i: "chart",
-    cat: "数据处理",
-    b: "分析这份数据",
-    s: "关键指标、趋势与异常，给出可执行结论",
-    e: "例如：销售 CSV、打卡表格",
-    prompt: "请分析我提供的这份数据（文件或表格），说明关键指标、趋势与异常点，给出可执行的结论。",
-  },
-];
 
 type PresetId = "standard" | "research" | "code" | "minimal";
 
@@ -280,7 +244,7 @@ function AssistantView({
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
-  onOpenArtifacts?: () => void;
+  onOpenArtifacts?: (name?: string) => void;
   onRetry?: () => void;
   onOpenSettings?: () => void;
   apiBase?: string;
@@ -289,6 +253,9 @@ function AssistantView({
   const activity = buildActivity(turn, !!turn.streaming);
   const currentRow = activity.current;
   const elapsed = useTurnElapsed(turn);
+  const [elapsedOpen, setElapsedOpen] = useState(false);
+  const toolCalls = turn.steps.filter((s) => s.kind === "action").length;
+  const phases = turn.phaseHistory?.length || 0;
   const live = turn.streaming
     ? (currentRow && currentRow.kind === "tool" ? tf("chat.liveDoing", { action: currentRow.label }) : liveActivityCopy(turn))
     : "";
@@ -299,7 +266,24 @@ function AssistantView({
   const showElapsed = hasTaskActivity(turn) || (Boolean(turn.streaming) && (Boolean(turn.phase) || turn.steps.length > 0));
   return (
     <>
-      {showElapsed && elapsed && <div className="msg__elapsed">{tf("chat.elapsed", { elapsed })}</div>}
+      {showElapsed && elapsed && (
+        <div className="msg__elapsed">
+          <button
+            type="button"
+            className="msg__elapsed-btn"
+            aria-expanded={elapsedOpen}
+            onClick={() => setElapsedOpen((o) => !o)}
+          >
+            <span>{tf("chat.elapsed", { elapsed })}</span>
+            <Icon name={elapsedOpen ? "chevronDown" : "chevronRight"} size={12} />
+          </button>
+          {elapsedOpen && (
+            <span className="msg__elapsed-detail">
+              {tf("chat.elapsedDetail", { tools: toolCalls, phases })}
+            </span>
+          )}
+        </div>
+      )}
       {narrative && <p className="activity__narrative">{narrative}</p>}
       {turn.plan && <PlanCard plan={turn.plan} streaming={!!turn.streaming} />}
       {turn.quality && (
@@ -395,8 +379,8 @@ function AssistantView({
               type="button"
               key={item}
               className="turn-deliverable"
-              onClick={() => onOpenArtifacts?.()}
-              title="在成果工作台打开"
+              onClick={() => onOpenArtifacts?.(item)}
+              title="在标签页打开"
             >
               <span className="turn-deliverable__ic"><Icon name={deliverableIcon(item)} size={16} /></span>
               <span className="turn-deliverable__name">{item}</span>
@@ -439,7 +423,7 @@ const Message = memo(function Message({
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
   onOpenBrowser?: (url: string) => void;
-  onOpenArtifacts?: () => void;
+  onOpenArtifacts?: (name?: string) => void;
   onRetry?: () => void;
   onOpenSettings?: () => void;
   apiBase?: string;
@@ -473,23 +457,15 @@ const Message = memo(function Message({
   );
 });
 
-export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, queuedTasks = [], onCancelQueued, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest, recentSessions = [], onOpenSession }: Props) {
-  const greeting = (() => {
-    const h = new Date().getHours();
-    if (h < 12) return t("chat.greeting.morning");
-    if (h < 18) return t("chat.greeting.afternoon");
-    return t("chat.greeting.evening");
-  })();
+export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, queuedTasks = [], onCancelQueued, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, sidebarCollapsed = false, onToggleSidebar, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest }: Props) {
   const sessionTitleText = (sessionTitle || "").trim() || t("sidebar.newTask");
   const currentProviderInfo = model ? models.find((g) => g.provider === model.provider) : null;
   const modelUnavailable = Boolean(needsSetup) || currentProviderInfo?.has_key === false;
-  const [scene, setScene] = useState<string>("全部");
   const [visibleLimit, setVisibleLimit] = useState(60);
   const { visible: visibleTurns, hidden: hiddenTurns } = useMemo(
     () => windowTurns(turns, visibleLimit),
     [turns, visibleLimit],
   );
-  const [previewPrompt, setPreviewPrompt] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -507,6 +483,8 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
   const [permMenuOpen, setPermMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [headMenuOpen, setHeadMenuOpen] = useState(false);
+  const headMenuRef = useRef<HTMLDivElement>(null);
   const [preset, setPreset] = useState<PresetId>("standard");
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [clarify, setClarify] = useState<ClarifyState | null>(null);
@@ -549,6 +527,23 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [modelMenuOpen, projMenuOpen, permMenuOpen, skillMenuOpen, moreMenuOpen, presetMenuOpen]);
+
+  // 顶栏「…」模式菜单：点击外部或 Esc 关闭。
+  useEffect(() => {
+    if (!headMenuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (headMenuRef.current && !headMenuRef.current.contains(e.target as Node)) setHeadMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setHeadMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [headMenuOpen]);
 
   // Esc closes any open dropdown (and the clarification card) consistently.
   useEffect(() => {
@@ -643,7 +638,7 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
     }
     for (const p of projects) {
       if (!atQuery || p.toLowerCase().includes(atQuery)) {
-        atItems.push({ label: p, value: `@项目:${p}`, hint: "项目", icon: "folderOpen" });
+        atItems.push({ label: projectLabel(p), value: `@项目:${p}`, hint: "项目", icon: "folderOpen" });
       }
     }
     for (const a of attachments) {
@@ -833,9 +828,419 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
     if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files));
   };
 
+  const isHome = turns.length === 0;
+  // 欢迎页把输入框收进 Hero 正下方（对标豆包首页）；任务会话仍停靠在底部。
+  const composerNode = (
+    <div className="composer">
+      {needsSetup && !setupDismissed && (
+        <div className="setup-banner" role="status" aria-label={t("chat.setup.aria")}>
+          <span className="setup-banner__ic" aria-hidden="true"><Icon name="lock" size={15} /></span>
+          <span className="setup-banner__copy">
+            <strong>{t("setup.banner.title")}</strong>
+            <span>{t("setup.banner.desc")}</span>
+          </span>
+          <button type="button" className="btn primary setup-banner__action" onClick={onOpenSettings}>
+            {t("setup.banner.action")}
+          </button>
+          <button type="button" className="setup-banner__dismiss" aria-label={t("setup.banner.dismiss")} title={t("setup.banner.dismiss")} onClick={onDismissSetup}>
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      )}
+      <div className="composer__box">
+        {attachments.length > 0 && (
+          <div className="composer__attachments" aria-label="已添加附件">
+            {attachments.map((file) => (
+              <div className="attachment-chip" key={file.id}>
+                <Icon name="paperclip" size={13} />
+                <span title={file.name}>{file.name}</span>
+                <button type="button" onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== file.id))} title={`移除 ${file.name}`} aria-label={`移除 ${file.name}`}>
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {clarify && (
+          <div className="clarify-card" role="dialog" aria-label="发送前澄清">
+            <div className="clarify-card__head">
+              <span className="clarify-card__ic"><Icon name="sparkles" size={14} /></span>
+              <div>
+                <strong>开始前先确认</strong>
+                <p>{clarify.question}</p>
+              </div>
+              <button type="button" className="clarify-card__close" aria-label="关闭澄清" title="关闭" onClick={() => setClarify(null)}>
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+            <div className="clarify-card__goal">任务：{clarify.original}</div>
+            <div className="clarify-card__options">
+              {clarify.options.map((opt) => (
+                <button type="button" key={opt} className="clarify-option" onClick={() => sendClarified(opt)}>
+                  {opt}
+                </button>
+              ))}
+            </div>
+            <div className="clarify-card__foot">
+              <button type="button" className="chip" onClick={() => sendClarified()}>跳过确认，直接执行</button>
+            </div>
+          </div>
+        )}
+        {slashOpen && (
+          <div className="composer__popover composer__popover--slash" role="listbox" aria-label="指令">
+            <div className="composer__menu-label">指令</div>
+            {slashItems.map((cmd, i) => (
+              <button
+                type="button"
+                key={cmd.id}
+                role="option"
+                aria-selected={i === Math.min(slashIdx, slashItems.length - 1)}
+                className={`composer__menu-item${i === Math.min(slashIdx, slashItems.length - 1) ? " is-selected" : ""}`}
+                onMouseEnter={() => setSlashIdx(i)}
+                onClick={() => applySlash(cmd)}
+              >
+                <code>{cmd.label}</code>
+                <span className="composer__menu-desc">{cmd.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {atOpen && atItems.length > 0 && (
+          <div className="composer__popover composer__popover--at" role="listbox" aria-label="引用">
+            <div className="composer__menu-label">引用文件 / 项目 / 附件</div>
+            {atItems.map((item, i) => (
+              <button
+                type="button"
+                key={`${item.hint}-${item.label}`}
+                role="option"
+                aria-selected={i === Math.min(atIdx, atItems.length - 1)}
+                className={`composer__menu-item${i === Math.min(atIdx, atItems.length - 1) ? " is-selected" : ""}`}
+                onMouseEnter={() => setAtIdx(i)}
+                onClick={() => applyAt(item)}
+              >
+                <Icon name={item.icon} size={13} />
+                <span>{item.label}</span>
+                <span className="composer__menu-desc">{item.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="composer__inner">
+          <input ref={fileInputRef} className="composer__file-input" type="file" multiple onChange={(e) => { if (e.target.files) addFiles(Array.from(e.target.files)); e.currentTarget.value = ""; }} />
+          <div className="composer__row">
+            <textarea
+              ref={taRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKey}
+              onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
+              placeholder={busy ? t("chat.queuePlaceholder") : "发消息或创建任务… / 调用技能 @ 引用资料"}
+              rows={1}
+            />
+          </div>
+          {queuedTasks.length > 0 && (
+            <div className="composer__queued" role="status">
+              <span className="composer__queued-label">{tf("chat.queued", { count: queuedTasks.length })}</span>
+              <div className="composer__queued-list">
+                {queuedTasks.map((q, i) => (
+                  <span className="composer__queued-item" key={`${i}-${q.slice(0, 16)}`}>
+                    <span className="composer__queued-text" title={q}>{q}</span>
+                    <button
+                      type="button"
+                      className="composer__queued-x"
+                      onClick={() => onCancelQueued?.(i)}
+                      title={t("chat.queueCancel")}
+                      aria-label={t("chat.queueCancel")}
+                    >
+                      <Icon name="x" size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="composer__toolbar" aria-label="任务上下文">
+            <button className="composer__attach" type="button" onClick={() => fileInputRef.current?.click()} title="添加文件">
+              <Icon name="plus" size={18} />
+            </button>
+            <span className="composer__toolbar-sep" aria-hidden="true" />
+            {/* 项目选择 */}
+            <div className="composer__chip-wrap">
+              <button
+                className="composer__chip"
+                type="button"
+                onClick={() => { setProjMenuOpen((o) => !o); setPermMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
+                title="选择项目"
+              >
+                <Icon name="folderOpen" size={14} />
+                <span>{turns.length > 0 ? (project ? projectLabel(project) : "项目") : "项目"}</span>
+                <Icon name="chevronRight" size={11} />
+              </button>
+              {projMenuOpen && (
+                <div className="composer__menu">
+                  <div className="composer__menu-label">项目</div>
+                  {projects.length === 0 && <div className="composer__menu-empty">暂无项目</div>}
+                  {projects.map((p) => (
+                    <button type="button"
+                      key={p}
+                      className={`composer__menu-item${p === project ? " is-selected" : ""}`}
+                      onClick={() => { onSelectProject?.(p); setProjMenuOpen(false); }}
+                    >
+                      <Icon name="folderOpen" size={13} />
+                      <span>{projectLabel(p)}</span>
+                      {p === project && <Icon name="check" size={13} />}
+                    </button>
+                  ))}
+                  <div className="composer__menu-sep" />
+                  <button type="button" className="composer__menu-item" onClick={() => { setProjMenuOpen(false); onChooseFolder?.(); }}>
+                    <Icon name="plus" size={13} />
+                    <span>选择本地文件夹…</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 权限模式 */}
+            <div className="composer__chip-wrap">
+              <button
+                className={`composer__chip${permissionMode === "full_auto" ? " is-warn" : ""}`}
+                type="button"
+                onClick={() => { setPermMenuOpen((o) => !o); setProjMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
+                title={t("status.perm.mode")}
+              >
+                <Icon name={permissionMode === "full_auto" ? "shieldAlert" : "shield"} size={14} />
+                <span>
+                  {permissionMode === "full_auto" ? t("perm.mode.fullAuto") : permissionMode === "auto_edit" ? t("perm.mode.autoEdit") : permissionMode === "plan" ? t("perm.mode.plan") : t("perm.mode.suggest")}
+                </span>
+                <Icon name="chevronRight" size={11} />
+              </button>
+              {permMenuOpen && (
+                <div className="composer__menu">
+                  <div className="composer__menu-label">{t("status.perm.mode")}</div>
+                  <button type="button"
+                    className={`composer__menu-item${permissionMode === "suggest" ? " is-selected" : ""}`}
+                    onClick={() => { onPermissionModeChange?.("suggest"); setPermMenuOpen(false); }}
+                  >
+                    <Icon name="shieldAlert" size={13} />
+                    <span>{t("perm.mode.suggest")}</span>
+                    <span className="composer__menu-desc">{t("perm.mode.suggestDesc")}</span>
+                  </button>
+                  <button type="button"
+                    className={`composer__menu-item${permissionMode === "auto_edit" ? " is-selected" : ""}`}
+                    onClick={() => { onPermissionModeChange?.("auto_edit"); setPermMenuOpen(false); }}
+                  >
+                    <Icon name="shieldCheck" size={13} />
+                    <span>{t("perm.mode.autoEdit")}</span>
+                    <span className="composer__menu-desc">{t("perm.mode.autoEditDesc")}</span>
+                  </button>
+                  <button type="button"
+                    className={`composer__menu-item composer__menu-item--danger${permissionMode === "full_auto" ? " is-selected" : ""}`}
+                    onClick={() => { onPermissionModeChange?.("full_auto"); setPermMenuOpen(false); }}
+                  >
+                    <Icon name="shieldFull" size={13} />
+                    <span>{t("perm.mode.fullAuto")}</span>
+                    <span className="composer__menu-desc">{t("perm.mode.fullAutoDesc")}</span>
+                  </button>
+                  <button type="button"
+                    className={`composer__menu-item${permissionMode === "plan" ? " is-selected" : ""}`}
+                    onClick={() => { onPermissionModeChange?.("plan"); setPermMenuOpen(false); }}
+                  >
+                    <Icon name="plan" size={13} />
+                    <span>{t("perm.mode.plan")}</span>
+                    <span className="composer__menu-desc">{t("perm.mode.planDesc")}</span>
+                  </button>
+                  {(sandbox && typeof sandbox.available === "boolean" || workspaceTrust) && (
+                    <div className="composer__menu-note">
+                      {sandbox && typeof sandbox.available === "boolean" && (
+                        <span>
+                          {t("perm.sandbox.label")}：
+                          {sandbox.available && !sandbox.degraded
+                            ? tf("perm.sandbox.available", { backend: sandbox.backend || "seatbelt" })
+                            : sandbox.degraded
+                              ? tf("perm.sandbox.degraded", { reason: sandbox.reason || "—" })
+                              : tf("perm.sandbox.unavailable", { reason: sandbox.reason || "—" })}
+                        </span>
+                      )}
+                      {workspaceTrust && (
+                        <span>
+                          {t("perm.workspace.label")}：{workspaceTrust.trusted ? t("perm.workspace.trusted") : t("perm.workspace.untrusted")}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 更多 */}
+            <div className="composer__chip-wrap">
+              <button
+                className="composer__chip"
+                type="button"
+                onClick={() => { setMoreMenuOpen((o) => !o); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); }}
+                title="更多选项"
+              >
+                <Icon name="more" size={16} />
+              </button>
+              {moreMenuOpen && (
+                <div className="composer__menu">
+                  <div className="composer__menu-label">更多</div>
+                  <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); openClarify(); }}>
+                    <Icon name="sparkles" size={13} />
+                    <span>先澄清</span>
+                    <span className="composer__menu-desc">发送前先确认推进方式</span>
+                  </button>
+                  <div className="composer__menu-sep" />
+                  <div className="composer__menu-label">模式预设</div>
+                  {PRESETS.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={`composer__menu-item${preset === item.id ? " is-selected" : ""}`}
+                      onClick={() => { applyPreset(item.id); setMoreMenuOpen(false); }}
+                    >
+                      <Icon name={item.id === "code" ? "code" : item.id === "research" ? "search" : item.id === "minimal" ? "message" : "zap"} size={13} />
+                      <span>{item.label}</span>
+                      <span className="composer__menu-desc">{item.desc}</span>
+                    </button>
+                  ))}
+                  <div className="composer__menu-sep" />
+                  <div className="composer__menu-label">技能 &amp; 连接器</div>
+                  {skills.slice(0, 5).map((sk) => (
+                    <button
+                      type="button"
+                      key={sk.name}
+                      className="composer__menu-item"
+                      onClick={() => { onUseSkill?.(sk.name); setMoreMenuOpen(false); }}
+                    >
+                      <Icon name="sparkles" size={13} />
+                      <span>{sk.name}</span>
+                      <span className="composer__menu-desc">{sk.use_count} 次使用</span>
+                    </button>
+                  ))}
+                  {skills.length === 0 && <div className="composer__menu-empty">暂无已安装技能</div>}
+                  <div className="composer__menu-sep" />
+                  <button type="button"
+                    className={`composer__menu-item${mode === "task" ? " is-selected" : ""}`}
+                    onClick={() => { onModeChange(mode === "task" ? "chat" : "task"); setMoreMenuOpen(false); }}
+                  >
+                    <Icon name="briefcase" size={13} />
+                    <span>{mode === "task" ? "任务模式" : "聊天模式"}</span>
+                    <span className="composer__menu-desc">{mode === "task" ? "可调用工具" : "不调用工具"}</span>
+                  </button>
+                  <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); onOpenSkills?.(); }}>
+                    <Icon name="grid" size={13} />
+                    <span>{t("cap.title")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <span className="composer__toolbar-spacer" />
+
+            <button type="button"
+              className={`composer__mic${recording ? " recording" : ""}${analysing ? " analysing" : ""}`}
+              onClick={toggleMic}
+              disabled={busy || analysing}
+              title={recording ? "停止录音" : analysing ? "识别中…" : "语音输入"}
+            >
+              <Icon name={recording ? "micOff" : "mic"} size={18} />
+              {recording && <span className="composer__mic-dot" />}
+            </button>
+
+            {/* 模型选择 */}
+            <div className="composer__chip-wrap">
+              <button type="button" className={`composer__chip composer__chip--model${modelUnavailable ? " is-warn" : ""}`} onClick={() => { setModelMenuOpen((open) => !open); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setMoreMenuOpen(false); }} title={modelUnavailable ? t("model.menu.configureFirst") : t("topbar.model.switch")}>
+                <span className={`composer__model-dot${modelUnavailable ? " is-warn" : ""}`} />
+                <span>{model ? (modelUnavailable ? `${model.model} · ${t("model.status.unconfigured")}` : model.model) : t("setup.model.unconfigured")}</span>
+                <Icon name="chevronRight" size={11} />
+              </button>
+              {modelMenuOpen && (
+                <div className="composer__menu composer__menu--right">
+                  {modelUnavailable && (
+                    <div className="composer__menu-note composer__menu-note--warn">
+                      <span>{t("model.menu.configureFirst")}</span>
+                      <button type="button" className="chip chip--primary" onClick={() => { setModelMenuOpen(false); onOpenSettings?.(); }}>{t("model.action.configure")}</button>
+                    </div>
+                  )}
+                  {models.length === 0 && <div className="composer__menu-empty">{t("topbar.model.noBackend")}</div>}
+                  {models.map((group) => {
+                    const configured = group.has_key !== false;
+                    return (
+                      <div key={group.provider}>
+                        <div className="composer__menu-group">
+                          <span>{group.label}</span>
+                          <span className={`model-provider-state${configured ? " is-on" : " is-off"}`}>
+                            {configured ? t("model.menu.providerConfigured") : t("model.menu.providerUnconfigured")}
+                          </span>
+                        </div>
+                        {group.models.map((m) => {
+                          const active = model?.provider === group.provider && model.model === m;
+                          return (
+                            <button
+                              type="button"
+                              key={m}
+                              className={`composer__menu-item${active ? " is-selected" : ""}${configured ? "" : " is-unavailable"}`}
+                              onClick={() => {
+                                if (!configured) {
+                                  setModelMenuOpen(false);
+                                  onOpenSettings?.();
+                                  return;
+                                }
+                                onSelectModel(group.provider, m);
+                                setModelMenuOpen(false);
+                              }}
+                            >
+                              <span>{m}</span>
+                              <span className="model-caps">
+                                {modelCapabilityKeys(m).map((k) => <span className="model-cap" key={k}>{t(k)}</span>)}
+                              </span>
+                              {!configured
+                                ? <span className="model-configure">{t("model.action.configure")}</span>
+                                : active && <Icon name="check" size={13} />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            {busy ? (
+              <>
+                {text.trim() && (
+                  <button type="button" className="composer__send composer__queue" onClick={submit} title={t("chat.queueTitle")} aria-label={t("chat.queueTitle")}>
+                    <Icon name="send" size={16} />
+                  </button>
+                )}
+                {canPauseRun && onPauseRun && (
+                  <button className="composer__stop composer__pause" type="button" onClick={onPauseRun} title="暂停任务（安全提交点生效）">
+                    <Icon name="pause" size={14} />
+                  </button>
+                )}
+                <button type="button" className="composer__stop" onClick={onStop} title={t("chat.stopTitle")}>
+                  <Icon name="stop" size={15} />
+                </button>
+              </>
+            ) : runPaused && onResumeRun ? (
+              <button className="composer__send composer__resume" type="button" onClick={onResumeRun} title="恢复任务（沿用同一 Run）">
+                <Icon name="play" size={16} />
+              </button>
+            ) : (
+              <button type="button" className="composer__send" onClick={submit} disabled={!text.trim() && attachments.length === 0} title="发送 (Enter)">
+                <Icon name="send" size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <section
-      className={`chat${dragActive ? " is-dragging" : ""}`}
+      className={`chat${isHome ? " chat--home" : ""}${dragActive ? " is-dragging" : ""}`}
       onDragEnter={(e) => { e.preventDefault(); setDragActive(true); }}
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragActive(false); }}
@@ -848,45 +1253,76 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
           <span>文本、代码和常见文档会作为任务上下文附加</span>
         </div>
       )}
-      {/* Single, calm thread header: project breadcrumb + session title on the
-          left, reading mode and workbench toggle on the right. */}
+      {/* 展开态顶栏不放收起/新任务按钮（侧栏品牌行已有收起开关、新任务在侧栏主行）。
+          收起态侧栏不可见，顶栏左侧独占一个「展开侧栏」入口；中间是会话标题 + AI 提示，
+          右侧是「…」模式菜单 + 打开新标签页。 */}
       <div className="chat__head">
-        <span className="chat__workspace-icon"><Icon name="folder" size={15} /></span>
-        <div className="chat__head-text" title={`${project || "default"} / ${sessionTitleText}`}>
-          <div className="chat__crumb">
-            <span className="chat__workspace-name">{project || "default"}</span>
-            <span className="chat__workspace-divider">/</span>
-            <span className="chat__title">{sessionTitleText}</span>
+        {sidebarCollapsed && onToggleSidebar && (
+          <div className="chat__head-left">
+            <button
+              type="button"
+              className="chat__head-btn chat__head-toggle"
+              onClick={onToggleSidebar}
+              title={t("rail.expand")}
+              aria-label={t("rail.expand")}
+            >
+              <Icon name="panelLeft" size={17} />
+            </button>
           </div>
-          <div className="chat__sub">
-            {mode === "chat"
-              ? t("chat.subtitle.chat")
-              : (() => {
-                  const lastUser = [...turns].reverse().find((turn) => turn.role === "user");
-                  const goal = (lastUser?.content || "").replace(/\s+/g, " ").trim();
-                  return goal ? tf("chat.goalPrefix", { goal: goal.length > 56 ? `${goal.slice(0, 55)}…` : goal }) : t("chat.subtitle.task");
-                })()}
+        )}
+        <div className="chat__head-center" title={`${projectLabel(project)} / ${sessionTitleText}`}>
+          <div className="chat__title">{sessionTitleText}</div>
+          <div className="chat__sub">{t("chat.aiDisclaimer")}</div>
+        </div>
+        <div className="chat__head-right">
+          <div className="chat__head-mode" ref={headMenuRef}>
+            <button
+              type="button"
+              className="chat__head-btn"
+              onClick={() => setHeadMenuOpen((open) => !open)}
+              title={t("chat.mode.menu")}
+              aria-label={t("chat.mode.menu")}
+              aria-haspopup="menu"
+              aria-expanded={headMenuOpen}
+            >
+              <Icon name="more" size={16} />
+            </button>
+            {headMenuOpen && (
+              <div className="chat__head-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mode === "task"}
+                  className={mode === "task" ? "is-selected" : ""}
+                  onClick={() => { onModeChange("task"); setHeadMenuOpen(false); }}
+                >
+                  {t("chat.mode.task")}
+                  {mode === "task" && <Icon name="check" size={13} />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mode === "chat"}
+                  className={mode === "chat" ? "is-selected" : ""}
+                  onClick={() => { onModeChange("chat"); setHeadMenuOpen(false); }}
+                >
+                  {t("chat.mode.chat")}
+                  {mode === "chat" && <Icon name="check" size={13} />}
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-        <div className="topbar__spacer" />
-        <div className="seg">
-          <button type="button" className={mode === "task" ? "active" : ""} onClick={() => onModeChange("task")}>
-            {t("chat.mode.task")}
+          <button
+            type="button"
+            className={`chat__panel-toggle${inspectorOpen ? " is-on" : ""}`}
+            onClick={onToggleInspector}
+            title={inspectorToggleLabel || "打开新标签页"}
+            aria-label={inspectorToggleLabel || "打开新标签页"}
+            aria-pressed={inspectorOpen}
+          >
+            <Icon name="panelRight" size={17} />
           </button>
-          <button type="button" className={mode === "chat" ? "active" : ""} onClick={() => onModeChange("chat")}>
-            {t("chat.mode.chat")}
-          </button>
         </div>
-        <button
-          type="button"
-          className={`chat__panel-toggle${inspectorOpen ? " is-on" : ""}`}
-          onClick={onToggleInspector}
-          title={inspectorToggleLabel || (inspectorOpen ? "收起工作台" : "打开成果工作台")}
-          aria-label={inspectorToggleLabel || (inspectorOpen ? "收起工作台" : "打开成果工作台")}
-          aria-pressed={inspectorOpen}
-        >
-          <Icon name="panelRight" size={16} />
-        </button>
       </div>
 
       <div className="messages" ref={scrollRef} onScroll={onScroll}>
@@ -896,75 +1332,10 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
               <div className="hero__brand-lockup">
                 <img src="/logo-mark-transparent.png" alt="Entelechy" className="logo-img hero__brand-mark" />
               </div>
-              <div className="hero__greeting">{greeting}</div>
-              {/* 纸面工坊标题；旧文案「今天想推进哪件事？」保留在 CHANGELOG / 历史版本中。 */}
-              <h1 className="hero__title">
-                今天想把哪件事做完？
-              </h1>
-              <p className="hero__sub">
-                说清目标，或直接拖入文件。我会拆解步骤、调用工具，把可验收的成果交到你手上。
-              </p>
-              <div className="scene-caps" role="tablist" aria-label="场景模板">
-                {SCENES.map((name) => (
-                  <button
-                    type="button"
-                    key={name}
-                    role="tab"
-                    aria-selected={scene === name}
-                    className={`scene-cap${scene === name ? " is-active" : ""}`}
-                    onClick={() => setScene(name)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-              <div className="prompts">
-                {PROMPTS.filter((p) => scene === "全部" || p.cat === scene).map((p) => (
-                  <button
-                    type="button"
-                    key={p.b}
-                    className="prompt"
-                    title={p.s}
-                    aria-label={`${p.b}：${p.s}`}
-                    onClick={() => { setPreviewPrompt(null); onSend(p.prompt); }}
-                    onMouseEnter={() => setPreviewPrompt(p.prompt)}
-                    onMouseLeave={() => setPreviewPrompt((cur) => (cur === p.prompt ? null : cur))}
-                    onFocus={() => setPreviewPrompt(p.prompt)}
-                    onBlur={() => setPreviewPrompt((cur) => (cur === p.prompt ? null : cur))}
-                  >
-                    <span className="prompt__ic">
-                      <Icon name={p.i} size={18} />
-                    </span>
-                    <span className="prompt__go" aria-hidden="true">
-                      <Icon name="arrowRight" size={14} />
-                    </span>
-                    <span className="prompt__tx">
-                      <b>{p.b}</b>
-                      <span className="prompt__desc">{p.s}</span>
-                      <span className="prompt__ex">{p.e}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-              {recentSessions.length > 0 && (
-                <div className="hero-recent">
-                  <div className="hero-recent__label">最近继续</div>
-                  {recentSessions.slice(0, 2).map((s) => (
-                    <button
-                      type="button"
-                      key={s.id}
-                      className="hero-recent__row"
-                      onClick={() => onOpenSession?.(s.id)}
-                    >
-                      <span className="hero-recent__main">
-                        <b>{s.title || "未命名任务"}</b>
-                        <em>{s.message_count ? `${s.message_count} 条消息 · ${fmtTime(s.updated_at)}` : fmtTime(s.updated_at)}</em>
-                      </span>
-                      <span className="hero-recent__go" aria-hidden="true"><Icon name="arrowRight" size={14} /></span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* 欢迎页标题按 1.15.0 预览：极简 Hero + 紧贴输入框 */}
+              <h1 className="hero__title">今天想完成什么？</h1>
+              <p className="hero__sub">说明目标，我会拆解步骤、调用工具，把可验收的成果交到你手上。</p>
+              <div className="hero__composer">{composerNode}</div>
             </div>
           ) : (
             <>
@@ -998,423 +1369,14 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
           )}
         </div>
         {showJump && (
-          <button type="button" className="scrollbtn" onClick={scrollToBottom}>
-            <Icon name="arrowDown" size={14} /> 回到最新
+          <button type="button" className="scrollbtn" onClick={scrollToBottom} title="回到最新" aria-label="回到最新">
+            <Icon name="arrowDown" size={17} />
           </button>
         )}
       </div>
 
-      <div className="composer">
-        {needsSetup && !setupDismissed && (
-          <div className="setup-banner" role="status" aria-label={t("chat.setup.aria")}>
-            <span className="setup-banner__ic" aria-hidden="true"><Icon name="lock" size={15} /></span>
-            <span className="setup-banner__copy">
-              <strong>{t("setup.banner.title")}</strong>
-              <span>{t("setup.banner.desc")}</span>
-            </span>
-            <button type="button" className="btn primary setup-banner__action" onClick={onOpenSettings}>
-              {t("setup.banner.action")}
-            </button>
-            <button type="button" className="setup-banner__dismiss" aria-label={t("setup.banner.dismiss")} title={t("setup.banner.dismiss")} onClick={onDismissSetup}>
-              <Icon name="x" size={13} />
-            </button>
-          </div>
-        )}
-        <div className="composer__box">
-          {attachments.length > 0 && (
-            <div className="composer__attachments" aria-label="已添加附件">
-              {attachments.map((file) => (
-                <div className="attachment-chip" key={file.id}>
-                  <Icon name="paperclip" size={13} />
-                  <span title={file.name}>{file.name}</span>
-                  <button type="button" onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== file.id))} title={`移除 ${file.name}`} aria-label={`移除 ${file.name}`}>
-                    <Icon name="x" size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {clarify && (
-            <div className="clarify-card" role="dialog" aria-label="发送前澄清">
-              <div className="clarify-card__head">
-                <span className="clarify-card__ic"><Icon name="sparkles" size={14} /></span>
-                <div>
-                  <strong>开始前先确认</strong>
-                  <p>{clarify.question}</p>
-                </div>
-                <button type="button" className="clarify-card__close" aria-label="关闭澄清" title="关闭" onClick={() => setClarify(null)}>
-                  <Icon name="x" size={13} />
-                </button>
-              </div>
-              <div className="clarify-card__goal">任务：{clarify.original}</div>
-              <div className="clarify-card__options">
-                {clarify.options.map((opt) => (
-                  <button type="button" key={opt} className="clarify-option" onClick={() => sendClarified(opt)}>
-                    {opt}
-                  </button>
-                ))}
-              </div>
-              <div className="clarify-card__foot">
-                <button type="button" className="chip" onClick={() => sendClarified()}>跳过确认，直接执行</button>
-              </div>
-            </div>
-          )}
-          {slashOpen && (
-            <div className="composer__popover composer__popover--slash" role="listbox" aria-label="指令">
-              <div className="composer__menu-label">指令</div>
-              {slashItems.map((cmd, i) => (
-                <button
-                  type="button"
-                  key={cmd.id}
-                  role="option"
-                  aria-selected={i === Math.min(slashIdx, slashItems.length - 1)}
-                  className={`composer__menu-item${i === Math.min(slashIdx, slashItems.length - 1) ? " is-selected" : ""}`}
-                  onMouseEnter={() => setSlashIdx(i)}
-                  onClick={() => applySlash(cmd)}
-                >
-                  <code>{cmd.label}</code>
-                  <span className="composer__menu-desc">{cmd.desc}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {atOpen && atItems.length > 0 && (
-            <div className="composer__popover composer__popover--at" role="listbox" aria-label="引用">
-              <div className="composer__menu-label">引用文件 / 项目 / 附件</div>
-              {atItems.map((item, i) => (
-                <button
-                  type="button"
-                  key={`${item.hint}-${item.label}`}
-                  role="option"
-                  aria-selected={i === Math.min(atIdx, atItems.length - 1)}
-                  className={`composer__menu-item${i === Math.min(atIdx, atItems.length - 1) ? " is-selected" : ""}`}
-                  onMouseEnter={() => setAtIdx(i)}
-                  onClick={() => applyAt(item)}
-                >
-                  <Icon name={item.icon} size={13} />
-                  <span>{item.label}</span>
-                  <span className="composer__menu-desc">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="composer__inner">
-            <input ref={fileInputRef} className="composer__file-input" type="file" multiple onChange={(e) => { if (e.target.files) addFiles(Array.from(e.target.files)); e.currentTarget.value = ""; }} />
-            <div className="composer__row">
-              <button className="composer__attach" type="button" onClick={() => fileInputRef.current?.click()} title="添加文件">
-                <Icon name="plus" size={18} />
-              </button>
-              <textarea
-                ref={taRef}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={onKey}
-                onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
-                placeholder={busy ? t("chat.queuePlaceholder") : previewPrompt ? `示例指令：${previewPrompt}` : "发消息或创建任务... / 使用技能 @ 添加资料"}
-                rows={1}
-              />
-              <button type="button"
-                className={`composer__mic${recording ? " recording" : ""}${analysing ? " analysing" : ""}`}
-                onClick={toggleMic}
-                disabled={busy || analysing}
-                title={recording ? "停止录音" : analysing ? "识别中…" : "语音输入"}
-              >
-                <Icon name={recording ? "micOff" : "mic"} size={18} />
-                {recording && <span className="composer__mic-dot" />}
-              </button>
-              {busy ? (
-                <>
-                  {text.trim() && (
-                    <button type="button" className="composer__send composer__queue" onClick={submit} title={t("chat.queueTitle")} aria-label={t("chat.queueTitle")}>
-                      <Icon name="send" size={16} />
-                    </button>
-                  )}
-                  {canPauseRun && onPauseRun && (
-                    <button className="composer__stop composer__pause" type="button" onClick={onPauseRun} title="暂停任务（安全提交点生效）">
-                      <Icon name="pause" size={14} />
-                    </button>
-                  )}
-                  <button type="button" className="composer__stop" onClick={onStop} title={t("chat.stopTitle")}>
-                    <Icon name="stop" size={15} />
-                  </button>
-                </>
-              ) : runPaused && onResumeRun ? (
-                <button className="composer__send composer__resume" type="button" onClick={onResumeRun} title="恢复任务（沿用同一 Run）">
-                  <Icon name="play" size={16} />
-                </button>
-              ) : (
-                <button type="button" className="composer__send" onClick={submit} disabled={!text.trim() && attachments.length === 0} title="发送 (Enter)">
-                  <Icon name="send" size={18} />
-                </button>
-              )}
-            </div>
-            {queuedTasks.length > 0 && (
-              <div className="composer__queued" role="status">
-                <span className="composer__queued-label">{tf("chat.queued", { count: queuedTasks.length })}</span>
-                <div className="composer__queued-list">
-                  {queuedTasks.map((q, i) => (
-                    <span className="composer__queued-item" key={`${i}-${q.slice(0, 16)}`}>
-                      <span className="composer__queued-text" title={q}>{q}</span>
-                      <button
-                        type="button"
-                        className="composer__queued-x"
-                        onClick={() => onCancelQueued?.(i)}
-                        title={t("chat.queueCancel")}
-                        aria-label={t("chat.queueCancel")}
-                      >
-                        <Icon name="x" size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="composer__toolbar" aria-label="任务上下文">
-              {/* 项目选择 */}
-              <div className="composer__chip-wrap">
-                <button
-                  className="composer__chip"
-                  type="button"
-                  onClick={() => { setProjMenuOpen((o) => !o); setPermMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
-                  title="选择项目"
-                >
-                  <Icon name="folderOpen" size={14} />
-                  <span>{turns.length > 0 ? (project || "项目") : "项目"}</span>
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                {projMenuOpen && (
-                  <div className="composer__menu">
-                    <div className="composer__menu-label">项目</div>
-                    {projects.length === 0 && <div className="composer__menu-empty">暂无项目</div>}
-                    {projects.map((p) => (
-                      <button type="button"
-                        key={p}
-                        className={`composer__menu-item${p === project ? " is-selected" : ""}`}
-                        onClick={() => { onSelectProject?.(p); setProjMenuOpen(false); }}
-                      >
-                        <Icon name="folderOpen" size={13} />
-                        <span>{p}</span>
-                        {p === project && <Icon name="check" size={13} />}
-                      </button>
-                    ))}
-                    <div className="composer__menu-sep" />
-                    <button type="button" className="composer__menu-item" onClick={() => { setProjMenuOpen(false); onChooseFolder?.(); }}>
-                      <Icon name="plus" size={13} />
-                      <span>选择本地文件夹…</span>
-                    </button>
-                  </div>
-                )}
-              </div>
 
-              {/* 权限模式 */}
-              <div className="composer__chip-wrap">
-                <button
-                  className={`composer__chip${permissionMode === "full_auto" ? " is-warn" : ""}`}
-                  type="button"
-                  onClick={() => { setPermMenuOpen((o) => !o); setProjMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); setMoreMenuOpen(false); }}
-                  title={t("status.perm.mode")}
-                >
-                  <Icon name={permissionMode === "full_auto" ? "shieldAlert" : "shield"} size={14} />
-                  <span>
-                    {permissionMode === "full_auto" ? t("perm.mode.fullAuto") : permissionMode === "auto_edit" ? t("perm.mode.autoEdit") : permissionMode === "plan" ? t("perm.mode.plan") : t("perm.mode.suggest")}
-                  </span>
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                {permMenuOpen && (
-                  <div className="composer__menu">
-                    <div className="composer__menu-label">{t("status.perm.mode")}</div>
-                    <button type="button"
-                      className={`composer__menu-item${permissionMode === "suggest" ? " is-selected" : ""}`}
-                      onClick={() => { onPermissionModeChange?.("suggest"); setPermMenuOpen(false); }}
-                    >
-                      <Icon name="shieldAlert" size={13} />
-                      <span>{t("perm.mode.suggest")}</span>
-                      <span className="composer__menu-desc">{t("perm.mode.suggestDesc")}</span>
-                    </button>
-                    <button type="button"
-                      className={`composer__menu-item${permissionMode === "auto_edit" ? " is-selected" : ""}`}
-                      onClick={() => { onPermissionModeChange?.("auto_edit"); setPermMenuOpen(false); }}
-                    >
-                      <Icon name="shieldCheck" size={13} />
-                      <span>{t("perm.mode.autoEdit")}</span>
-                      <span className="composer__menu-desc">{t("perm.mode.autoEditDesc")}</span>
-                    </button>
-                    <button type="button"
-                      className={`composer__menu-item composer__menu-item--danger${permissionMode === "full_auto" ? " is-selected" : ""}`}
-                      onClick={() => { onPermissionModeChange?.("full_auto"); setPermMenuOpen(false); }}
-                    >
-                      <Icon name="shieldFull" size={13} />
-                      <span>{t("perm.mode.fullAuto")}</span>
-                      <span className="composer__menu-desc">{t("perm.mode.fullAutoDesc")}</span>
-                    </button>
-                    <button type="button"
-                      className={`composer__menu-item${permissionMode === "plan" ? " is-selected" : ""}`}
-                      onClick={() => { onPermissionModeChange?.("plan"); setPermMenuOpen(false); }}
-                    >
-                      <Icon name="plan" size={13} />
-                      <span>{t("perm.mode.plan")}</span>
-                      <span className="composer__menu-desc">{t("perm.mode.planDesc")}</span>
-                    </button>
-                    {(sandbox && typeof sandbox.available === "boolean" || workspaceTrust) && (
-                      <div className="composer__menu-note">
-                        {sandbox && typeof sandbox.available === "boolean" && (
-                          <span>
-                            {t("perm.sandbox.label")}：
-                            {sandbox.available && !sandbox.degraded
-                              ? tf("perm.sandbox.available", { backend: sandbox.backend || "seatbelt" })
-                              : sandbox.degraded
-                                ? tf("perm.sandbox.degraded", { reason: sandbox.reason || "—" })
-                                : tf("perm.sandbox.unavailable", { reason: sandbox.reason || "—" })}
-                          </span>
-                        )}
-                        {workspaceTrust && (
-                          <span>
-                            {t("perm.workspace.label")}：{workspaceTrust.trusted ? t("perm.workspace.trusted") : t("perm.workspace.untrusted")}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 更多 */}
-              <div className="composer__chip-wrap">
-                <button
-                  className="composer__chip"
-                  type="button"
-                  onClick={() => { setMoreMenuOpen((o) => !o); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setModelMenuOpen(false); }}
-                  title="更多选项"
-                >
-                  <Icon name="more" size={16} />
-                </button>
-                {moreMenuOpen && (
-                  <div className="composer__menu">
-                    <div className="composer__menu-label">更多</div>
-                    <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); openClarify(); }}>
-                      <Icon name="sparkles" size={13} />
-                      <span>先澄清</span>
-                      <span className="composer__menu-desc">发送前先确认推进方式</span>
-                    </button>
-                    <div className="composer__menu-sep" />
-                    <div className="composer__menu-label">模式预设</div>
-                    {PRESETS.map((item) => (
-                      <button
-                        type="button"
-                        key={item.id}
-                        className={`composer__menu-item${preset === item.id ? " is-selected" : ""}`}
-                        onClick={() => { applyPreset(item.id); setMoreMenuOpen(false); }}
-                      >
-                        <Icon name={item.id === "code" ? "code" : item.id === "research" ? "search" : item.id === "minimal" ? "message" : "zap"} size={13} />
-                        <span>{item.label}</span>
-                        <span className="composer__menu-desc">{item.desc}</span>
-                      </button>
-                    ))}
-                    <div className="composer__menu-sep" />
-                    <div className="composer__menu-label">技能 &amp; 连接器</div>
-                    {skills.slice(0, 5).map((sk) => (
-                      <button
-                        type="button"
-                        key={sk.name}
-                        className="composer__menu-item"
-                        onClick={() => { onUseSkill?.(sk.name); setMoreMenuOpen(false); }}
-                      >
-                        <Icon name="sparkles" size={13} />
-                        <span>{sk.name}</span>
-                        <span className="composer__menu-desc">{sk.use_count} 次使用</span>
-                      </button>
-                    ))}
-                    {skills.length === 0 && <div className="composer__menu-empty">暂无已安装技能</div>}
-                    <div className="composer__menu-sep" />
-                    <button type="button"
-                      className={`composer__menu-item${mode === "task" ? " is-selected" : ""}`}
-                      onClick={() => { onModeChange(mode === "task" ? "chat" : "task"); setMoreMenuOpen(false); }}
-                    >
-                      <Icon name="briefcase" size={13} />
-                      <span>{mode === "task" ? "任务模式" : "聊天模式"}</span>
-                      <span className="composer__menu-desc">{mode === "task" ? "可调用工具" : "不调用工具"}</span>
-                    </button>
-                    <button type="button" className="composer__menu-item" onClick={() => { setMoreMenuOpen(false); onOpenSkills?.(); }}>
-                      <Icon name="grid" size={13} />
-                      <span>{t("cap.title")}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <span className="composer__toolbar-spacer" />
-
-              {/* 模型选择 */}
-              <div className="composer__chip-wrap">
-                <button type="button" className={`composer__chip composer__chip--model${modelUnavailable ? " is-warn" : ""}`} onClick={() => { setModelMenuOpen((open) => !open); setProjMenuOpen(false); setPermMenuOpen(false); setSkillMenuOpen(false); setMoreMenuOpen(false); }} title={modelUnavailable ? t("model.menu.configureFirst") : t("topbar.model.switch")}>
-                  <span className={`composer__model-dot${modelUnavailable ? " is-warn" : ""}`} />
-                  <span>{model ? (modelUnavailable ? `${model.model} · ${t("model.status.unconfigured")}` : model.model) : t("setup.model.unconfigured")}</span>
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                {modelMenuOpen && (
-                  <div className="composer__menu composer__menu--right">
-                    {modelUnavailable && (
-                      <div className="composer__menu-note composer__menu-note--warn">
-                        <span>{t("model.menu.configureFirst")}</span>
-                        <button type="button" className="chip chip--primary" onClick={() => { setModelMenuOpen(false); onOpenSettings?.(); }}>{t("model.action.configure")}</button>
-                      </div>
-                    )}
-                    {models.length === 0 && <div className="composer__menu-empty">{t("topbar.model.noBackend")}</div>}
-                    {models.map((group) => {
-                      const configured = group.has_key !== false;
-                      return (
-                        <div key={group.provider}>
-                          <div className="composer__menu-group">
-                            <span>{group.label}</span>
-                            <span className={`model-provider-state${configured ? " is-on" : " is-off"}`}>
-                              {configured ? t("model.menu.providerConfigured") : t("model.menu.providerUnconfigured")}
-                            </span>
-                          </div>
-                          {group.models.map((m) => {
-                            const active = model?.provider === group.provider && model.model === m;
-                            return (
-                              <button
-                                type="button"
-                                key={m}
-                                className={`composer__menu-item${active ? " is-selected" : ""}${configured ? "" : " is-unavailable"}`}
-                                onClick={() => {
-                                  if (!configured) {
-                                    setModelMenuOpen(false);
-                                    onOpenSettings?.();
-                                    return;
-                                  }
-                                  onSelectModel(group.provider, m);
-                                  setModelMenuOpen(false);
-                                }}
-                              >
-                                <span>{m}</span>
-                                <span className="model-caps">
-                                  {modelCapabilityKeys(m).map((k) => <span className="model-cap" key={k}>{t(k)}</span>)}
-                                </span>
-                                {!configured
-                                  ? <span className="model-configure">{t("model.action.configure")}</span>
-                                  : active && <Icon name="check" size={13} />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="composer__meta">
-            <span className="composer__mode"><Icon name={mode === "task" ? "zap" : "message"} size={11} /> {mode === "task" ? "任务模式 · 可调用工具" : "聊天模式 · 不调用工具"}</span>
-            <span className="composer__hint">
-            <span><span className="kbd">Enter</span> 发送</span>
-            <span><span className="kbd">⇧ Enter</span> 换行</span>
-            <span><span className="kbd">⌘K</span> 命令面板</span>
-            </span>
-          </div>
-        </div>
-      </div>
+      {!isHome && composerNode}
     </section>
   );
 }

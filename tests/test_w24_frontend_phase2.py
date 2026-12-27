@@ -77,7 +77,7 @@ class TestBrowserAndMonitorSync:
         app = _read(SRC / "App.tsx")
         hook = _read(SRC / "hooks" / "useWorkbench.ts")
         assert "const openBrowserInWorkbench = useCallback" in hook
-        assert "setWorkbenchTab(\"browser\")" in hook
+        assert "setBrowserRequest({ url, nonce: Date.now() })" in hook
         assert "onOpenBrowser={openBrowserInWorkbench}" in app
         browser = _read(SRC / "components" / "InspectorBrowser.tsx")
         assert "request?: { url: string; nonce: number } | null;" in browser
@@ -95,5 +95,9 @@ class TestBrowserAndMonitorSync:
         assert '"status.stat.pending": "待审批"' in strings
         assert "<InspectorBrowser toast={toast} sessionId={sessionId} request={browserRequest} />" in status
         app = _read(SRC / "App.tsx")
-        assert "const runSummary = {" in app
-        assert "tab={workbenchTab} onTabChange={changeWorkbenchTab} browserRequest={browserRequest} runSummary={runSummary}" in app
+        assert 'openTab({ kind: "browser", title: browserTabTitle(browserRequest.url)' in app
+        # 1.15.0：工作区网页标签改用专用 BrowserTab（旧 InspectorBrowser 仅保留在 legacy StatusPanel）
+        assert 'wsActiveTab?.kind === "browser"' in app
+        assert "ws-tabbody--browser" in app
+        assert "tabId={browserTab ? browserTab.id : null}" in app
+        assert "onTabMeta=" in app

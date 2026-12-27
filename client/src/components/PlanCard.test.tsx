@@ -19,10 +19,13 @@ afterEach(() => setLocale("zh-CN"));
 describe("PlanCard", () => {
   it("keeps the header quiet by default and expands goal, milestones and progress on click", () => {
     render(<PlanCard plan={PLAN} streaming />);
+    const toggle = screen.getByRole("button", { name: /执行计划/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("执行计划")).toBeTruthy();
     expect(screen.getByText(/里程碑 1\/2/)).toBeTruthy();
     expect(screen.queryByText("真实检索")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /执行计划/ }));
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("调研并产出带引用的报告")).toBeTruthy();
     expect(screen.getByText("真实检索")).toBeTruthy();
     expect(screen.getByText("撰写报告")).toBeTruthy();

@@ -752,6 +752,7 @@ export async function streamRunEvents(
   parser.feed(decoder.decode(), onFrame);
   parser.flush(onFrame);
 }
+
 export const getSkills = () => getJSON<SkillItem[]>("/skills");
 export const getCost = () => getJSON<CostResp>("/cost");
 export const getHistory = () => getJSON<SessionItem[]>("/history?limit=200");
@@ -1288,6 +1289,30 @@ const wrapGatewayResult = async (pending: Promise<unknown>): Promise<GatewayStat
   return { ...normalizeGatewayStatus(raw), ok: raw?.ok !== false, error: raw?.error ?? undefined };
 };
 
+// P2-1: MCP 连接器（服务器配置 + 工具调用）
+export type McpToolInfo = { name: string; prefixed: string; description: string };
+export type McpServerInfo = {
+  name: string;
+  transport: string;
+  url: string;
+  connected: boolean;
+  tool_count: number;
+  configured: boolean;
+  tools: McpToolInfo[];
+};
+export const getMcpServers = async (): Promise<McpServerInfo[]> =>
+  (await getJSON<{ servers: McpServerInfo[] }>("/mcp/servers")).servers || [];
+export const addMcpServer = (payload: { name: string; transport?: string; url?: string; command?: string; args?: string[] }) =>
+  postJSON<{ name: string; connected: boolean; server: McpServerInfo | null }>("/mcp/servers", payload);
+export const removeMcpServer = async (name: string): Promise<{ ok: boolean; removed: boolean }> => {
+  const path = `/mcp/servers/${encodeURIComponent(name)}`;
+  const res = await apiFetch(`${getApiBase()}${path}`, { method: "DELETE" });
+  if (!res.ok) throw httpError(res.status, path);
+  return await parseJson<{ ok: boolean; removed: boolean }>(res, path);
+};
+export const callMcpTool = (server: string, tool: string, args: Record<string, unknown> = {}) =>
+  postJSON<{ ok: boolean; result: unknown }>("/mcp/call", { server, tool, arguments: args });
+
 export const getGatewayStatus = async (): Promise<GatewayStatus> =>
   normalizeGatewayStatus(await getJSON<Partial<GatewayStatus>>("/gateway/status"));
 export const configureGateway = (channel: string, fields: Record<string, string>, setDefault = false) =>
@@ -1591,11 +1616,23 @@ export const searchSkills = (q: string, limit = 20) =>
     `/skills/market/search?q=${encodeURIComponent(q)}&limit=${limit}`
   );
 
-export const installSkill = (slug: string, source = "skillhub") =>
-  postJSON<{ success: boolean; message: string; data?: any }>("/skills/market/install", {
+export interface InstallSkillOptions {
+  namespace?: string;
+  version?: string;
+  name?: string;
+  source?: string;
+}
+
+export const installSkill = (slug: string, opts: InstallSkillOptions | string = "skillhub") => {
+  const options: InstallSkillOptions = typeof opts === "string" ? { source: opts } : opts;
+  return postJSON<{ success: boolean; message: string; data?: any }>("/skills/market/install", {
     slug,
-    source,
+    source: options.source || "skillhub",
+    namespace: options.namespace || "",
+    version: options.version || "",
+    name: options.name || "",
   });
+};
 
 export const uninstallSkill = (name: string) =>
   postJSON<{ success: boolean; message: string }>("/skills/market/uninstall", { name });
@@ -1621,6 +1658,7 @@ export interface BrowserStatus {
   browser_installed: boolean;
   running: boolean;
   message: string;
+  native?: { frontend_connected: boolean; pending: number };
 }
 
 export interface BrowserSnapshot {
@@ -1682,6 +1720,74 @@ export const browserTab = (action: "new" | "close" | "switch", tabId = "", url =
       url,
     }
   );
+
+// ---- Built-in browser helpers (workspace 「网页」 tab) ----------------------
+export type BrowserSearchEngine = BrowserPolicy["searchEngine"];
+
+export const BROWSER_PREFS_KEY = "entelechy_browser_settings_v1";
+export const SEARCH_ENDPOINTS: Record<BrowserSearchEngine, string> = {
+  bing: "https://www.bing.com/search?q=",
+  baidu: "https://www.baidu.com/s?wd=",
+  google: "https://www.google.com/search?q=",
+};
+
+/** 读取本地缓存的浏览器偏好（主页 / 搜索引擎 / 域名策略）。 */
+export function loadPrefs(): BrowserPolicy {
+  const fallback: BrowserPolicy = {
+    homepage: "",
+    searchEngine: "bing",
+    permission: "ask",
+    allowDomains: "",
+    blockDomains: "",
+  };
+  try {
+    const raw = window.localStorage.getItem(BROWSER_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      homepage: typeof parsed.homepage === "string" ? parsed.homepage : "",
+      searchEngine: ["bing", "baidu", "google"].includes(parsed.searchEngine) ? parsed.searchEngine : "bing",
+      permission: ["ask", "read_only", "allow"].includes(parsed.permission) ? parsed.permission : "ask",
+      allowDomains: typeof parsed.allowDomains === "string" ? parsed.allowDomains : "",
+      blockDomains: typeof parsed.blockDomains === "string" ? parsed.blockDomains : "",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** 地址栏输入 → https 网址或搜索引擎查询地址（非网址视为搜索词）。 */
+export function normalizeUrl(raw: string, engine: BrowserSearchEngine = "bing"): string {
+  const u = raw.trim();
+  if (/^https?:\/\//i.test(u)) return u;
+  // Treat whitespace or bare words as search queries; otherwise assume a host.
+  if (/\s/.test(u) || !/[./]/.test(u)) {
+    return `${SEARCH_ENDPOINTS[engine] || SEARCH_ENDPOINTS.bing}${encodeURIComponent(u)}`;
+  }
+  return `https://${u}`;
+}
+
+function parseDomainList(value: string): string[] {
+  return value.split(/[\n,，\s]+/).map((s) => s.trim().replace(/^www\./i, "").toLowerCase()).filter(Boolean);
+}
+
+/** 域名策略守卫（阻止列表 + 可选允许列表）：返回拦截原因，放行返回 null。 */
+export function checkDomain(url: string, prefs: Pick<BrowserPolicy, "allowDomains" | "blockDomains">): string | null {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, "").toLowerCase();
+    const blocked = parseDomainList(prefs.blockDomains);
+    if (blocked.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return `域名 ${host} 在阻止列表中，已拦截`;
+    }
+    const allow = parseDomainList(prefs.allowDomains);
+    if (allow.length > 0 && !allow.some((d) => host === d || host.endsWith(`.${d}`))) {
+      return `域名 ${host} 不在允许列表中，已拦截`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 // ------------------------------------------------------------------
 // Voice input / speech-to-text (P2-3)
@@ -2208,3 +2314,196 @@ export async function streamBackgroundTask(opts: {
   parser.feed(decoder.decode(), onFrame);
   parser.flush(onFrame);
 }
+
+// ---- Capability center (DSH-style capability config + inventory) ----------
+export type CapabilityValue = string | number;
+
+export interface CapabilityFieldOption {
+  value: string;
+  label_key: string;
+}
+
+export interface CapabilityField {
+  key: string;
+  kind: "text" | "number" | "select" | "textarea";
+  label_key: string;
+  hint_key: string;
+  placeholder?: string;
+  options?: CapabilityFieldOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export interface CapabilityNamespace {
+  id: string;
+  title_key: string;
+  desc_key: string;
+  writable: boolean;
+  configured?: boolean;
+  values: Record<string, CapabilityValue>;
+  defaults: Record<string, CapabilityValue>;
+  overridden: Record<string, boolean>;
+  fields: CapabilityField[];
+}
+
+export interface CapabilitiesConfig {
+  revision: string;
+  writable: boolean;
+  namespaces: CapabilityNamespace[];
+}
+
+export const getCapabilitiesConfig = () => getJSON<CapabilitiesConfig>("/capabilities/config");
+
+export const saveCapabilitiesConfig = (payload: {
+  namespace: string;
+  patch: Record<string, CapabilityValue>;
+  revision: string;
+}) => postJSON<{ ok: boolean; config: CapabilitiesConfig }>("/capabilities/config", payload);
+
+export type CapabilityStatus = "enabled" | "disabled" | "conditional" | "failed";
+export type CapabilityKind = "profile" | "skill" | "mcp" | "gateway" | "browser" | "computer";
+
+export interface CapabilityItem {
+  id: string;
+  kind: CapabilityKind;
+  group: string;
+  name: string;
+  short: string;
+  status: CapabilityStatus;
+  enabled: boolean;
+  conditional: boolean;
+  failed: boolean;
+  source: string;
+  description: string;
+  condition_kind?: string | null;
+  config_state: string;
+  runtime?: string | null;
+  counts?: Record<string, number> | null;
+  tools?: { name: string; prefixed?: string; description?: string }[] | null;
+  meta?: Record<string, any>;
+}
+
+export interface CapabilityGroup {
+  id: string;
+  title_key: string;
+  subtitle_key: string;
+  items: CapabilityItem[];
+  errors: string[];
+}
+
+export interface CapabilitiesInventory {
+  ok: boolean;
+  generated_at: number;
+  default_profile: string;
+  counts: { total: number; enabled: number; failed: number };
+  groups: CapabilityGroup[];
+}
+
+export const getCapabilitiesInventory = () =>
+  getJSON<CapabilitiesInventory>("/capabilities/inventory");
+
+export const refreshMcpServer = (name: string) =>
+  postJSON<{ ok: boolean; tools: number }>(`/mcp/servers/${encodeURIComponent(name)}/refresh`, {});
+
+// ---- Computer use status / permission guidance -----------------------------
+export interface ComputerStatus {
+  platform: string;
+  supported: boolean;
+  screen_recording: boolean;
+  accessibility: boolean;
+  ax_trusted?: boolean;
+  screen?: { width: number; height: number; scale: number } | null;
+  frontmost_app?: string | null;
+  hint?: string;
+  note?: string;
+}
+
+export interface ComputerPermissionResult {
+  screen_recording: boolean;
+  accessibility: boolean;
+  prompted?: { screen_recording: boolean; accessibility: boolean };
+  opened?: unknown;
+  errors?: string[];
+  hint?: string;
+}
+
+export const getComputerStatus = () => getJSON<ComputerStatus>("/computer/status");
+
+export const requestComputerPermissions = (openSettings = false) =>
+  postJSON<ComputerPermissionResult>("/computer/request-permissions", { open_settings: openSettings });
+
+// ---- Capability market (local skills + SkillHub ecosystem) ------------------
+export interface MarketRemoteSkill {
+  name: string;
+  slug: string;
+  namespace?: string;
+  canonical?: string;
+  version?: string;
+  description: string;
+  category: string;
+  category_label?: string;
+  author: string;
+  publisher?: string;
+  verified?: boolean;
+  source?: string;
+  icon_url?: string;
+  homepage?: string;
+  stars: number;
+  downloads: number;
+  installs?: number;
+  tags: string[];
+  url: string;
+  installed: boolean;
+}
+
+export interface MarketCategory {
+  key: string;
+  label: string;
+  label_en: string;
+}
+
+export interface MarketLocalSkill {
+  name: string;
+  version?: string;
+  description?: string;
+  author?: string;
+  category?: string;
+  triggers?: string[];
+  source: string;
+  path?: string;
+  has_scripts?: boolean;
+  installed?: boolean;
+  remote_slug?: string;
+}
+
+export interface CapabilitiesMarket {
+  ok: boolean;
+  configured: boolean;
+  key_hint: string;
+  query: string;
+  local: MarketLocalSkill[];
+  remote: MarketRemoteSkill[];
+  total: number;
+  source: string;
+  categories?: MarketCategory[];
+  note: string;
+  errors: string[];
+}
+
+export interface MarketKeyResult {
+  ok: boolean;
+  configured: boolean;
+  valid: boolean;
+  note: string;
+}
+
+export const getCapabilitiesMarket = (query = "", limit = 24) => {
+  const params = new URLSearchParams();
+  if (query) params.set("query", query);
+  params.set("limit", String(limit));
+  return getJSON<CapabilitiesMarket>(`/capabilities/market?${params.toString()}`);
+};
+
+export const saveMarketKey = (apiKey: string) =>
+  postJSON<MarketKeyResult>("/capabilities/market/key", { api_key: apiKey });

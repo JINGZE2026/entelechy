@@ -16,17 +16,10 @@ def _lines(path: Path) -> int:
 
 
 class TestLargePanelSplits:
-    def test_code_panel_split(self):
-        panel = SRC / "components" / "CodePanel.tsx"
-        detail = SRC / "components" / "code" / "CodeDetailPane.tsx"
-        assert detail.is_file()
-        assert _lines(panel) <= 400, f"CodePanel still {_lines(panel)} lines"
-        text = _read(panel)
-        assert 'from "./code/CodeDetailPane"' in text
-        detail_text = _read(detail)
-        assert "export function DetailPane(" in detail_text
-        assert "function parseDiffFiles(" in detail_text or "export function parseDiffFiles(" in detail_text
-        assert "getCodeDiff(" in detail_text and "decideCodeDiffFile(" in detail_text
+    def test_code_panel_removed(self):
+        # 1.15.0：代码工作台入口与面板整体移除
+        assert not (SRC / "components" / "CodePanel.tsx").exists()
+        assert not (SRC / "components" / "code" / "CodeDetailPane.tsx").exists()
 
     def test_gateway_panel_split(self):
         panel = SRC / "components" / "GatewayPanel.tsx"

@@ -42,6 +42,16 @@ class ToolExecutorPort(Protocol):
 
 
 @runtime_checkable
+class PolicyPort(Protocol):
+    """Single authoritative tool-call policy resolver."""
+
+    def resolve(
+        self, tool_name: str, arguments: dict[str, Any], context: Any = None,
+        permission_manager: Any = None,
+    ) -> Any: ...
+
+
+@runtime_checkable
 class SessionStorePort(Protocol):
     """Event-sourced session store boundary."""
 
@@ -62,6 +72,11 @@ class SandboxPort(Protocol):
     """OS sandbox boundary with isolation integrity reporting."""
 
     def isolation_report(self, workspace: str | None = None) -> dict[str, Any]: ...
+    def probe(self, workspace: str | None = None) -> dict[str, Any]: ...
+    def confine(
+        self, argv: list[str] | tuple[str, ...], workspace: str | None = None,
+        *, allow_network: bool = False,
+    ) -> tuple[list[str] | None, dict[str, Any]]: ...
 
 
 @runtime_checkable
@@ -96,6 +111,7 @@ class KernelServices:
     approval: Any | None = None
     sandbox: Any | None = None
     name: str = "native"
+    policy_resolver: Any | None = None
 
     def validate(self) -> list[str]:
         issues: list[str] = []
@@ -112,12 +128,16 @@ class KernelServices:
         ):
             if not hasattr(self.store, method):
                 issues.append(f"store missing {method}()")
-        if self.sandbox is not None and not hasattr(self.sandbox, "isolation_report"):
-            issues.append("sandbox must provide isolation_report()")
+        if self.sandbox is not None:
+            for method in ("isolation_report", "probe", "confine"):
+                if not hasattr(self.sandbox, method):
+                    issues.append(f"sandbox must provide {method}()")
         if self.approval is not None and not (
             hasattr(self.approval, "request") and hasattr(self.approval, "decide")
         ):
             issues.append("approval must provide request()/decide()")
+        if self.policy_resolver is not None and not hasattr(self.policy_resolver, "resolve"):
+            issues.append("policy_resolver must provide resolve()")
         return issues
 
     def require_valid(self) -> "KernelServices":
@@ -143,11 +163,15 @@ def build_kernel_services(
     approval: Any | None = None,
     sandbox: Any | None = None,
     name: str = "native",
+    policy_resolver: Any | None = None,
 ) -> KernelServices:
     """Build + validate the native kernel service bundle."""
+    if policy_resolver is None:
+        policy_resolver = getattr(executor, "policy_resolver", None)
     services = KernelServices(
         gateway=gateway, executor=executor, store=store,
         approval=approval, sandbox=sandbox, name=name,
+        policy_resolver=policy_resolver,
     )
     return services.require_valid()
 
@@ -180,6 +204,7 @@ def create_runner(
         approval_service=approval,
     )
     runner.kernel = services
+    runner.policy_resolver = services.policy_resolver
     return runner
 
 

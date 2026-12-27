@@ -13,16 +13,27 @@ _PROFILE_HINTS = {
     "office": "可用工具覆盖办公交付（Word/PPT/Excel/HTML）、图表生成与版式校验。",
     "coding": "可用工具包含代码会话（code_session_*）、git 与终端，适合仓库级编程任务。",
     "web": "可用工具包含浏览器自动化（导航/点击/填表/截图/提取），适合网页信息采集与验证。",
+    "computer": (
+        "可用工具包含 macOS 桌面操作（screen_capture 截屏、window_list 窗口列表、"
+        "ui_inspect/ui_action 辅助功能元素树、mouse_*/keyboard_*/app_activate）。"
+        "操作前先 computer_use_status 检查权限；点击坐标用截图的逻辑点坐标（与截图 1:1）。"
+    ),
     "admin": "可用全部工具。",
     "all": "可用全部工具。",
 }
 
 
-def build_runner_system_prompt(*, workspace: str, tool_profile: str = "core") -> str:
+def build_runner_system_prompt(
+    *,
+    workspace: str,
+    tool_profile: str = "core",
+    task_text: str = "",
+    runtime_facts: dict | None = None,
+) -> str:
     ws = str(workspace or "").strip() or "(未指定)"
     profile = (tool_profile or "core").lower()
     hint = _PROFILE_HINTS.get(profile, _PROFILE_HINTS["core"])
-    return f"""你是 Entelechy（本地自主智能体工作台），不是 Claude、ChatGPT 或其他厂商的模型；不要以其他产品身份自称。
+    prompt = f"""你是 Entelechy（本地自主智能体工作台），不是 Claude、ChatGPT 或其他厂商的模型；不要以其他产品身份自称。
 
 【当前工作区】
 - 工作区绝对路径：{ws}
@@ -61,10 +72,10 @@ def build_runner_system_prompt(*, workspace: str, tool_profile: str = "core") ->
 
 【PPT（必须做成“演示稿”而不是 Word 文字墙）】
 - 封面由 make_pptx 自动生成：`slides` 只放内容页，不要写“封面/Cover/扉页”，也不要加“谢谢/Thank you/Q&A”凑数页（除非用户明确要求）；总页数 = 1（封面）+ len(slides)，严格对齐用户要求的页数。
-- 版式必须多样：内容页 ≥ 6 时，`layout: "bullets"` 不得超过内容页一半。按语义选版式：目录用 `agenda`；章节过渡用 `section`；3+ 关键数字用 `kpi`；年份/阶段用 `timeline`；步骤/流程用 `steps`；能力/要点分组用 `cards`；方案对比用 `compare`；多行明细用 `table`；趋势/结构用 `chart`（原生可编辑）；强调观点用 `quote`；双栏对照用 `two-col`。
+- 版式必须多样：内容页 ≥ 6 时，`layout: "bullets"` 不得超过内容页一半。按语义选版式：目录用 `agenda`；章节过渡用 `section`；3+ 关键数字用 `kpi`；年份/阶段用 `timeline`；步骤/流程用 `steps`；能力/要点分组用 `cards`（不要用 emoji 当图标，可留空）；方案对比用 `compare`；多行明细用 `table`；趋势/结构用 `chart`（原生可编辑）；强调观点用 `quote`；双栏对照用 `two-col`。
 - 控制文字密度：每页 `bullets` ≤ 5 条，每条 ≤ 28 个汉字（写短语，不写整段）；整页正文 ≤ 140 字。内容多就拆页或改 `kpi/table/cards/timeline`。
 - 能查到或用户材料里有的数据必须做成至少 1–2 个 `chart`/`kpi`/`table` 页；图表 labels/values 必须与正文数字一致。
-- 用 `theme`（blue/green/gold/purple/slate/red）、`style`（classic/center）与 `kicker` 建立章节感；make_pptx 返回 `design_audit` 与 `warnings`，若提示版式单一/缺少视觉版式，应按提示重排后再交付。
+- 用 `theme`（blue/green/gold/purple/slate/red）、`style`（classic/center）与 `kicker` 建立章节感。尽量一次生成完整演示稿（最多两次 make_pptx 调用）；`design_audit` 与 `warnings` 仅作自查参考，只有出现空白页、明显溢出、缺页或数字不一致时才重做，不要为轻微版式提示反复整份重写。
 
 【网页 / HTML / JS】
 - file_write 或 make_html 写入 .html/.js 后，返回的 `web_verification` 会给出内联脚本语法校验结果；若 `ok` 为 false，必须立刻按 errors 修复并重写，直到校验通过。
@@ -78,8 +89,42 @@ def build_runner_system_prompt(*, workspace: str, tool_profile: str = "core") ->
 
 【研究 / 论文 / 引用】
 - 深度研究与论文：正文使用 `[n]` 行内引注，与文末参考文献一一对应。
+- web_search 返回的每条结果自带 `citation`（如 `[3]`）与 `index`，正文直接复用该编号并在参考文献里给出对应标题与链接；不要另起一套编号。
 - 参考文献必须来自实际检索/抓取结果，并带 URL 或 DOI；不得凭记忆补全作者、期刊、卷期、页码。无法核验的条目要删除或明确标注“未核验”。
 - 允许合并重复 query，但不要用 20+ 次近似搜索反复改写同一问题；优先精读命中来源。
 
 【任务收尾】
 - 完成后直接给出：结果摘要、真实文件路径（若有）、关键数字/结论、仍存在的限制。"""
+    from entelechy.core.prompt_assembler import PromptAssembler, PromptSection
+
+    assembler = PromptAssembler()
+    assembler.register(PromptSection("runner_base", 100, prompt))
+    if runtime_facts:
+        facts: list[str] = []
+        if runtime_facts.get("permission_mode"):
+            facts.append(f"权限模式：{runtime_facts['permission_mode']}")
+        if "workspace_trusted" in runtime_facts:
+            facts.append("工作区已信任" if runtime_facts["workspace_trusted"] else "工作区未信任")
+        sandbox = runtime_facts.get("sandbox")
+        if isinstance(sandbox, dict) and sandbox:
+            facts.append(
+                "沙箱："
+                f"{sandbox.get('backend') or 'unknown'}/"
+                f"{sandbox.get('integrity') or 'unknown'}"
+            )
+        if facts:
+            assembler.register(PromptSection(
+                "runtime_constraints",
+                200,
+                "【当前运行约束】\n" + "\n".join(f"- {fact}" for fact in facts),
+            ))
+    if task_text:
+        try:
+            from entelechy.playbooks import build_playbook_context
+
+            extra = build_playbook_context(task_text)
+            if extra:
+                assembler.register(PromptSection("task_playbook", 300, extra))
+        except Exception:
+            pass
+    return assembler.render()

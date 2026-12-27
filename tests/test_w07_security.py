@@ -96,7 +96,7 @@ class TestSeatbelt:
             assert sandbox["degraded"] is True
 
     @pytest.mark.asyncio
-    async def test_no_sandbox_high_risk_fail_closed_and_safe_degraded(self, tmp_path):
+    async def test_no_sandbox_all_commands_fail_closed(self, tmp_path):
         ctx = {"workspace": str(tmp_path), "force_sandbox_unavailable": True}
         blocked = await shell_execute("python3 -c 'print(1)'", context=ctx)
         assert blocked["success"] is False
@@ -104,8 +104,9 @@ class TestSeatbelt:
         assert blocked["sandbox"]["degraded"] is True
 
         safe = await shell_execute("echo still-safe", context=ctx)
-        assert safe["success"] is True
-        assert "still-safe" in safe["stdout"]
+        assert safe["success"] is False
+        assert safe.get("error_code") == "sandbox_unavailable"
+        assert "still-safe" not in safe["stdout"]
         assert safe["sandbox"]["degraded"] is True
         assert safe["sandbox"]["backend"] == "restricted_subprocess"
 
