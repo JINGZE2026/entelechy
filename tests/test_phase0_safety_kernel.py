@@ -147,7 +147,11 @@ def test_auto_edit_denies_make_chart_write_outside_workspace(tmp_path):
     executor.set_permission_manager(
         PermissionManager(mode=PermissionMode.AUTO_EDIT, workspace=str(tmp_path))
     )
-    outside = tmp_path.parent / "phase0-chart-outside.html"
+    # Use a location outside both the workspace and the system temp dir
+    # (tmp_path.parent is still inside TMPDIR on Linux CI).
+    from pathlib import Path
+
+    outside = Path("/var/tmp") / f"phase0-chart-outside-{tmp_path.name}.html"
 
     decision = executor.classify_call(
         "make_chart",
@@ -161,7 +165,7 @@ def test_auto_edit_denies_make_chart_write_outside_workspace(tmp_path):
     )
 
     assert decision["allowed"] is False
-    assert decision["code"] == "permission_denied"
+    assert decision["code"] in {"path_outside_workspace", "permission_denied"}
 
 
 def test_make_chart_rejects_external_data_source(tmp_path):

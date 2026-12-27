@@ -19,6 +19,7 @@
   - `SessionManager`（v4）、`EpisodicStore`（v1）、`ExplicitMemoryStore`（v1）接入；旧数据库首次启动自动补齐列并记录版本，历史数据保留。RunStore 沿用自身 `run_store_meta` 机制。
 - 新增回归：`tests/test_v1260_hardening.py`（DNS 固定、重定向/重绑定、策略端点）与 `tests/test_db_migrations.py`（迁移顺序、幂等、失败回滚、旧库升级）。
 - 说明：签名策略仍为 ad-hoc（Apple Developer ID 付费决策暂缓）；GitHub 远端与 CI 实际执行待 `gh auth login` 后完成。
+- **远端仓库与 CI 实跑修复**：创建私有仓库并推送 `main` + `v1.26.0`；CI 测试矩阵固定在 `ubuntu-22.04`（Ubuntu 26.04 无 Python 3.9 安装包）、工作流补建 VSIX 供打包测试、Windows 依赖安装改用 bash；若干测试去除本机路径/本地产物/空闲 Docker 假设，确保干净克隆与多平台 CI 可复现。
 
 ## [1.25.1] - 2026-12-27
 ### 安全与执行边界收口（剩余审计项）

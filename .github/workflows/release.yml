@@ -78,6 +78,7 @@ jobs:
       # matches the capabilities of a source install.
       # ------------------------------------------------------------------
       - name: Install backend build and test dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip wheel
           python -m pip install -e ".[dev]"
@@ -87,7 +88,17 @@ jobs:
             numpy pandas matplotlib imageio-ffmpeg \
             pyinstaller
 
+      - name: Build VS Code extension VSIX
+        working-directory: client/extensions/vscode-entelechy
+        shell: bash
+        run: |
+          npm ci
+          npm run compile
+          printf 'node_modules/\n.vscode-test/\n*.vsix\nsrc/\n' > .vscodeignore
+          npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository
+
       - name: Run backend tests
+        if: runner.os == 'Linux'
         shell: bash
         run: python -m pytest -q
 

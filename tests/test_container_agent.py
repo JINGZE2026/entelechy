@@ -860,7 +860,16 @@ class TestContainerIsolation:
         reason="Docker not available"
     )
     async def test_container_start_with_docker(self):
-        """Full container mode test (only runs if Docker is available)."""
+        """Full container mode test (only runs if Docker + agent image exist)."""
+        import subprocess
+
+        image = subprocess.run(
+            ["docker", "image", "inspect", "entelechy-agent:latest"],
+            capture_output=True, text=True, check=False,
+        )
+        if image.returncode != 0:
+            pytest.skip("entelechy-agent:latest image is not built locally")
+
         config = ContainerConfig(
             isolation_level=IsolationLevel.CONTAINER,
             workspace_root="/tmp/test_docker_agent",

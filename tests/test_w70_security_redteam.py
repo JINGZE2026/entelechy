@@ -45,14 +45,14 @@ class TestSandboxBackend:
             assert argv is None
 
     def test_sandbox_isolation_report(self, tmp_path):
-        sb = Sandbox(SandboxConfig(level=SandboxLevel.SUBPROCESS, network=NetworkPolicy.DENY_ALL))
+        sb = Sandbox(SandboxConfig(level=SandboxLevel.SUBPROCESS, network=NetworkPolicy.DENY_ALL, auto_detect=False))
         report = sb.isolation_report(workspace=str(tmp_path))
         assert report["level"] == "subprocess"
         assert report["integrity"] in {"full", "partial"}
         assert report["network"] == "deny"
-        whitelist = Sandbox(SandboxConfig(level=SandboxLevel.SUBPROCESS, network=NetworkPolicy.WHITELIST))
+        whitelist = Sandbox(SandboxConfig(level=SandboxLevel.SUBPROCESS, network=NetworkPolicy.WHITELIST, auto_detect=False))
         assert whitelist.isolation_report()["network"] == "deny_whitelist_fail_closed"
-        none = Sandbox(SandboxConfig(level=SandboxLevel.NONE))
+        none = Sandbox(SandboxConfig(level=SandboxLevel.NONE, auto_detect=False))
         assert none.isolation_report()["integrity"] == "none"
 
 

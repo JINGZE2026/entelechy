@@ -113,9 +113,12 @@ def test_approval_service_sets_a_default_ttl(tmp_path):
 
 @pytest.mark.asyncio
 async def test_code_execute_fails_closed_without_os_sandbox(monkeypatch):
+    from entelechy.core.sandbox import Sandbox
     from entelechy.tools.code_execute import code_execute
 
     monkeypatch.setenv("ENTELECHY_FORCE_SANDBOX_UNAVAILABLE", "1")
+    # Docker may be available on CI runners; simulate a host with no OS backend.
+    monkeypatch.setattr(Sandbox, "_check_docker", lambda self: False)
     result = await code_execute("print('must not run')")
 
     assert result["success"] is False

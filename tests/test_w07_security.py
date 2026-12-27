@@ -93,7 +93,10 @@ class TestSeatbelt:
             assert sandbox["degraded"] is False
             assert sandbox["network"] == "deny"
         else:
-            assert sandbox["degraded"] is True
+            # On Linux CI the bwrap backend may be available, in which case
+            # the sandbox is fully isolated instead of degraded.
+            assert sandbox["backend"] in {"bwrap", "restricted_subprocess"}
+            assert sandbox["degraded"] is (sandbox["backend"] == "restricted_subprocess")
 
     @pytest.mark.asyncio
     async def test_no_sandbox_all_commands_fail_closed(self, tmp_path):

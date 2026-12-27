@@ -119,9 +119,12 @@ class TestRepoHygiene:
         assert not (ROOT / "BUG_REPORT_CRITICAL.md").exists()
         assert not (ROOT / "_check_syntax.py").exists()
         assert not (ROOT / "submission_package").exists()
-        assert (ROOT / "archive" / "docs" / "BUG_REPORT_CRITICAL.md").is_file()
-        assert (ROOT / "archive" / "scripts" / "_check_syntax.py").is_file()
-        assert (ROOT / "archive" / "submission" / "submission_package").is_dir()
+        # archive/ is a local submission archive (gitignored); clean CI clones
+        # do not carry it, so only assert its layout when present.
+        if (ROOT / "archive").is_dir():
+            assert (ROOT / "archive" / "docs" / "BUG_REPORT_CRITICAL.md").is_file()
+            assert (ROOT / "archive" / "scripts" / "_check_syntax.py").is_file()
+            assert (ROOT / "archive" / "submission" / "submission_package").is_dir()
         assert (ROOT / "docs" / "guides" / "RUN_GUIDE.md").is_file()
         assert (ROOT / "docs" / "guides" / "Windows打包教程.md").is_file()
         for kept in ("README.md", "CHANGELOG.md", "AGENT_SPEC.md", "AGENTS.md", "DEPLOYMENT.md", "LICENSE"):

@@ -581,9 +581,11 @@ class TestResourceLimiter:
 
     def test_run_python_command(self):
         from entelechy.security.resource_limiter import ResourceLimiter, ResourceLimits
+        import sys
+
         limiter = ResourceLimiter(ResourceLimits(max_memory_mb=256, cpu_time_seconds=10))
         result = limiter.run_with_limits(
-            ["/opt/anaconda3/bin/python3", "-c", "print(42)"],
+            [sys.executable, "-c", "print(42)"],
             timeout=10,
         )
         assert result["exit_code"] == 0

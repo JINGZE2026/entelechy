@@ -13,7 +13,9 @@ on:
 jobs:
   test:
     name: Test & Quality
-    runs-on: ubuntu-latest
+    # ubuntu-latest now resolves to 24.04+/26.04 where setup-python no longer
+    # provides prebuilt Python 3.9; keep the compatibility matrix on 22.04.
+    runs-on: ubuntu-22.04
     strategy:
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12"]
@@ -32,6 +34,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           pip install -r requirements.txt || true
+
+      - name: Set up Node.js for VSIX packaging tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build VS Code extension VSIX
+        shell: bash
+        run: |
+          cd client/extensions/vscode-entelechy
+          npm ci
+          npm run compile
+          printf 'node_modules/\n.vscode-test/\n*.vsix\nsrc/\n' > .vscodeignore
+          npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository
 
       - name: Check version parity
         run: python scripts/bump_version.py --check
