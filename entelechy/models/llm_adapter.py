@@ -98,6 +98,19 @@ async def _safe_sse_lines(response: httpx.Response):
 # the /cost endpoint and the right-hand Inspector (费用 tab + 概览 token stat).
 # Recording is strictly best-effort: a failure here must never break the reply.
 
+def _fatal_provider_error(exc: BaseException) -> RuntimeError | None:
+    """Map non-retryable auth/billing errors to a clear, immediate failure."""
+    response = getattr(exc, "response", None)
+    code = getattr(response, "status_code", None)
+    if code == 402:
+        return RuntimeError("模型额度不足（HTTP 402 Payment Required）：请充值 DeepSeek 余额或切换 API Key/模型")
+    if code == 401:
+        return RuntimeError("模型鉴权失败（HTTP 401 Unauthorized）：请检查 API Key 是否有效")
+    if code == 403:
+        return RuntimeError("模型访问被拒绝（HTTP 403 Forbidden）：请检查账号/模型权限")
+    return None
+
+
 def _record_cost(model: str, usage: dict | None, call_type: str = "chat") -> None:
     """Record token usage into the global CostTracker. Never raises."""
     if not usage:
@@ -565,6 +578,9 @@ class LLMAdapter:
                     tool_calls=tool_calls,
                 )
             except Exception as exc:
+                fatal = _fatal_provider_error(exc)
+                if fatal is not None:
+                    raise fatal from exc
                 last_error = exc
                 logger.warning("LLM request failed (attempt %d/%d): %s", attempt + 1, retries + 1, exc)
                 if attempt < retries:
@@ -617,6 +633,9 @@ class LLMAdapter:
             except Exception as exc:
                 if yielded_any:
                     raise  # already streamed tokens — don't retry, would duplicate content
+                fatal = _fatal_provider_error(exc)
+                if fatal is not None:
+                    raise fatal from exc
                 logger.warning("Stream request failed (attempt %d/%d): %s", attempt + 1, retries + 1, exc)
                 if attempt < retries:
                     import asyncio
@@ -697,6 +716,9 @@ class LLMAdapter:
             except Exception as exc:
                 if yielded_any:
                     raise  # already streamed tokens — don't retry, would duplicate content
+                fatal = _fatal_provider_error(exc)
+                if fatal is not None:
+                    raise fatal from exc
                 logger.warning("Stream ReAct request failed (attempt %d/%d): %s", attempt + 1, retries + 1, exc)
                 if attempt < retries:
                     import asyncio
@@ -969,6 +991,9 @@ class AnthropicAdapter(LLMAdapter):
                     tool_calls=tool_calls or None,
                 )
             except Exception as exc:
+                fatal = _fatal_provider_error(exc)
+                if fatal is not None:
+                    raise fatal from exc
                 last_error = exc
                 logger.warning(
                     "Anthropic request failed (attempt %d/%d): %s",

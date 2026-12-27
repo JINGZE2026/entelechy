@@ -65,11 +65,31 @@ def _find_files(ws: Path, exts: list[str] | None = None, name: str | None = None
     return out
 
 
+_NUMERIC_KW_RE = re.compile(r"^[\d,]+(?:\.\d+)?%?$")
+
+
+def _mention_hit(text: str, keyword: str) -> bool:
+    """Substring match; numeric keywords also ignore thousands commas/spaces."""
+    if keyword in text:
+        return True
+    if _NUMERIC_KW_RE.match(str(keyword or "")):
+        norm_kw = str(keyword).replace(",", "").replace(" ", "")
+        norm_text = str(text).replace(",", "").replace(" ", "")
+        return norm_kw in norm_text
+    return False
+
+
 def _numbers(text: str) -> list[float]:
     vals = []
-    for m in re.finditer(r"\d[\d,]*\.?\d*", text):
+    for m in re.finditer(r"(\d[\d,]*\.?\d*)\s*(亿|万)?", text):
         try:
-            vals.append(float(m.group().replace(",", "")))
+            base = float(m.group(1).replace(",", ""))
+            vals.append(base)
+            unit = m.group(2)
+            if unit == "万":
+                vals.append(base * 10_000.0)
+            elif unit == "亿":
+                vals.append(base * 100_000_000.0)
         except ValueError:
             pass
     return vals
@@ -111,7 +131,8 @@ def _pptx_stats(path: Path) -> dict[str, Any]:
     }
 
 
-def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]:
+def score_task(task: dict, ws: Path, fixtures: set[str], *, fixture_dir: Path | str | None = None) -> list[dict[str, Any]]:
+    fixture_root = Path(fixture_dir) if fixture_dir is not None else FIXTURE_DIR
     checks = task.get("checks") or {}
     results: list[dict[str, Any]] = []
 
@@ -149,10 +170,10 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
         if checks.get("require_png"):
             add("png_exists", bool(pngs), "; ".join(p.name for p in pngs[:3]))
         for kw in checks.get("must_mention", []):
-            add(f"mention:{kw}", kw in text)
+            add(f"mention:{kw}", _mention_hit(text, kw))
         if checks.get("min_chars"):
             add("min_chars", _cjk_len(text) >= checks.get("min_chars", 0), f"chars={_cjk_len(text)}")
-        gt_path = FIXTURE_DIR / checks.get("ground_truth", "")
+        gt_path = fixture_root / checks.get("ground_truth", "")
         if gt_path.is_file():
             gt = json.loads(gt_path.read_text(encoding="utf-8"))
             tol = checks.get("total_revenue_tolerance", 0.02)
@@ -184,7 +205,7 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
         add("slide_range", checks.get("min_slides", 0) <= stats["slides"] <= checks.get("max_slides", 99),
             f"slides={stats['slides']}")
         for kw in checks.get("must_mention", []):
-            add(f"mention:{kw}", kw in stats["text"])
+            add(f"mention:{kw}", _mention_hit(stats["text"], kw))
         if checks.get("require_chart_or_table"):
             add("chart_or_table", stats["has_chart"] or stats["has_table"] or stats["has_picture"],
                 f"chart={stats['has_chart']} table={stats['has_table']} picture={stats['has_picture']}")
@@ -197,7 +218,7 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
         if checks.get("min_tables"):
             add("min_tables", n_tables >= checks.get("min_tables", 1), f"tables={n_tables}")
         for kw in checks.get("must_mention", []):
-            add(f"mention:{kw}", kw in text)
+            add(f"mention:{kw}", _mention_hit(text, kw))
     elif task["domain"] == "coding":
         for rel in checks.get("required_files", []):
             add(f"file:{rel}", (ws / rel).is_file())
@@ -230,13 +251,14 @@ def score_task(task: dict, ws: Path, fixtures: set[str]) -> list[dict[str, Any]]
 # 单任务执行
 # ---------------------------------------------------------------------------
 
-async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
+async def run_task(task: dict, label: str, keep: bool, *, fixture_dir: Path | str | None = None) -> dict[str, Any]:
+    fixture_root = Path(fixture_dir) if fixture_dir is not None else FIXTURE_DIR
     root = Path(tempfile.mkdtemp(prefix=f"capbench_{task['id']}_"))
     ws = root / "workspace"
     ws.mkdir()
     fixtures = set(task.get("fixtures") or [])
     for name in fixtures:
-        src = FIXTURE_DIR / name
+        src = fixture_root / name
         dst = ws / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
@@ -309,7 +331,7 @@ async def run_task(task: dict, label: str, keep: bool) -> dict[str, Any]:
         status, error = "error", f"{type(exc).__name__}: {exc}"
     elapsed = time.monotonic() - started
 
-    checks = score_task(task, ws, fixtures)
+    checks = score_task(task, ws, fixtures, fixture_dir=fixture_root)
     passed = sum(1 for c in checks if c["passed"])
     progress = [e for e in events if e.get("type") == "run.progress"]
     usage = progress[-1] if progress else {}

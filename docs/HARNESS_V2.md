@@ -60,9 +60,28 @@ python benchmarks/quality_eval.py --label deepseek-v2-smoke --tasks data_sales_r
 python benchmarks/scorecard_report.py --input benchmarks/results/quality_deepseek-v2-smoke_*.json
 ```
 
-## 5. 下一步（v2.1）
+## 5. 30 任务全量基线（2026-12-28，DeepSeek Flash + v2，4 并发）
 
-- 运行 30 任务完整基线（含 10 holdout），发布前后对比；
+结果文件：`benchmarks/results/quality_deepseek-v2-full30_20261228_033134.json`（及同名 `.md`，目录被 gitignore）。
+
+| 指标 | 结果 |
+| --- | --- |
+| 任务总数 | 30（dev 20 / holdout 10） |
+| 通过（status=succeeded 且 score≥0.8） | 25/30（83.3%） |
+| 平均 rubric 分数 | 0.945 |
+| dev / holdout 通过率 | 90.0% / 70.0% |
+| p50 / p95 耗时 | 84.5s / 224.3s（最慢 410.6s） |
+| 平均 token | 55,602（最高 251,615） |
+| 失败分类 | model_gateway 4、quality_gap 1 |
+
+**失败原因核对**：
+- 4 个 `model_gateway` 失败均为 DeepSeek API **HTTP 402 Payment Required**（账户余额耗尽，查询 `/user/balance` 当时仅剩 ¥0.49）；其中 3 个任务的产物检查实际为 1.0（`research_risk_memo`、`ppt_customer_review`、`ppt_risk_plan`），仅 `ppt_q4_team_plan` 未产出。**待充值后重跑这 4 个任务即可补全 holdout 基线**。
+- 1 个 `quality_gap`：`ppt_product_launch` 未匹配带逗号数字/措辞，且 `data_weekly_trend` 将总额写作“万元”导致未匹配；已修复评分器：数字提及忽略千分位逗号/空格，金额自动识别“万/亿”单位换算。
+- 已修复 401/402/403 被重试 4 次的问题：鉴权/余额错误现在立即失败并返回明确提示（余额不足请充值或切换 Key/模型），避免浪费时间。
+
+## 6. 下一步（v2.1）
+
+- 充值后重跑 4 个 402 失败任务（`ppt_q4_team_plan` 等），补齐 30/30 基线；
 - PPT/DOCX 渲染级视觉 QA（转图片检查溢出/重叠/空白页）；
-- PTC/代码模式：让模型用脚本一次编排多工具，进一步减少往返；
+- PTC/代码模式：让模型用脚本一次编排多工具，进一步减少往返与 token；
 - 将质量门禁与工具包扩展到 CLI/子代理/后台任务路径。

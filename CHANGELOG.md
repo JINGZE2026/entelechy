@@ -2,6 +2,14 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.31.1] - 2026-12-28
+### Harness v2 基线补全：并发评测、错误处理与评分公平性
+- **30 任务全量基线**：DeepSeek Flash + v2 实测 30 任务（20 dev / 10 holdout）：25/30 通过（83.3%），平均分 0.945，p50 84.5s / p95 224.3s；4 个失败为 DeepSeek 余额耗尽 HTTP 402（已确认余额 ¥0.49），1 个为评分器数字匹配问题。
+- **并发评测**：`quality_eval.py --concurrency N` 支持并发执行；修复 `capability_bench` 全局 `FIXTURE_DIR` 并发竞态，改为按任务传入 fixture_dir。
+- **错误处理**：LLM Adapter 对 HTTP 401/402/403 立即失败并给出明确中文提示（余额不足/鉴权失败），不再白白重试 4 次。
+- **评分公平性**：`must_mention` 数字匹配忽略千分位逗号/空格；`_numbers` 支持“万/亿元”单位换算；`tests/test_quality_bench_v2.py` 覆盖。
+- 结果：后端 2260+ 测试通过；4 个 402 失败任务待充值后重跑补全（其中 3 个产物检查实际为 1.0）。
+
 ## [1.31.0] - 2026-12-28
 ### Harness v2 第一批：DeepSeek Flash 接入、按任务工具包、工作流指导与 usage 修复
 - **模型接入与路由**：本地接入 `deepseek-flash`（DeepSeek-V4.1-Flash，1,048,576 上下文 / 393,216 最大输出），API key 存本机钥匙串（不写仓库/配置）；主模型 `max_tokens` 提升至 32768；`deepseek-flash`/`deepseek-chat` 加入上下文窗口表（修复被误判为 8K 窗口截断的问题）；配置 `deepseek-chat` 作为规划/摘要轻模型 profile。

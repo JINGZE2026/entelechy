@@ -74,8 +74,9 @@ async def run_quality_eval(
     label: str,
     keep_workspaces: bool = False,
     runner: Callable[[dict[str, Any], str, bool], Awaitable[dict[str, Any]]] | None = None,
+    concurrency: int = 1,
 ) -> dict[str, Any]:
-    runner = runner or capability_bench.run_task
+    custom_runner = runner
     try:
         commit = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, text=True
@@ -92,22 +93,42 @@ async def run_quality_eval(
         "provider": cfg.llm.provider,
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
-    records: list[dict[str, Any]] = []
-    for fixture_root, task in tasks:
-        old_root = capability_bench.FIXTURE_DIR
-        capability_bench.FIXTURE_DIR = fixture_root
-        try:
+    sem = asyncio.Semaphore(max(1, int(concurrency or 1)))
+    records_by_index: dict[int, dict[str, Any]] = {}
+
+    async def _run_one(index: int, fixture_root: Path, task: dict[str, Any]) -> None:
+        async with sem:
             print(f"[quality] ▶ {task['id']} ({task['domain']}/{task.get('split', 'dev')})", flush=True)
-            rec = await runner(task, label, keep_workspaces)
-        finally:
-            capability_bench.FIXTURE_DIR = old_root
-        rec.setdefault("split", task.get("split", "dev"))
-        records.append(rec)
-        print(
-            f"[quality] ✔ {task['id']}: status={rec.get('status')} score={rec.get('score')} "
-            f"elapsed={rec.get('elapsed_s')}s",
-            flush=True,
-        )
+            try:
+                if custom_runner is not None:
+                    rec = await custom_runner(task, label, keep_workspaces)
+                else:
+                    rec = await capability_bench.run_task(
+                        task, label, keep_workspaces, fixture_dir=fixture_root,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                rec = {
+                    "id": task["id"], "domain": task["domain"],
+                    "split": task.get("split", "dev"), "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}", "elapsed_s": 0.0,
+                    "iterations": 0, "tool_calls": 0, "approval_interventions": 0,
+                    "total_tokens": 0, "cost_usd": 0.0, "checks": [],
+                    "checks_passed": 0, "checks_total": 0, "score": 0.0,
+                    "deliverables": [], "workspace_files": [], "answer_excerpt": "",
+                }
+            rec.setdefault("split", task.get("split", "dev"))
+            records_by_index[index] = rec
+            print(
+                f"[quality] ✔ {task['id']}: status={rec.get('status')} score={rec.get('score')} "
+                f"elapsed={rec.get('elapsed_s')}s",
+                flush=True,
+            )
+
+    await asyncio.gather(*(
+        _run_one(index, fixture_root, task)
+        for index, (fixture_root, task) in enumerate(tasks)
+    ))
+    records = [records_by_index[index] for index in range(len(tasks))]
     meta["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     meta["task_count"] = len(records)
     meta["overall_score"] = round(sum(float(r.get("score") or 0.0) for r in records) / len(records), 3) if records else 0.0
@@ -126,6 +147,7 @@ async def main_async(argv: list[str] | None = None) -> int:
     parser.add_argument("--splits", default="", help="comma separated splits (dev,holdout)")
     parser.add_argument("--out", default=str(BENCH_DIR / "results"))
     parser.add_argument("--keep-workspaces", action="store_true")
+    parser.add_argument("--concurrency", type=int, default=1, help="parallel task count (default 1)")
     parser.add_argument("--dry-run", action="store_true", help="validate/select tasks without calling models")
     args = parser.parse_args(argv)
 
@@ -148,7 +170,9 @@ async def main_async(argv: list[str] | None = None) -> int:
         )
         return 0
     label = args.label or __version__
-    card = await run_quality_eval(tasks, label=label, keep_workspaces=args.keep_workspaces)
+    card = await run_quality_eval(
+        tasks, label=label, keep_workspaces=args.keep_workspaces, concurrency=args.concurrency,
+    )
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")

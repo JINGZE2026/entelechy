@@ -202,3 +202,30 @@ def test_failure_taxonomy_and_scorecard_report(capsys, tmp_path):
     assert "# Benchmark Scorecard — unit" in proc.stdout
     assert "Failure categories" in proc.stdout
     assert "By split" in proc.stdout
+
+
+def test_numeric_mentions_and_unit_scaling():
+    from benchmarks.capability_bench import _mention_hit, _numbers, score_task
+
+    assert _mention_hit("本季度营收 4860 万元", "4,860")
+    assert _mention_hit("续费率 91.2%", "91.2")
+    assert not _mention_hit("无相关数据", "4,860")
+    nums = _numbers("总营收约 1,292.87 万元，合计 12,928,714.54 元")
+    assert any(abs(v - 12_928_714.54) <= 12_928_714.54 * 0.02 for v in nums)
+
+    import tempfile
+    from pathlib import Path as _Path
+    with tempfile.TemporaryDirectory() as td:
+        ws = _Path(td)
+        (ws / "report.md").write_text("本季度总营收约 1,292.87 万元，趋势稳定。" * 30, encoding="utf-8")
+        (ws / "chart.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 8)
+        checks = score_task(
+            {"id": "t", "domain": "data", "checks": {
+                "deliverable_ext": [".md"], "require_png": True,
+                "ground_truth": "sales_ground_truth.json",
+                "must_mention": ["2025-07"], "total_revenue_tolerance": 0.02,
+            }},
+            ws, set(), fixture_dir=QUALITY_FIXTURES,
+        )
+        passed = {c["check"]: c["passed"] for c in checks}
+        assert passed["total_revenue"] is True
