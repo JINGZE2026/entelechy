@@ -19,6 +19,7 @@
   2. `env -u NODE_OPTIONS /usr/local/bin/npm run tauri build`（managed node 与 `NODE_OPTIONS` 冲突，必须 `env -u`）
   3. `./client/packaging/package_dmg.sh`
   4. 用产物覆盖 `/Applications/Entelechy.app` 并重启应用
+  - 推荐直接运行 `./scripts/release.sh --version X.Y.Z`，它已包含以上步骤、整包签名校验/修复、带回滚的原子安装，并会通过 `scripts/install_gateway_runtime.sh` 刷新 `~/.entelechy/gateway-venv`（IM 网关统一运行时，不再依赖开发仓库 `.venv`）。
 - 跳过第 1 步会导致 `.app` 内仍是旧 sidecar，源码修复不会生效。
 
 ## 项目背景

@@ -383,6 +383,12 @@ GitHub `releases/latest` 比对，有新版则提示并给出下载链接。零�
 
 ## 8. 故障排查
 
+> **运行时说明（1.26+）**：桌面 API 由 `ai.entelechy.backend` 启动 App 内冻结的
+> `Contents/Resources/backend/entelechy-backend`；IM 会话网关（飞书 WS / 微信 iLink）
+> 由 `com.entelechy.daemon` 运行在独立虚拟环境 `~/.entelechy/gateway-venv`，不再依赖
+> 开发仓库的 `.venv`。`scripts/release.sh` 安装阶段会调用
+> `scripts/install_gateway_runtime.sh` 刷新该环境并重启网关。
+
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | **双击后窗口一闪即退**，日志有 `PluginInitialization("shell", "unknown field 'scope'")` | Tauri v1 写法残留：`tauri.conf.json` 里写了 `plugins.shell.scope` | 删掉该字段，把作用域移到 `capabilities/default.json` 的 `shell:allow-spawn` |

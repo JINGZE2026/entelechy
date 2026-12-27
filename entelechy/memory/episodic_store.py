@@ -44,6 +44,89 @@ class ReflectionRecord:
     timestamp: str
 
 
+def _episodic_baseline(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS episodes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            query TEXT NOT NULL,
+            response TEXT NOT NULL,
+            trace_json TEXT NOT NULL,
+            success INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            project TEXT NOT NULL DEFAULT 'default',
+            tags TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    # Lightweight migration for the Memory Center. Existing databases gain an
+    # archive flag without losing episodes.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(episodes)")}
+    if "archived" not in columns:
+        conn.execute("ALTER TABLE episodes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+    if "project" not in columns:
+        conn.execute("ALTER TABLE episodes ADD COLUMN project TEXT NOT NULL DEFAULT 'default'")
+    if "tags" not in columns:
+        conn.execute("ALTER TABLE episodes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS reflections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            episode_id INTEGER NOT NULL,
+            failure_point TEXT NOT NULL,
+            root_cause TEXT NOT NULL,
+            strategy TEXT NOT NULL,
+            linked_skill TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (episode_id) REFERENCES episodes(id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_profile (
+            key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
+            query, response,
+            content='episodes',
+            content_rowid='id'
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON episodes BEGIN
+            INSERT INTO episodes_fts(rowid, query, response)
+            VALUES (new.id, new.query, new.response);
+        END
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS episodes_ad AFTER DELETE ON episodes BEGIN
+            INSERT INTO episodes_fts(episodes_fts, rowid, query, response)
+            VALUES ('delete', old.id, old.query, old.response);
+        END
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE ON episodes BEGIN
+            INSERT INTO episodes_fts(episodes_fts, rowid, query, response)
+            VALUES ('delete', old.id, old.query, old.response);
+            INSERT INTO episodes_fts(rowid, query, response)
+            VALUES (new.id, new.query, new.response);
+        END
+        """
+    )
+
+
 class EpisodicStore:
     """SQLite-based episodic memory with FTS5 full-text search."""
 
@@ -62,6 +145,8 @@ class EpisodicStore:
 
     def _init_db(self) -> None:
         try:
+            from entelechy.core.db_migrations import apply_migrations
+
             # SQLite creates the file but not its parent directory.  Create it
             # here so custom per-project and per-test paths are reliable.
             db_path = Path(self.db_path).expanduser()
@@ -69,89 +154,7 @@ class EpisodicStore:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 self.db_path = str(db_path)
             with sqlite3.connect(self.db_path) as conn:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS episodes (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        query TEXT NOT NULL,
-                        response TEXT NOT NULL,
-                        trace_json TEXT NOT NULL,
-                        success INTEGER NOT NULL DEFAULT 1,
-                        created_at TEXT NOT NULL,
-                        project TEXT NOT NULL DEFAULT 'default',
-                        tags TEXT NOT NULL DEFAULT ''
-                    )
-                    """
-                )
-                # Lightweight migration for the Memory Center. Existing
-                # databases gain an archive flag without losing episodes.
-                columns = {row[1] for row in conn.execute("PRAGMA table_info(episodes)")}
-                if "archived" not in columns:
-                    conn.execute("ALTER TABLE episodes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
-                if "project" not in columns:
-                    conn.execute("ALTER TABLE episodes ADD COLUMN project TEXT NOT NULL DEFAULT 'default'")
-                if "tags" not in columns:
-                    conn.execute("ALTER TABLE episodes ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS reflections (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        episode_id INTEGER NOT NULL,
-                        failure_point TEXT NOT NULL,
-                        root_cause TEXT NOT NULL,
-                        strategy TEXT NOT NULL,
-                        linked_skill TEXT,
-                        created_at TEXT NOT NULL,
-                        FOREIGN KEY (episode_id) REFERENCES episodes(id)
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS user_profile (
-                        key TEXT PRIMARY KEY,
-                        value_json TEXT NOT NULL
-                    )
-                    """
-                )
-                # FTS5 external content table
-                conn.execute(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
-                        query, response,
-                        content='episodes',
-                        content_rowid='id'
-                    )
-                    """
-                )
-                # Triggers to keep FTS index in sync
-                conn.execute(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON episodes BEGIN
-                        INSERT INTO episodes_fts(rowid, query, response)
-                        VALUES (new.id, new.query, new.response);
-                    END
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS episodes_ad AFTER DELETE ON episodes BEGIN
-                        INSERT INTO episodes_fts(episodes_fts, rowid, query, response)
-                        VALUES ('delete', old.id, old.query, old.response);
-                    END
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE ON episodes BEGIN
-                        INSERT INTO episodes_fts(episodes_fts, rowid, query, response)
-                        VALUES ('delete', old.id, old.query, old.response);
-                        INSERT INTO episodes_fts(rowid, query, response)
-                        VALUES (new.id, new.query, new.response);
-                    END
-                    """
-                )
-                conn.commit()
+                apply_migrations(conn, "episodic", [_episodic_baseline])
         except Exception as exc:
             logger.exception("Failed to initialize episodic database: %s", exc)
             raise

@@ -104,6 +104,10 @@ def _score(content: str, terms: set[str]) -> float:
     return sum(min(text.count(t), 5) for t in terms) if terms else 0.0
 
 
+def _explicit_baseline(conn) -> None:
+    conn.executescript(_SCHEMA)
+
+
 class ExplicitMemoryStore:
     def __init__(self, db_path: str | Path | None = None):
         self.db_path = Path(db_path or get_data_paths().db_path)
@@ -120,11 +124,12 @@ class ExplicitMemoryStore:
         return conn
 
     def _init_schema(self) -> None:
+        from entelechy.core.db_migrations import apply_migrations
+
         with self._lock:
             conn = self._connect()
             try:
-                conn.executescript(_SCHEMA)
-                conn.commit()
+                apply_migrations(conn, "explicit_memory", [_explicit_baseline])
             finally:
                 conn.close()
 

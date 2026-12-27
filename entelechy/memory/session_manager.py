@@ -35,6 +35,60 @@ class Session:
     folder: str = ""  # local workspace directory (mirrors Codex's "source folder")
 
 
+def _sessions_m1(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            message_count INTEGER DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS session_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_session_messages_session_id
+        ON session_messages(session_id)
+        """
+    )
+
+
+def _add_column(conn, table: str, definition: str) -> None:
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {definition}")
+    except Exception:
+        pass  # column already exists
+
+
+def _sessions_m2(conn) -> None:
+    _add_column(conn, "sessions", "project TEXT NOT NULL DEFAULT 'default'")
+
+
+def _sessions_m3(conn) -> None:
+    _add_column(conn, "sessions", "folder TEXT NOT NULL DEFAULT ''")
+
+
+def _sessions_m4(conn) -> None:
+    _add_column(conn, "sessions", "summary TEXT")
+
+
+_SESSION_MIGRATIONS = [_sessions_m1, _sessions_m2, _sessions_m3, _sessions_m4]
+
+
 class SessionManager:
     """Manages persistent chat sessions in SQLite."""
 
@@ -62,58 +116,11 @@ class SessionManager:
 
     def _ensure_tables(self) -> None:
         """Create sessions, legacy messages and RunStore tables if needed."""
+        from entelechy.core.db_migrations import apply_migrations
         from entelechy.core.run_store import ensure_run_schema
 
         with self._get_conn() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    message_count INTEGER DEFAULT 0
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS session_messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    timestamp TEXT NOT NULL,
-                    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_session_messages_session_id
-                ON session_messages(session_id)
-                """
-            )
-            # Migrate: add project column to sessions (folder grouping).
-            try:
-                conn.execute(
-                    "ALTER TABLE sessions ADD COLUMN project TEXT NOT NULL DEFAULT 'default'"
-                )
-            except Exception:
-                pass  # column already exists
-            # Migrate: add folder column (local source directory, Codex parity).
-            try:
-                conn.execute(
-                    "ALTER TABLE sessions ADD COLUMN folder TEXT NOT NULL DEFAULT ''"
-                )
-            except Exception:
-                pass
-            # Migrate: add summary column (claude-mem style session summaries —
-            # generated at session end, injected into the next session).
-            try:
-                conn.execute("ALTER TABLE sessions ADD COLUMN summary TEXT")
-            except Exception:
-                pass
+            apply_migrations(conn, "sessions", _SESSION_MIGRATIONS)
             # W02: execution tables live in the same authoritative DB.
             ensure_run_schema(conn)
             conn.commit()

@@ -1663,7 +1663,9 @@ def create_app():
         return FileResponse(target, headers=headers or None)
 
     from entelechy.api_artifacts import register_artifact_routes
+    from entelechy.api_security import register_security_routes
 
+    register_security_routes(app)
     register_artifact_routes(
         app,
         get_artifact_store=lambda: _get_artifact_store(),

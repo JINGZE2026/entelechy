@@ -104,10 +104,10 @@ async def _fallback_fetch(url: str) -> dict[str, Any]:
             "Chrome/120.0.0.0 Safari/537.36"
         ),
     }
-    from entelechy.security.network_policy import BlockedUrlError, safe_http_get
+    from entelechy.security.network_policy import BlockedUrlError, safe_async_client, safe_http_get
 
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, headers={"Accept-Encoding": "identity"}) as client:
+        async with safe_async_client(timeout=15.0, headers={"Accept-Encoding": "identity"}) as client:
             resp = await safe_http_get(client, url, headers=headers)
             resp.raise_for_status()
             html = resp.text

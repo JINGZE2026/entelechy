@@ -278,7 +278,10 @@ if [[ $SKIP_INSTALL -eq 0 ]]; then
         || die "LaunchAgent failed to load: ai.entelechy.backend"
     fi
     if [[ -f "$LAUNCH_DAEMON" ]]; then
-      launchctl bootstrap "gui/$uid" "$LAUNCH_DAEMON" || true
+      # Gateway runtime (com.entelechy.daemon) is owned by the dedicated venv
+      # installer; it bootouts the old job, installs the released tree into
+      # ~/.entelechy/gateway-venv, regenerates the plist, and bootstraps it.
+      PYTHON="$PYTHON_BIN" "$ROOT/scripts/install_gateway_runtime.sh"
       launchctl print "gui/$uid/com.entelechy.daemon" >/dev/null 2>&1 \
         || die "LaunchAgent failed to load: com.entelechy.daemon"
     fi

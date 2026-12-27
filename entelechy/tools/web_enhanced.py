@@ -410,9 +410,9 @@ async def web_extract_structured(
                     "error": "No page loaded. Call web_fetch or browser_navigate first.",
                 }
 
-            from entelechy.security.network_policy import safe_http_get
+            from entelechy.security.network_policy import safe_async_client, safe_http_get
 
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            async with safe_async_client(timeout=15.0) as client:
                 response = await safe_http_get(client, last_url)
                 response.raise_for_status()
             soup = BeautifulSoup(response.text, "html.parser")

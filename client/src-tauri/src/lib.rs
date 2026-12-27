@@ -86,6 +86,110 @@ fn kickstart_daemon(port: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Native webview navigation guard: every WKWebView navigation (initial load,
+// redirect hops, JS location changes) is checked against the backend SSRF
+// policy. Obvious loopback/private literals are blocked even when the backend
+// is unreachable; the backend check fails open only when it cannot be reached
+// (the API it protects would be down anyway).
+// ---------------------------------------------------------------------------
+
+fn host_is_local_literal(host: &str) -> bool {
+    let h = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if h == "localhost"
+        || h == "localhost.localdomain"
+        || h == "metadata.google.internal"
+        || h == "host.docker.internal"
+        || h.ends_with(".localhost")
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+    {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+    }
+    // Non-canonical IPv4 literals (2130706433, 0x7f000001) resolve to loopback.
+    let numeric = if let Some(hex) = h.strip_prefix("0x") {
+        u32::from_str_radix(hex, 16).ok()
+    } else if h.chars().all(|c| c.is_ascii_digit()) {
+        h.parse::<u32>().ok()
+    } else {
+        None
+    };
+    if let Some(n) = numeric {
+        let v4 = std::net::Ipv4Addr::from(n);
+        return v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified();
+    }
+    false
+}
+
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn backend_policy_allows(target: &url::Url) -> bool {
+    use std::io::{Read, Write};
+    let port: u16 = std::env::var("ENTELECHY_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(18755);
+    let addr = format!("127.0.0.1:{port}");
+    let Ok(sock_addr) = addr.parse::<std::net::SocketAddr>() else {
+        return true;
+    };
+    let Ok(mut stream) =
+        std::net::TcpStream::connect_timeout(&sock_addr, Duration::from_millis(400))
+    else {
+        return true;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let encoded = percent_encode_query(target.as_str());
+    let request = format!(
+        "GET /security/network-policy/check?url={encoded} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return true;
+    }
+    let mut body = String::new();
+    if stream.read_to_string(&mut body).is_err() {
+        return true;
+    }
+    if body.contains("\"allowed\":false") {
+        return false;
+    }
+    true
+}
+
+fn navigation_allowed(target: &url::Url) -> bool {
+    if target.scheme() != "http" && target.scheme() != "https" {
+        return true;
+    }
+    let Some(host) = target.host_str() else {
+        return true;
+    };
+    if host_is_local_literal(host) {
+        return false;
+    }
+    backend_policy_allows(target)
+}
+
+// ---------------------------------------------------------------------------
 // Embedded browser: a real child webview (WKWebView on macOS) added to the main
 // window, positioned over the sidebar's browser panel. This is a genuine
 // browser — full JS, login, cookies, XHR — unlike an iframe/proxy.
@@ -110,6 +214,7 @@ fn open_browser(
     if guard.is_none() {
         let app_handle = app.clone();
         let builder = WebviewBuilder::new("browser", tauri::WebviewUrl::External(parsed))
+            .on_navigation(navigation_allowed)
             .on_page_load(move |_wv, _payload| {
                 let _ = app_handle.emit("browser-loaded", ());
             });
@@ -261,6 +366,7 @@ fn browser_open(
     let builder = WebviewBuilder::new(WS_BROWSER_LABEL, tauri::WebviewUrl::External(parsed))
         .data_directory(browser_profile_dir(&app))
         .user_agent(WS_BROWSER_UA)
+        .on_navigation(navigation_allowed)
         .on_page_load(move |webview, payload| {
             let url = payload.url().to_string();
             *app_for_load

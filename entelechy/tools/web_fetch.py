@@ -135,7 +135,7 @@ async def web_fetch(
     """
     max_len = max_length or _MAX_CONTENT_LENGTH
 
-    from entelechy.security.network_policy import BlockedUrlError, safe_http_get, validate_url
+    from entelechy.security.network_policy import BlockedUrlError, safe_async_client, safe_http_get, validate_url
 
     workspace = (context or {}).get("workspace")
     net_decision = validate_url(url, resolve_dns=True, workspace=workspace)
@@ -191,9 +191,8 @@ async def web_fetch(
                     "User-Agent": _UA_ROTATION[attempt - 1],
                     "Referer": f"{parsed.scheme}://{parsed.netloc}/",
                 }
-            async with httpx.AsyncClient(
+            async with safe_async_client(
                 timeout=_TIMEOUT,
-                follow_redirects=False,
                 headers={"Accept-Encoding": "identity"},
             ) as client:
                 resp = await safe_http_get(

@@ -2,6 +2,24 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.26.0] - 2026-12-27
+### Phase 1：运行时统一、安全收尾与数据迁移
+- **DNS rebinding 防护（连接固定）**（`security/network_policy.py`）：
+  - 新增 `resolve_validated_ip()`、`SafeAsyncTransport` 与 `safe_async_client()`：解析一次域名、校验所有解析结果、将实际连接固定到已验证 IP，同时保留原始域名的 Host 头与 TLS SNI（`sni_hostname` 扩展）。
+  - `web_fetch`、浏览器静态回退、`web_extract_structured` 静态回退全部改用 `safe_async_client`，重定向仍由 `safe_http_get` 逐跳校验。
+- **原生浏览器逐跳导航守卫**（`client/src-tauri/src/lib.rs`、新增 `entelechy/api_security.py`）：
+  - 新增 `GET /security/network-policy/check`，复用后端 `validate_url(resolve_dns=True)` 策略。
+  - Rust 侧 `browser` 与 `ws-browser` 两个 WKWebView 挂载 `on_navigation`：初始导航、重定向、JS 跳转都会经过策略检查；回环/内网字面量（含整数/十六进制 IP、localhost、*.local 等）即使后端不可达也会本地拦截，其余情况在后端不可达时 fail-open。
+- **IM 网关统一运行时**（新增 `scripts/install_gateway_runtime.sh`、`scripts/release.sh`）：
+  - `com.entelechy.daemon` 改由独立 `~/.entelechy/gateway-venv` 运行，不再依赖开发仓库 `.venv`；脚本从当前工作树安装、校验版本一致、原子写入 LaunchAgent plist 并重启网关。
+  - `release.sh` 安装阶段自动调用该脚本，使网关运行时随版本发布一起刷新。
+  - 修复 `entelechy daemon --list` 列出网关后仍进入 10 秒重启循环的问题，现在一次性检查后直接退出。
+- **SQLite 统一 schema 版本与迁移框架**（新增 `entelechy/core/db_migrations.py`）：
+  - 按命名空间记录版本（`entelechy_schema_migrations`），迁移按序执行、幂等、失败不推进版本。
+  - `SessionManager`（v4）、`EpisodicStore`（v1）、`ExplicitMemoryStore`（v1）接入；旧数据库首次启动自动补齐列并记录版本，历史数据保留。RunStore 沿用自身 `run_store_meta` 机制。
+- 新增回归：`tests/test_v1260_hardening.py`（DNS 固定、重定向/重绑定、策略端点）与 `tests/test_db_migrations.py`（迁移顺序、幂等、失败回滚、旧库升级）。
+- 说明：签名策略仍为 ad-hoc（Apple Developer ID 付费决策暂缓）；GitHub 远端与 CI 实际执行待 `gh auth login` 后完成。
+
 ## [1.25.1] - 2026-12-27
 ### 安全与执行边界收口（剩余审计项）
 - **SSRF 全面收紧**（`security/network_policy.py`、`tools/web_fetch.py`、`tools/browser.py`、`tools/web_enhanced.py`、`browser/worker.py`）：

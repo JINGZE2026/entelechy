@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
 URL_ARGUMENT_KEYS = {
     "url", "urls", "uri", "href", "endpoint", "target_url", "base_url", "link", "links",
 }
@@ -150,6 +152,108 @@ class BlockedUrlError(ValueError):
     def __init__(self, decision: NetworkDecision) -> None:
         super().__init__(f"{decision.code}: {decision.reason}")
         self.decision = decision
+
+
+def resolve_validated_ip(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+) -> tuple[NetworkDecision, str | None]:
+    """Validate ``url`` and return a resolved IPv4 safe to pin the connection to.
+
+    The second element is None when there is nothing to pin (IP literal hosts,
+    blocked decisions, or IPv6-only resolution — those still get validated,
+    they just connect by hostname).
+    """
+    decision = validate_url(url, allow_loopback=allow_loopback, resolve_dns=True)
+    if not decision.allowed:
+        return decision, None
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return decision, None
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return decision, None
+    except ValueError:
+        pass
+    if host and all(ch in "0123456789abcdefABCDEFxX." for ch in host):
+        # Non-canonical IPv4 literal; validate_url already checked the value.
+        return decision, None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        return NetworkDecision(False, "dns_failed", f"DNS resolution failed: {exc}"), None
+    for info in infos:
+        if info[0] != socket.AF_INET:
+            continue
+        candidate = str(info[4][0])
+        if _check_ip(candidate, allow_loopback=allow_loopback).allowed:
+            return decision, candidate
+    return decision, None
+
+
+class SafeAsyncTransport(httpx.AsyncHTTPTransport):
+    """Transport that pins every connection to a validated, resolved IP.
+
+    Closes the DNS-rebinding window: the hostname is resolved once here, all
+    resolved addresses are validated, and the connection then goes to that
+    exact IP. The original hostname stays in the Host header (set by httpx)
+    and in TLS SNI (``sni_hostname`` extension), so virtual hosting and
+    certificate verification keep working.
+    """
+
+    def __init__(self, *args: Any, allow_loopback: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._allow_loopback = allow_loopback
+
+    async def handle_async_request(self, request: Any) -> Any:
+        import httpcore
+
+        url = request.url
+        raw_host = url.host
+        host = raw_host.decode("ascii") if isinstance(raw_host, bytes) else str(raw_host)
+        raw_scheme = url.scheme
+        scheme = raw_scheme.decode("ascii") if isinstance(raw_scheme, bytes) else str(raw_scheme)
+        if scheme in {"http", "https"} and host:
+            port = url.port or (443 if scheme == "https" else 80)
+            decision, pinned = resolve_validated_ip(
+                f"{scheme}://{host}:{port}", allow_loopback=self._allow_loopback
+            )
+            if not decision.allowed:
+                raise BlockedUrlError(decision)
+            if pinned and pinned != host:
+                request.extensions = dict(request.extensions or {})
+                request.extensions["sni_hostname"] = host
+                request.url = httpcore.URL(
+                    scheme=raw_scheme,
+                    host=pinned.encode("ascii"),
+                    port=url.port,
+                    target=url.target,
+                )
+        return await super().handle_async_request(request)
+
+
+def safe_async_client(
+    *,
+    timeout: Any = None,
+    headers: dict[str, str] | None = None,
+    allow_loopback: bool = False,
+    **client_kwargs: Any,
+) -> httpx.AsyncClient:
+    """httpx.AsyncClient with connection pinning and redirects disabled.
+
+    Redirects must be driven through ``safe_http_get`` so every hop is
+    re-validated before it is followed.
+    """
+    client_kwargs.setdefault("follow_redirects", False)
+    return httpx.AsyncClient(
+        transport=SafeAsyncTransport(allow_loopback=allow_loopback),
+        timeout=timeout,
+        headers=headers,
+        **client_kwargs,
+    )
 
 
 async def safe_http_get(

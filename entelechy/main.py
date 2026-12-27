@@ -2467,7 +2467,9 @@ def daemon(
             console.print("[yellow]Restarting in 30 seconds...[/yellow]")
             _time.sleep(30)
         else:
-            # Normal exit (e.g. list_only) — don't restart
+            if list_gateways:
+                # --list is a one-shot inspection: exit instead of restarting.
+                break
             console.print("[yellow]Daemon exited normally. Restarting in 10 seconds...[/yellow]")
             _time.sleep(10)
 
