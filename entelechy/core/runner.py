@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 from dataclasses import asdict, dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Optional
 
 from entelechy.core.approval_service import ApprovalService
 from entelechy.core.attachments import compose_user_content
@@ -57,7 +57,7 @@ from entelechy.core.task_planner import (
 from entelechy.models.llm_adapter import LLMAdapter, Message
 
 logger = logging.getLogger(__name__)
-EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
+EventCallback = Callable[[dict[str, Any]], Optional[Awaitable[None]]]
 
 # C1: 检索/取证类工具（预算提示按此统计，避免模型无限检索耗尽工具预算）。
 _RETRIEVAL_TOOLS = frozenset({
