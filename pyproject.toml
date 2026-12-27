@@ -138,9 +138,9 @@ omit = [
 ]
 
 [tool.coverage.report]
-# Coverage ratchet: current baseline is ~66%; raise this deliberately as tests
-# are added instead of letting the gate drift below reality.
-fail_under = 65
+# Coverage ratchet: raised from 65 to 66 after the P3 quality/memory test
+# additions (measured 66.70%); raise again only with real new coverage.
+fail_under = 66
 show_missing = true
 exclude_lines = [
     "pragma: no cover",
