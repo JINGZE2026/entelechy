@@ -171,6 +171,8 @@ if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
   [[ -f "$UPDATER_KEY_PATH" ]] || die "missing updater signing key: $UPDATER_KEY_PATH (run: npx tauri signer generate -w \"$UPDATER_KEY_PATH\")"
   export TAURI_SIGNING_PRIVATE_KEY="$(cat "$UPDATER_KEY_PATH")"
 fi
+# An empty password must be explicit, otherwise the CLI tries to prompt on a TTY.
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
 (cd "$CLIENT_DIR" && env -u NODE_OPTIONS npm run tauri build -- --bundles app)
 ls -1 "$CLIENT_DIR"/src-tauri/target/release/bundle/macos/*.sig >/dev/null 2>&1 \
   || echo "WARN: no updater .sig artifact found (check TAURI_SIGNING_PRIVATE_KEY setup)"
