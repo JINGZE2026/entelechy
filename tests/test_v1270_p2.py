@@ -1,9 +1,24 @@
 """P2 regressions: tool contract coverage after builtin-tools split."""
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 from entelechy.config import AgentConfig
 from entelechy.tools import register_builtin_tools
 from entelechy.tools.registry import ToolRegistry
+
+
+def test_architecture_guard_enforces_legacy_facade_boundary():
+    root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, str(root / "scripts" / "architecture_guard.py")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "ARCHITECTURE_GUARD_OK" in proc.stdout
+    assert "legacy_importers=3" in proc.stdout
 
 
 def _registry() -> ToolRegistry:
