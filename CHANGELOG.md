@@ -2,6 +2,15 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.32.1] - 2026-12-28
+### 修复模型鉴权失败（401）：路由/轻模型 profile 继承 provider base_url
+- **根因**：`LLMConfig` 未显式提供 `base_url` 时保持 `None`；ModelRouter 的 profile（如 `deepseek-chat`）以 `LLMConfig(provider=..., model=...)` 构造，适配器回退到 `https://api.openai.com/v1`，使用 DeepSeek Key 请求 OpenAI 导致 HTTP 401「模型鉴权失败」。同时主配置被改回 `dots` 后，任务仍被路由到 `deepseek-chat` profile，问题必现。
+- **修复**：
+  - `LLMConfig` 新增 `base_url` 默认填充：未显式指定时按 `PROVIDER_PRESETS[provider]["base_url"]` 解析（`validate_default=True`），显式 `base_url` 保持不变。
+  - `build_model_router` 为同 provider 的 profile 继承主配置的 `base_url` 与 `api_key`（跨 provider 时使用各自预设 base_url 与钥匙串 Key）；并调整顺序为先注册 `default` profile 再应用 `routing` 映射，使 `chat -> default` 能正确路由到主模型（deepseek-flash），light_profile 仍用于规划/摘要，同时保留自动降级链。
+  - 新增 `tests/test_model_router_provider_urls.py`（3 项）：验证 deepseek/dots 预设 URL 填充、同 provider 自定义代理 URL 继承、`chat -> default` 路由与 fallback 链包含 `deepseek-chat`。
+- **验证**：本机恢复主配置为 `deepseek/deepseek-flash`（`https://api.deepseek.com/v1`，Key 保存在钥匙串）并重启后端后，`/health` 显示 `provider=deepseek`、`/config/llm/test` 返回 `ok=true`、真实 `/task/stream` 探针任务（“只回复：pong”）成功输出 `pong`；1.32.1 构建安装后恢复 routing（chat→default，light_profile=deepseek-chat）并复测通过。
+
 ## [1.32.0] - 2026-12-28
 ### P1 全部完成：视觉 QA、PTC 代码模式、全路径工具包、审批 UX、观测预算与延迟优化
 - **PPT/DOCX 渲染级视觉 QA**：新增 `entelechy/core/docx_render_audit.py`，对 DOCX 做几何/版式审计（页面与页边距有效性、图片超宽/超高、表格列宽溢出、显式分页符导致空白页风险、空文档、过小字号）并支持 LibreOffice→PDF→PNG / macOS QuickLook 渲染像素审计（`ENTELECHY_DOCX_RENDER=0` 可禁用）；`make_docx` 始终返回 `layout_audit`/`visual_audit` 与可行动 warnings（工具路径 `render_check=True`），`quality_rubric` 新增 DOCX `visual_render` 项，独立验证器 `layout_qa` 覆盖 DOCX。PPT/DOCX 渲染审计增加按路径+mtime+size 的进程内缓存，避免生成与 rubric 重复渲染。

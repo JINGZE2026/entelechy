@@ -314,8 +314,25 @@ class LLMConfig(BaseModel):
     )
     base_url: str | None = Field(
         default=None,
+        validate_default=True,
         description="Custom base URL for OpenAI-compatible API",
     )
+
+    @field_validator("base_url", mode="after")
+    @classmethod
+    def _default_base_url(cls, v: str | None, info) -> str | None:
+        """Fall back to the provider preset base URL when omitted.
+
+        Router/light profiles are constructed as ``LLMConfig(provider=...,
+        model=...)`` without a base_url; leaving it None sent non-OpenAI
+        provider keys to api.openai.com and caused HTTP 401 auth failures.
+        """
+        if v and str(v).strip():
+            return str(v).strip()
+        provider = str((info.data or {}).get("provider") or "")
+        preset = PROVIDER_PRESETS.get(provider) or {}
+        preset_url = str(preset.get("base_url") or "").strip()
+        return preset_url or None
     temperature: float = Field(
         default=0.7,
         ge=0.0,

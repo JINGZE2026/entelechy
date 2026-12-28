@@ -55,8 +55,13 @@ def build_model_router(config: Any, default_adapter: Any) -> Any:
         if routing_cfg is None:
             return None
         registered: set[str] = set()
+        main_provider = str(getattr(config.llm, "provider", "") or "")
+        main_base_url = str(getattr(config.llm, "base_url", "") or "").strip()
+        main_api_key = str(getattr(config.llm, "api_key", "") or "")
         for prof in getattr(routing_cfg, "profiles", []) or []:
-            llm_cfg = LLMConfig(provider=prof.provider, model=prof.model)
+            base_url = main_base_url if (prof.provider == main_provider and main_base_url) else None
+            api_key = main_api_key if (prof.provider == main_provider and main_api_key) else None
+            llm_cfg = LLMConfig(provider=prof.provider, model=prof.model, base_url=base_url, api_key=api_key)
             if not llm_cfg.api_key and prof.provider not in ("local",):
                 logger.info("Router profile %s skipped: no API key for '%s'", prof.name, prof.provider)
                 continue
@@ -78,14 +83,6 @@ def build_model_router(config: Any, default_adapter: Any) -> Any:
                 tags=list(getattr(prof, "task_types", []) or []),
             ))
             registered.add(prof.name)
-        if getattr(routing_cfg, "routing", None):
-            for task_name, profile_name in routing_cfg.routing.items():
-                try:
-                    task_enum = TaskType(task_name)
-                except ValueError:
-                    logger.warning("ModelRouter: unknown task type '%s'", task_name)
-                    continue
-                router.set_task_routing(task_enum, [profile_name])
         if "default" not in registered:
             router.add_profile(ModelProfile(
                 name="default",
@@ -95,6 +92,14 @@ def build_model_router(config: Any, default_adapter: Any) -> Any:
                 priority=0,
             ))
         router.set_default("default")
+        if getattr(routing_cfg, "routing", None):
+            for task_name, profile_name in routing_cfg.routing.items():
+                try:
+                    task_enum = TaskType(task_name)
+                except ValueError:
+                    logger.warning("ModelRouter: unknown task type '%s'", task_name)
+                    continue
+                router.set_task_routing(task_enum, [profile_name])
         return router
     except Exception as exc:  # noqa: BLE001
         logger.warning("Native runtime model router init failed: %s", exc)
