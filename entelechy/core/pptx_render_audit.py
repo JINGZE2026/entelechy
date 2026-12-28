@@ -9,6 +9,7 @@ raises: missing renderers simply yield ``renderer: "none"``.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import shutil
@@ -200,9 +201,21 @@ def _quicklook_render(pptx_path: Path, out_dir: Path, timeout: int = 15) -> list
     return sorted(out_dir.glob("*.png"))[:1]
 
 
+_AUDIT_CACHE: dict[tuple[str, int, int, str], dict[str, Any]] = {}
+
+
 def audit_pptx_render(pptx_path: str | Path) -> dict[str, Any]:
     """Render + audit a PPTX deck; returns a structured verdict."""
     path = Path(pptx_path)
+    try:
+        stat = path.stat()
+        env_flag = os.environ.get("ENTELECHY_PPT_RENDER", "1").strip().lower()
+        cache_key = (str(path.resolve()), int(stat.st_mtime_ns), int(stat.st_size), env_flag)
+        cached = _AUDIT_CACHE.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
+    except OSError:
+        cache_key = None
     if not path.is_file():
         return {
             "ok": False, "renderer": "none", "rendered_slides": 0,
@@ -241,7 +254,7 @@ def audit_pptx_render(pptx_path: str | Path) -> dict[str, Any]:
 
     errors = [item for item in issues if item.get("severity") == "error"]
     penalty = min(60, len(issues) * 8 + len(errors) * 10)
-    return {
+    result = {
         "ok": len(errors) == 0,
         "renderer": renderer,
         "rendered_slides": rendered,
@@ -249,3 +262,8 @@ def audit_pptx_render(pptx_path: str | Path) -> dict[str, Any]:
         "issue_count": len(issues),
         "score": max(0, 100 - penalty),
     }
+    if cache_key is not None:
+        if len(_AUDIT_CACHE) >= 64:
+            _AUDIT_CACHE.pop(next(iter(_AUDIT_CACHE)))
+        _AUDIT_CACHE[cache_key] = copy.deepcopy(result)
+    return result

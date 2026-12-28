@@ -673,6 +673,27 @@ class AgentConfig(BaseModel):
         ge=0.0,
         description="单次 run 的费用预算（USD，按 llm.cost_per_1k_* 估算），None=不限制",
     )
+    daily_cost_usd: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="每日费用预算（USD，本地自然日累计），None=不限制",
+    )
+    daily_token_limit: int | None = Field(
+        default=None,
+        ge=1000,
+        description="每日 Token 预算（本地自然日累计），None=不限制",
+    )
+    budget_action: str = Field(
+        default="warn",
+        pattern="^(warn|block)$",
+        description="超出每日预算时的动作：warn=仅告警继续，block=阻止新 run 继续调用模型",
+    )
+    budget_warn_ratio: float = Field(
+        default=0.8,
+        ge=0.1,
+        le=1.0,
+        description="预算预警比例（达到该比例状态变为 warn）",
+    )
     context_compress_at_tokens: int = Field(
         default=64000,
         ge=0,

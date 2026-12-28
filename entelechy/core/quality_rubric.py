@@ -810,6 +810,33 @@ def _document_items(ws: Path | None, task_text: str, plan_hints: list[str], invo
             "tables", "要求的数据表已包含", tables >= 1, f"tables={tables}",
             "在文档中加入真实数据表格（make_docx 的 tables 参数）",
         ))
+    if main.suffix.lower() == ".docx":
+        # P1: 渲染级视觉 QA（几何审计始终执行；无渲染器时仍按 error 判定）。
+        try:
+            from entelechy.core.docx_render_audit import audit_docx_render
+
+            audit = audit_docx_render(main)
+            issues = list(audit.get("issues") or [])
+            errors = [i for i in issues if str(i.get("severity")) == "error"]
+            renderer = str(audit.get("renderer") or "none")
+            ok = not errors
+            if renderer == "none":
+                detail = "无可用渲染器（LibreOffice/QuickLook），跳过渲染级检查"
+                if errors:
+                    detail += "；" + "；".join(str(e.get("message") or "") for e in errors[:2])
+            else:
+                detail = (
+                    f"renderer={renderer}, rendered={audit.get('rendered_pages', 0)}, "
+                    f"issues={audit.get('issue_count', 0)}"
+                )
+                if errors:
+                    detail += "；" + "；".join(str(e.get("message") or "") for e in errors[:2])
+            items.append(RubricItem(
+                "visual_render", "渲染级视觉检查通过", ok, detail,
+                "修复文档空白页/表格或图片溢出/无效页边距后重新生成 Word 文档",
+            ))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("docx render audit skipped in rubric: %s", exc)
     refs = _reference_entries(text)
     markers = _citation_markers(text)
     if refs or markers or _task_mentions(task_text, ("引用", "参考文献", "引注")):

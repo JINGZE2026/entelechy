@@ -16,22 +16,22 @@ from typing import Any
 TASK_TOOL_PACKS: dict[str, tuple[str, ...]] = {
     "data": (
         "analyze_spreadsheet", "duckdb_query", "run_python_analysis",
-        "make_chart", "make_xlsx", "file_read", "file_write", "file_list",
+        "ptc_run", "make_chart", "make_xlsx", "file_read", "file_write", "file_list",
     ),
     "ppt": (
         "make_pptx", "artifact_export", "artifact_list", "analyze_spreadsheet",
-        "duckdb_query", "file_read", "file_write",
+        "duckdb_query", "ptc_run", "file_read", "file_write",
     ),
     "document": (
         "make_docx", "make_xlsx", "artifact_export", "artifact_list",
-        "analyze_spreadsheet", "file_read", "file_write", "read_file",
+        "analyze_spreadsheet", "ptc_run", "file_read", "file_write", "read_file",
     ),
     "paper": (
-        "paper_outline", "paper_build", "web_search", "web_fetch",
+        "paper_outline", "paper_build", "web_search", "web_fetch", "ptc_run",
         "read_file", "file_read", "file_write",
     ),
     "research": (
-        "deep_research", "web_search", "web_fetch", "read_file",
+        "deep_research", "web_search", "web_fetch", "ptc_run", "read_file",
         "file_read", "file_write",
     ),
     "coding": (
@@ -45,7 +45,7 @@ TASK_TOOL_PACKS: dict[str, tuple[str, ...]] = {
     ),
     "general": (
         "file_read", "read_file", "file_write", "file_list", "web_search",
-        "web_fetch", "skill_list", "skill_run", "memory_search",
+        "web_fetch", "ptc_run", "skill_list", "skill_run", "memory_search",
         "memory_remember", "artifact_list",
     ),
 }
@@ -54,16 +54,16 @@ TASK_GUIDANCE: dict[str, str] = {
     "data": (
         "【数据分析工作流】先用 analyze_spreadsheet 或 duckdb_query 查看数据结构/列名/关键汇总；"
         "用 run_python_analysis 一次完成清洗、计算和图表，确保所有关键数字来自同一计算结果；"
-        "报告必须引用真实文件名/路径，交付前核对总额、区域差异与异常点。"
+        "报告必须引用真实文件名/路径，交付前核对总额、区域差异与异常点；多步只读取数/校验可用 ptc_run 一次编排，减少往返。"
     ),
     "ppt": (
         "【PPT 工作流】先列页面大纲并确认页数；直接用 make_pptx 的结构化 slides 一次生成完整演示稿，"
         "多样使用 kpi/chart/table/steps/cards/timeline/compare/quote/agenda 版式，避免文字墙（每页 ≤5 条、每条 ≤28 字）；"
-        "数据来自 analyze_spreadsheet/duckdb_query 的实际结果；生成后用 artifact_export 导出到工作区并核对页数与关键数字。"
+        "数据来自 analyze_spreadsheet/duckdb_query/ ptc_run 的实际结果；生成后用 artifact_export 导出到工作区并核对页数与关键数字。"
     ),
     "document": (
         "【文档工作流】先确定章节大纲；用 make_docx 的 sections/tables 生成真实 DOCX（标题层级、表格、关键数字齐全），"
-        "避免空话和重复；生成后用 artifact_export 导出到工作区并确认文件存在。"
+        "避免空话和重复；读取/核对多个资料可用 ptc_run 批量完成；生成后用 artifact_export 导出到工作区并确认文件存在。"
     ),
     "paper": (
         "【论文工作流】先 paper_outline 生成章节与引用目标；用 web_search/web_fetch 获取可核验来源；"
@@ -71,7 +71,7 @@ TASK_GUIDANCE: dict[str, str] = {
     ),
     "research": (
         "【深度研究工作流】先拆解 3–4 个子问题；使用 deep_research 或 web_search/web_fetch 收集带来源的证据；"
-        "报告按章节组织，关键论断带来源链接，最后核对引用完整性并输出结构化交付物。"
+        "报告按章节组织，关键论断带来源链接，可用 ptc_run 汇总多条只读证据；最后核对引用完整性并输出结构化交付物。"
     ),
     "coding": (
         "【编码工作流】先读取项目结构与相关文件；修改前明确失败测试或目标行为；优先最小补丁并保留现有测试断言；"

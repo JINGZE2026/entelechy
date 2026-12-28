@@ -85,6 +85,30 @@ export interface ExecutionReport {
   quality?: TurnQuality | null;
 }
 
+export interface ApprovalPreviewDiff {
+  unified: string;
+  added_lines: number;
+  removed_lines: number;
+  truncated?: boolean;
+}
+
+export interface ApprovalPreviewRisk {
+  code: string;
+  reason: string;
+  level: "low" | "medium" | "high" | string;
+}
+
+export interface ApprovalPreview {
+  tool?: string;
+  kind: string;
+  title: string;
+  target: string;
+  summary: string;
+  diff?: ApprovalPreviewDiff | null;
+  risk: ApprovalPreviewRisk;
+  details?: Record<string, unknown>;
+}
+
 export interface StreamEvent {
   type: StreamEventType;
   content?: string | null;
@@ -98,6 +122,7 @@ export interface StreamEvent {
   success?: boolean;
   requires_confirmation?: boolean;
   request_id?: string;
+  preview?: ApprovalPreview | null;
   run_id?: string;
   seq?: number;
   model_attempt?: number;
@@ -220,6 +245,79 @@ export interface SkillItem {
   use_count: number;
   success_rate: number;
   created_at: string;
+}
+
+export interface ObservabilityCostSummary {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cache_hit_tokens: number;
+  cache_miss_tokens: number;
+  cache_hit_rate: number;
+  by_model?: Record<string, {
+    calls?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    cost_usd?: number;
+    cache_hit_tokens?: number;
+    cache_miss_tokens?: number;
+  }>;
+  by_session?: Record<string, { calls?: number; total_tokens?: number; cost_usd?: number }>;
+}
+
+export interface ObservabilityBudget {
+  status: "ok" | "warn" | "block";
+  reasons: string[];
+  today: ObservabilityCostSummary;
+  limits: {
+    max_total_tokens: number | null;
+    max_cost_usd: number | null;
+    daily_cost_usd: number | null;
+    daily_token_limit: number | null;
+    budget_action: "warn" | "block";
+    budget_warn_ratio: number;
+  };
+  ratios: { daily_cost: number; daily_tokens: number };
+}
+
+export interface ObservabilityRunRow {
+  run_id: string;
+  session_id?: string;
+  status?: string;
+  task?: string;
+  created_at?: number;
+  updated_at?: number;
+  total_tokens: number;
+  cost_usd: number;
+  cache_hit_rate: number;
+  iterations: number;
+}
+
+export interface ObservabilitySummaryResp {
+  generated_at: number;
+  window: { day_start: number; day_end: number };
+  cost: {
+    total: ObservabilityCostSummary;
+    today: ObservabilityCostSummary;
+    by_model: NonNullable<ObservabilityCostSummary["by_model"]>;
+    by_session: NonNullable<ObservabilityCostSummary["by_session"]>;
+  };
+  budget: ObservabilityBudget;
+  runs: {
+    total: number;
+    by_status: Record<string, number>;
+    recent: ObservabilityRunRow[];
+  };
+  scorecards: { count: number; latest?: { label?: string; overall_score?: number; model?: string; finished_at?: string } | null };
+}
+
+export interface BudgetConfigResp {
+  ok?: boolean;
+  settings: ObservabilityBudget["limits"];
+  status: ObservabilityBudget;
 }
 
 export interface ConfigResp {
@@ -360,6 +458,7 @@ export interface Turn {
     request_id?: string;
     run_id?: string;
     seq?: number;
+    preview?: ApprovalPreview | null;
   } | null;
   /** Replayed historical approvals (a single run may request several). */
   authorizations?: NonNullable<Turn["authorization"]>[];

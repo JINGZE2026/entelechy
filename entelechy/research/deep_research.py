@@ -22,6 +22,23 @@ from entelechy.tools.web_search import web_search
 
 logger = logging.getLogger(__name__)
 
+# Upper bound for concurrent facet researchers (plan_facets returns <= 4).
+_MAX_PARALLEL_FACETS = 4
+
+
+def _search_impl_key(fn: Any) -> str:
+    """Stable discriminator for the active web_search callable.
+
+    Keeps cached results from one implementation (e.g. a test stub) from
+    leaking into another while remaining stable across calls in production.
+    """
+    code = getattr(fn, "__code__", None)
+    module = getattr(fn, "__module__", "")
+    qualname = getattr(fn, "__qualname__", getattr(fn, "__name__", ""))
+    if code is not None:
+        return f"{module}.{qualname}#{code.co_firstlineno}"
+    return f"{module}.{type(fn).__module__}.{type(fn).__qualname__}#{id(fn)}"
+
 
 async def plan_facets(topic: str, config: AgentConfig, llm=None) -> list[str]:
     """Break a topic into 3-4 non-overlapping research sub-questions."""
@@ -590,10 +607,23 @@ async def research_facet(
 
     async def _search_wave(query: str, extra_queries: list[str] | None = None) -> int:
         added = 0
-        try:
-            search = await web_search(
+        from entelechy.tools.search_cache import cached_call
+
+        cache_payload = {
+            "query": query,
+            "max_results": max_results,
+            "fetch_content": True,
+            "queries": list(extra_queries) if extra_queries else None,
+            "_impl": _search_impl_key(web_search),
+        }
+
+        async def _do_search() -> dict[str, Any]:
+            return await web_search(
                 query, max_results=max_results, fetch_content=True, queries=extra_queries
             )
+
+        try:
+            search = await cached_call("web_search", cache_payload, _do_search)
         except Exception as exc:
             logger.warning("facet web_search failed: %s", exc)
             return 0
@@ -777,7 +807,7 @@ async def run_deep_research(
     if facets is None:
         facets = await plan_facets(topic, config, llm)
 
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(max(1, min(len(facets), _MAX_PARALLEL_FACETS)))
     total = len(facets)
     done_count = 0
 
@@ -940,14 +970,12 @@ async def run_deep_research(
         claim_support = await _verify_claim_support(report, all_sources, config)
         if not claim_support.get("skipped"):
             citation_audit["claim_support"] = claim_support
-    # B10: reference dedupe / grading / DOI metadata verification on the report.
+    # Reference dedupe / grading / DOI metadata verification is performed once:
+    # make_docx audits reference sections itself and returns ``reference_check``
+    # for reports whose heading make_docx recognizes; reuse that instead of
+    # repeating the network verification, and only audit here otherwise.
     reference_audit: dict[str, Any] | None = None
-    try:
-        from entelechy.research.reference_verify import audit_references
-
-        reference_audit = await audit_references(report, verify=True)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("deep_research reference audit failed: %s", exc)
+    docx_reference_check: dict[str, Any] | None = None
 
     slug = re.sub(r"[^\w一-鿿-]+", "_", topic)[:40].strip("_") or "topic"
     ts = time.strftime("%Y%m%d-%H%M%S")
@@ -989,11 +1017,23 @@ async def run_deep_research(
                 "filename": actual_name,
                 "url": dr.get("url", f"/generated/{actual_name}"),
             }
+            if isinstance(dr.get("reference_check"), dict):
+                docx_reference_check = dr["reference_check"]
         else:
             docx_result = {"filename": docx_name, "url": ""}
     except Exception as exc:
         logger.warning("docx report export failed: %s", exc)
         docx_result = {"filename": docx_name, "url": ""}
+
+    if docx_reference_check is not None:
+        reference_audit = docx_reference_check
+    else:
+        try:
+            from entelechy.research.reference_verify import audit_references
+
+            reference_audit = await audit_references(report, verify=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("deep_research reference audit failed: %s", exc)
 
     pptx_result: dict[str, str] = {}
     if export_pptx:

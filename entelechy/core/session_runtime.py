@@ -233,13 +233,22 @@ class NativeAgentAdapter:
             executor=self.runtime.executor,
             sandbox=getattr(self.runtime, "sandbox", None),
         )
-        runner = create_runner(
-            services,
-            policy=AgentRuntimePolicy.from_config(self.config),
-            context={
+        from entelechy.core.runner_prompt import DEFAULT_RUNNER_SYSTEM_PROMPT
+        from entelechy.tools.task_packs import apply_runner_v2
+
+        context, system_prompt = apply_runner_v2(
+            prompt,
+            {
                 "workspace": self.session_workspace or "",
                 "session_id": self.session_id,
             },
+            DEFAULT_RUNNER_SYSTEM_PROMPT,
+        )
+        runner = create_runner(
+            services,
+            policy=AgentRuntimePolicy.from_config(self.config),
+            system_prompt=system_prompt,
+            context=context,
         )
         result = await runner.run(prompt, session_id=self.session_id)
         return SimpleNamespace(
@@ -282,14 +291,23 @@ async def run_native_task_once(
         executor=runtime.executor,
         sandbox=getattr(runtime, "sandbox", None),
     )
+    from entelechy.core.runner_prompt import DEFAULT_RUNNER_SYSTEM_PROMPT
+    from entelechy.tools.task_packs import apply_runner_v2
+
+    context, system_prompt = apply_runner_v2(
+        task,
+        {
+            "workspace": getattr(runtime, "session_workspace", "") or "",
+            "session_id": session_id,
+        },
+        DEFAULT_RUNNER_SYSTEM_PROMPT,
+    )
     runner = create_runner(
         services,
         policy=AgentRuntimePolicy.from_config(config),
         worker_id=f"task-{session_id}",
-        context={
-            "workspace": getattr(runtime, "session_workspace", "") or "",
-            "session_id": session_id,
-        },
+        system_prompt=system_prompt,
+        context=context,
     )
     try:
         return await runner.run(task, session_id=session_id)
@@ -435,14 +453,23 @@ class NativeBackgroundAgent:
             executor=runtime.executor,
             sandbox=getattr(runtime, "sandbox", None),
         )
+        from entelechy.core.runner_prompt import DEFAULT_RUNNER_SYSTEM_PROMPT
+        from entelechy.tools.task_packs import apply_runner_v2
+
+        context, system_prompt = apply_runner_v2(
+            prompt,
+            {
+                "workspace": self.session_workspace or "",
+                "session_id": self.session_id,
+            },
+            DEFAULT_RUNNER_SYSTEM_PROMPT,
+        )
         runner = create_runner(
             services,
             policy=AgentRuntimePolicy.from_config(self.config),
             worker_id=f"bg-{self.session_id}",
-            context={
-                "workspace": self.session_workspace or "",
-                "session_id": self.session_id,
-            },
+            system_prompt=system_prompt,
+            context=context,
             on_event=_on_event,
         )
         run_id_holder = {"run_id": ""}

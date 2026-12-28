@@ -216,6 +216,9 @@ class LegacyEventAdapter:
                 "input_tokens": payload.get("input_tokens"),
                 "output_tokens": payload.get("output_tokens"),
                 "total_tokens": payload.get("total_tokens"),
+                "cache_hit_tokens": payload.get("cache_hit_tokens"),
+                "cache_miss_tokens": payload.get("cache_miss_tokens"),
+                "cache_hit_rate": payload.get("cache_hit_rate"),
                 "cost_usd": payload.get("cost_usd"),
                 "elapsed_s": payload.get("elapsed_s"),
             })]
@@ -245,6 +248,20 @@ class LegacyEventAdapter:
                         arguments = inv.get("arguments") or {}
                 except Exception:
                     arguments = {}
+            preview = None
+            try:
+                from entelechy.core.approval_preview import build_approval_preview
+
+                workspace = ""
+                if self.store is not None and payload.get("request_id"):
+                    approval = self.store.get_approval(payload["request_id"])
+                    if approval:
+                        workspace = str(approval.get("workspace") or "")
+                preview = build_approval_preview(
+                    str(payload.get("tool_name") or ""), arguments, workspace
+                )
+            except Exception:  # noqa: BLE001
+                preview = None
             return [out({
                 "type": "phase",
                 "phase": "authorization",
@@ -253,6 +270,7 @@ class LegacyEventAdapter:
                 "requires_confirmation": True,
                 "request_id": payload.get("request_id"),
                 "arguments": arguments,
+                "preview": preview,
             })]
         if event_type in {"run.pause_requested", "run.paused"}:
             return [out({"type": "phase", "phase": "paused", "detail": "任务已暂停"})]

@@ -113,6 +113,7 @@ READ_ONLY_SCOPES: dict[str, str] = {
     "duckdb_query": "read",
     "paper_outline": "none",
     "job_status": "read",
+    "ptc_run": "none",
 }
 
 # Side-effect tools: name -> (scope, idempotency_support).
@@ -244,6 +245,7 @@ CORE_TOOLS: set[str] = {
     "mcp_list_tools",
     "mcp_call_tool",
     "suggest_next",
+    "ptc_run",
 }
 
 OFFICE_TOOLS: set[str] = {

@@ -176,9 +176,12 @@ def register_runs_goals_routes(app: FastAPI, *, AgentConfig, Any, HTTPException,
                 continue
             inv = store.get_tool_invocation(approval["invocation_id"]) or {}
             spec = run.get("spec") if isinstance(run.get("spec"), dict) else {}
+            from entelechy.core.approval_preview import preview_for_approval
+
             items.append({
                 **approval,
                 "arguments": inv.get("arguments") or {},
+                "preview": preview_for_approval(approval, inv, run),
                 "session_id": run.get("session_id"),
                 "run_status": run.get("status"),
                 "folder": spec.get("folder", "") if isinstance(spec, dict) else "",

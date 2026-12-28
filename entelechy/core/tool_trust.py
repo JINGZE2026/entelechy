@@ -9,6 +9,9 @@ TAINTING_TOOLS = frozenset({
     "web_search", "web_fetch", "deep_research", "browser_navigate",
     "browser_interact", "browser_click", "browser_fill", "browser_screenshot",
     "browser_extract", "mcp_call_tool", "mcp_list_tools", "memory_search",
+    # P1 programmatic tool calling can orchestrate web_search/web_fetch, so its
+    # aggregated output may carry external content and must taint the run.
+    "ptc_run",
 })
 
 

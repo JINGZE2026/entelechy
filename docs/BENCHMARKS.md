@@ -52,6 +52,8 @@ python benchmarks/scorecard_report.py --input <card.json> --json-out summary.jso
   - `timeout` / `budget_limit` / `policy_approval` / `model_gateway` / `tool_execution` / `runtime_error` / `quality_gap` / `unknown`
 - 失败任务列表与最慢任务 Top5
 
+实时观测：`GET /observability/summary` 汇总今日/累计成本、Token、缓存命中率、预算状态与最近运行，并嵌入桌面端轨迹检查器仪表盘；`GET/POST /config/budget` 管理每日费用/Token 上限与 `warn|block` 护栏。
+
 ## 4. 当前状态与待办
 
 - 已完成：30 任务套件、holdout 划分、确定性评分、报表脚本、失败分类、单元测试与 CI dry-run 门禁。

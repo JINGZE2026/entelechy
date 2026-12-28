@@ -696,7 +696,7 @@ def verify_artifact_file(
             else:
                 checks.append(_check("numbers", "pass", "无数字约束", **number_detail))
 
-    # ---- layout QA (pptx heuristic, informational warning) ----
+    # ---- layout QA (pptx/docx heuristic, informational warning) ----
     layout_audit: dict[str, Any] | None = None
     if doc and doc.get("kind") == "pptx":
         try:
@@ -715,6 +715,26 @@ def verify_artifact_file(
                 ))
         except Exception as exc:
             layout_audit = {"error": str(exc), "issues": [], "ok": True, "score": 100}
+            checks.append(_check("layout_qa", "pass", f"版式检查跳过: {exc}", layout_audit=layout_audit))
+    elif doc and doc.get("kind") == "docx":
+        try:
+            from entelechy.core.docx_render_audit import audit_docx_geometry
+
+            layout_audit = audit_docx_geometry(path)
+            if layout_audit["issues"]:
+                checks.append(_check(
+                    "layout_qa", "warn",
+                    f"文档版式检查发现 {layout_audit['issue_count']} 个风险（评分 {layout_audit['score']}）",
+                    layout_audit=layout_audit,
+                ))
+            else:
+                checks.append(_check(
+                    "layout_qa", "pass",
+                    f"文档版式检查通过（评分 {layout_audit['score']}）",
+                    layout_audit=layout_audit,
+                ))
+        except Exception as exc:
+            layout_audit = {"kind": "docx", "error": str(exc), "issues": [], "ok": True, "score": 100}
             checks.append(_check("layout_qa", "pass", f"版式检查跳过: {exc}", layout_audit=layout_audit))
 
     # ---- export check ----

@@ -430,7 +430,27 @@ function Shell() {
   const refreshPendingApprovals = useCallback(async () => {
     try {
       const data = await api.getPendingApprovals();
-      setPendingApprovals(data.approvals || []);
+      const list = data.approvals || [];
+      setPendingApprovals(list);
+      if (list.length) {
+        const byId = new Map(list.map((p) => [p.request_id, p]));
+        setTurns((prev) => prev.map((turn) => {
+          let changed = false;
+          const mergeOne = (a: NonNullable<Turn["authorization"]> | null | undefined) => {
+            if (!a?.request_id) return a;
+            const p = byId.get(a.request_id);
+            if (!p) return a;
+            const preview = p.preview ?? a.preview ?? null;
+            const args = a.arguments ?? p.arguments ?? null;
+            if (preview === a.preview && args === a.arguments) return a;
+            changed = true;
+            return { ...a, preview, arguments: args };
+          };
+          const authorization = mergeOne(turn.authorization);
+          const authorizations = turn.authorizations?.map((a) => mergeOne(a) || a);
+          return changed ? { ...turn, authorization, authorizations } : turn;
+        }));
+      }
     } catch (err) {
       logIgnored("app", err);
     }
@@ -791,6 +811,7 @@ function Shell() {
                     request_id: e.request_id,
                     run_id: e.run_id,
                     seq: e.seq,
+                    preview: e.preview || null,
                   }
                 : null;
               let authorizations = t.authorizations ? [...t.authorizations] : [];
@@ -1023,6 +1044,59 @@ function Shell() {
       }
     },
     [activeId, followRunEvents, refreshPermission, refreshPendingApprovals, toast]
+  );
+
+  const handleBatchApprovePermission = useCallback(
+    async (ids: string[], decision: "allowed_once" | "denied") => {
+      if (!ids.length) return;
+      try {
+        const res = await api.batchDecideApprovals(
+          ids.map((request_id) => ({ request_id, decision })),
+          "local-ui"
+        );
+        const okIds = new Set(res.results.filter((r) => r.ok).map((r) => r.request_id));
+        const nextStatus = decision === "allowed_once" ? "approved" : "denied";
+        const apply = (a: NonNullable<Turn["authorization"]> | null | undefined) => {
+          if (!a?.request_id || !okIds.has(a.request_id)) return a;
+          return { ...a, status: nextStatus as NonNullable<Turn["authorization"]>["status"] };
+        };
+        setTurns((prev) => prev.map((turn) => ({
+          ...turn,
+          authorization: apply(turn.authorization),
+          authorizations: turn.authorizations?.map((a) => apply(a) || a),
+        })));
+        setPendingApprovals((prev) => prev.filter((p) => !okIds.has(p.request_id)));
+        await refreshPermission();
+        if (res.failed > 0) {
+          toast(tf("app.toast.batchPartial", { ok: String(res.succeeded), failed: String(res.failed) }), "err");
+        } else {
+          toast(tf("app.toast.batchDone", { count: String(res.succeeded) }), "ok");
+        }
+        const runIds = [...new Set(res.results.filter((r) => r.ok && r.run_id).map((r) => r.run_id as string))];
+        if (runIds.length) {
+          void Promise.all(runIds.map((rid) => followRunEvents(rid, 0))).catch((err) => logIgnored("app", err));
+        } else {
+          void refreshPendingApprovals();
+        }
+      } catch (err: any) {
+        toast(tf("app.toast.approvalFailed", { error: String(err?.message || err) }), "err");
+        void refreshPendingApprovals();
+      }
+    },
+    [followRunEvents, refreshPermission, refreshPendingApprovals, toast]
+  );
+
+  const handleNotifyApproval = useCallback(
+    async (auth: NonNullable<Turn["authorization"]>) => {
+      if (!auth.request_id) return;
+      try {
+        await api.notifyApproval(auth.request_id);
+        toast(tr("app.toast.approvalNotified"), "ok");
+      } catch (err: any) {
+        toast(tf("app.toast.approvalNotifyFailed", { error: String(err?.message || err) }), "err");
+      }
+    },
+    [toast]
   );
 
   // --- Research outline editor: confirm/edit facets before running -------------
@@ -1766,6 +1840,8 @@ function Shell() {
               onResumeBgTask={resumeBgTask}
               onRetryBgTask={retryBgTask}
               onApprovePermission={handleApprovePermission}
+              onBatchApprovePermission={handleBatchApprovePermission}
+              onNotifyApproval={handleNotifyApproval}
               />
             </>
           ) : (

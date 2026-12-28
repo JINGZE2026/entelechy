@@ -9,6 +9,7 @@ All prices are in USD per 1M tokens.
 from __future__ import annotations
 
 import json
+import os
 import logging
 import threading
 import time
@@ -143,6 +144,9 @@ class CostSummary:
     total_completion_tokens: int = 0
     total_tokens: int = 0
     total_cost_usd: float = 0.0
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    cache_hit_rate: float = 0.0
     by_model: dict[str, dict[str, Any]] = field(default_factory=dict)
     by_session: dict[str, dict[str, Any]] = field(default_factory=dict)
     period_start: float = 0.0
@@ -177,6 +181,7 @@ class CostTracker:
         self._records: list[UsageRecord] = []
         self._lock = threading.Lock()
         self._record_count_since_persist = 0
+        self._persisted_count = 0
 
         # Load existing records if persist file exists
         if self.persist_path and self.persist_path.exists():
@@ -348,6 +353,9 @@ class CostTracker:
         total_completion = sum(r.completion_tokens for r in records)
         total_tokens = sum(r.total_tokens for r in records)
         total_cost = sum(r.cost_usd for r in records)
+        total_hit = sum(int(r.cache_hit_tokens or 0) for r in records)
+        total_miss = sum(int(r.cache_miss_tokens or 0) for r in records)
+        cache_denom = total_hit + total_miss
 
         # By model
         by_model: dict[str, dict[str, Any]] = {}
@@ -356,7 +364,7 @@ class CostTracker:
                 by_model[r.model] = {
                     "calls": 0, "prompt_tokens": 0,
                     "completion_tokens": 0, "total_tokens": 0,
-                    "cost_usd": 0.0,
+                    "cost_usd": 0.0, "cache_hit_tokens": 0, "cache_miss_tokens": 0,
                 }
             m = by_model[r.model]
             m["calls"] += 1
@@ -364,6 +372,8 @@ class CostTracker:
             m["completion_tokens"] += r.completion_tokens
             m["total_tokens"] += r.total_tokens
             m["cost_usd"] += r.cost_usd
+            m["cache_hit_tokens"] += int(r.cache_hit_tokens or 0)
+            m["cache_miss_tokens"] += int(r.cache_miss_tokens or 0)
 
         # By session
         by_session: dict[str, dict[str, Any]] = {}
@@ -385,6 +395,9 @@ class CostTracker:
             total_completion_tokens=total_completion,
             total_tokens=total_tokens,
             total_cost_usd=round(total_cost, 6),
+            cache_hit_tokens=total_hit,
+            cache_miss_tokens=total_miss,
+            cache_hit_rate=round(total_hit / cache_denom, 4) if cache_denom else 0.0,
             by_model=by_model,
             by_session=by_session,
             period_start=records[0].timestamp,
@@ -413,6 +426,12 @@ class CostTracker:
         with self._lock:
             self._records.clear()
             self._record_count_since_persist = 0
+            self._persisted_count = 0
+            if self.persist_path:
+                try:
+                    self.persist_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     # ------------------------------------------------------------------
     # Persistence
@@ -425,7 +444,7 @@ class CostTracker:
         try:
             self.persist_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.persist_path, "a") as f:
-                for rec in self._records:
+                for rec in self._records[self._persisted_count:]:
                     f.write(json.dumps({
                         "model": rec.model,
                         "prompt_tokens": rec.prompt_tokens,
@@ -435,7 +454,10 @@ class CostTracker:
                         "timestamp": rec.timestamp,
                         "session_id": rec.session_id,
                         "call_type": rec.call_type,
+                        "cache_hit_tokens": rec.cache_hit_tokens,
+                        "cache_miss_tokens": rec.cache_miss_tokens,
                     }) + "\n")
+                self._persisted_count = len(self._records)
         except Exception as exc:
             logger.error("CostTracker: persist failed: %s", exc)
 
@@ -460,9 +482,12 @@ class CostTracker:
                         timestamp=data["timestamp"],
                         session_id=data.get("session_id", ""),
                         call_type=data.get("call_type", "chat"),
+                        cache_hit_tokens=int(data.get("cache_hit_tokens", 0) or 0),
+                        cache_miss_tokens=int(data.get("cache_miss_tokens", 0) or 0),
                     ))
             with self._lock:
                 self._records = loaded
+                self._persisted_count = len(loaded)
             logger.info("CostTracker: loaded %d records from %s", len(loaded), self.persist_path)
         except Exception as exc:
             logger.error("CostTracker: load failed: %s", exc)
@@ -475,8 +500,20 @@ _default_tracker: CostTracker | None = None
 
 
 def get_cost_tracker() -> CostTracker:
-    """Get the global CostTracker instance (lazy-init)."""
+    """Get the global CostTracker instance (lazy-init, persisted by default)."""
     global _default_tracker
     if _default_tracker is None:
-        _default_tracker = CostTracker()
+        persist: str | Path | None = None
+        raw = os.environ.get("ENTELECHY_COST_PERSIST_PATH")
+        if raw is not None:
+            if raw.strip() and raw.strip().lower() not in {"0", "off", "false", "none"}:
+                persist = raw
+        else:
+            try:
+                from entelechy.config import get_config_dir
+
+                persist = get_config_dir() / "cost_usage.jsonl"
+            except Exception:  # noqa: BLE001
+                persist = None
+        _default_tracker = CostTracker(persist_path=persist, persist_interval=1)
     return _default_tracker

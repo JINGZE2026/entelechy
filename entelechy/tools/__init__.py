@@ -148,6 +148,8 @@ def register_builtin_tools(registry: ToolRegistry) -> None:
 
     from entelechy.tools.builtin_computer_mcp_tools import register_computer_mcp_tools
     register_computer_mcp_tools(registry)
+    from entelechy.tools.builtin_ptc_tools import register_ptc_tools
+    register_ptc_tools(registry)
 
     # Phase 1 tool contract: explicit path fields for tools whose arguments are
     # not covered by the historical HardHarness key list.  HardHarness consumes

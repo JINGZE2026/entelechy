@@ -4,6 +4,7 @@ import { t, tf, useLocale } from "../i18n/strings";
 import * as api from "../api";
 import type { RunInspectorResp, Scorecard } from "../api";
 import type { SessionRunRecord } from "../types";
+import ObservabilitySummary from "./ObservabilitySummary";
 
 type Props = {
   onClose: () => void;
@@ -117,6 +118,8 @@ export default function TracePanel({ onClose, sessionId }: Props) {
           </button>
         </div>
       </header>
+
+      <ObservabilitySummary sessionId={sessionId} />
 
       <div className="trace-panel__toolbar">
         <label className="trace-panel__search">

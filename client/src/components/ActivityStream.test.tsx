@@ -93,3 +93,72 @@ describe("ActivityStream", () => {
     expect(screen.getByText("先梳理目标，再检索资料")).toBeInTheDocument();
   });
 });
+
+describe("ActivityStream P1 approval UX", () => {
+  it("renders structured preview, risk, diff, IM notify and batch approval", () => {
+    const preview1 = {
+      tool: "file_write",
+      kind: "file_write",
+      title: "写入文件 a.txt",
+      target: "a.txt",
+      summary: "将修改 a.txt：+1 / -0 行",
+      diff: { unified: "--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+hello", added_lines: 1, removed_lines: 0 },
+      risk: { code: "permission_confirmation", reason: "将修改本地文件，需确认", level: "medium" },
+    };
+    const a1 = {
+      tool: "file_write",
+      arguments: { path: "a.txt" },
+      status: "pending" as const,
+      request_id: "r1",
+      preview: preview1,
+    };
+    const a2 = {
+      tool: "web_fetch",
+      arguments: { url: "https://example.com" },
+      status: "pending" as const,
+      request_id: "r2",
+      preview: {
+        tool: "web_fetch",
+        kind: "external",
+        title: "访问外部资源",
+        target: "https://example.com",
+        summary: "将访问外部地址：https://example.com",
+        risk: { code: "untrusted_content", reason: "外部内容需确认", level: "high" },
+      },
+    };
+    const turn = makeTurn({
+      steps: [
+        { kind: "approval", tool: "file_write", args: a1.arguments, request_id: "r1", phase: "authorization" },
+        { kind: "approval", tool: "web_fetch", args: a2.arguments, request_id: "r2", phase: "authorization" },
+      ],
+      authorization: a1,
+      authorizations: [a1, a2],
+    });
+    const onBatch = vi.fn();
+    const onNotify = vi.fn();
+    render(
+      <ActivityStream
+        turn={turn}
+        streaming={false}
+        onApprove={vi.fn()}
+        onBatchDecision={onBatch}
+        onNotify={onNotify}
+      />
+    );
+    expect(screen.getAllByText("中风险").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("高风险").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("将修改 a.txt：+1 / -0 行").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "查看大纲与参数" })[0]);
+    expect(screen.getByText(/\+hello/)).toBeInTheDocument();
+    expect(screen.getByText("+1 / -0 行")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "IM 提醒" })[0]);
+    expect(onNotify).toHaveBeenCalledWith(a1);
+
+    const selectAll = screen.getByLabelText("全选待确认");
+    fireEvent.click(selectAll);
+    fireEvent.click(screen.getByRole("button", { name: "允许所选（2）" }));
+    expect(onBatch).toHaveBeenCalledWith(["r1", "r2"], "allowed_once");
+  });
+});

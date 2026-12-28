@@ -24,11 +24,19 @@ export function ApprovalCard({
   authorization,
   actionLabel,
   onApprove,
+  onNotify,
+  notifying,
+  selected,
+  onToggleSelect,
   compact,
 }: {
   authorization: TurnAuth;
   actionLabel?: string;
   onApprove?: (authorization: TurnAuth, decision: Decision) => void;
+  onNotify?: (authorization: TurnAuth) => void;
+  notifying?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (checked: boolean) => void;
   compact?: boolean;
 }) {
   useLocale();
@@ -38,9 +46,17 @@ export function ApprovalCard({
   const pending = authorization.status === "pending";
   const label = actionLabel || approvalActionLabel(authorization.tool, authorization.arguments);
   const impact = approvalImpact(authorization.tool, authorization.arguments);
+  const preview = authorization.preview || null;
+  const riskLevel = preview?.risk?.level || "medium";
+  const riskKey = riskLevel === "high" ? "act.approval.risk.high" : riskLevel === "low" ? "act.approval.risk.low" : "act.approval.risk.medium";
+  const diffLines = preview?.diff?.unified ? preview.diff.unified.split("\n") : [];
+  const previewDetails = preview?.details && Object.keys(preview.details).length > 0
+    ? JSON.stringify(preview.details, null, 2)
+    : "";
   const argsJson = authorization.arguments && Object.keys(authorization.arguments).length > 0
     ? JSON.stringify(authorization.arguments, null, 2)
     : "";
+  const hasDetails = Boolean(argsJson || diffLines.length > 0 || previewDetails);
   // 审批卡出现/恢复为待确认时自动滚入视野，避免埋在长执行流底部被错过。
   useEffect(() => {
     if (!pending) return;
@@ -60,24 +76,64 @@ export function ApprovalCard({
       data-approval-id={authorization.request_id || undefined}
     >
       <div className="approval-inline__head">
+        {pending && authorization.request_id && onToggleSelect && (
+          <input
+            type="checkbox"
+            className="approval-inline__select"
+            checked={Boolean(selected)}
+            onChange={(e) => onToggleSelect(e.target.checked)}
+            aria-label={tf("act.approval.select", { action: label })}
+          />
+        )}
         <span className="approval-inline__ic" aria-hidden="true"><Icon name={meta.icon} size={14} /></span>
         <span className="approval-inline__status">{t(meta.key)}</span>
         <span className="approval-inline__action" title={label}>{label}</span>
-        {argsJson && (
+        {preview && <span className={`approval-risk approval-risk--${riskLevel}`}>{t(riskKey)}</span>}
+        {hasDetails && (
           <button type="button" className="approval-inline__toggle" aria-expanded={showArgs} onClick={() => setShowArgs((v) => !v)}>
             {t("act.approval.details")}
             <Icon name={showArgs ? "chevronUp" : "chevronDown"} size={12} />
           </button>
         )}
       </div>
-      <div className="approval-inline__impact">{impact}</div>
-      {showArgs && argsJson && <pre className="approval-inline__args">{argsJson}</pre>}
+      <div className="approval-inline__impact">{preview?.summary || impact}</div>
+      {preview?.risk?.reason && <div className="approval-inline__risk-reason">{preview.risk.reason}</div>}
+      {showArgs && (
+        <div className="approval-preview">
+          {diffLines.length > 0 && (
+            <div className="approval-diff">
+              <div className="approval-diff__meta">
+                {tf("act.approval.diffMeta", {
+                  added: String(preview?.diff?.added_lines ?? 0),
+                  removed: String(preview?.diff?.removed_lines ?? 0),
+                })}
+                {preview?.diff?.truncated ? ` · ${t("act.approval.truncated")}` : ""}
+              </div>
+              <pre className="approval-diff__body" aria-label={t("act.approval.diffAria")}>
+                {diffLines.map((line, i) => {
+                  const cls = line.startsWith("+") && !line.startsWith("+++") ? "is-add"
+                    : line.startsWith("-") && !line.startsWith("---") ? "is-del"
+                      : line.startsWith("@@") ? "is-hunk" : "";
+                  return <span key={i} className={`approval-diff__line ${cls}`}>{line || " "}{"\n"}</span>;
+                })}
+              </pre>
+            </div>
+          )}
+          {previewDetails && <pre className="approval-inline__args">{previewDetails}</pre>}
+          {argsJson && <pre className="approval-inline__args">{argsJson}</pre>}
+        </div>
+      )}
       {pending && onApprove && (
         <>
           <div className="approval-inline__actions">
             <button type="button" className="chip chip--primary" onClick={() => onApprove(authorization, "allowed_once")}>{t("act.approval.allowOnce")}</button>
             <button type="button" className="chip" title={t("act.approval.projectHint")} onClick={() => onApprove(authorization, "allowed_project")}>{t("act.approval.allowProject")}</button>
             <button type="button" className="chip" onClick={() => onApprove(authorization, "denied")}>{t("act.approval.deny")}</button>
+            {onNotify && (
+              <button type="button" className="chip" disabled={notifying} onClick={() => onNotify(authorization)}>
+                {t("act.approval.notifyIm")}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -154,11 +210,17 @@ function ActivityRowView({
   row,
   authorization,
   onApprove,
+  onNotify,
+  selected,
+  onToggleSelect,
   onOpenBrowser,
 }: {
   row: ActivityRow;
   authorization?: TurnAuth;
   onApprove?: (authorization: TurnAuth, decision: Decision) => void;
+  onNotify?: (authorization: TurnAuth) => void;
+  selected?: boolean;
+  onToggleSelect?: (checked: boolean) => void;
   onOpenBrowser?: (url: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -167,7 +229,15 @@ function ActivityRowView({
     if (authorization) {
       return (
         <div className={`act-row act-row--approval act-row--${row.status}`}>
-          <ApprovalCard authorization={authorization} actionLabel={row.label} onApprove={onApprove} compact />
+          <ApprovalCard
+            authorization={authorization}
+            actionLabel={row.label}
+            onApprove={onApprove}
+            onNotify={onNotify}
+            selected={selected}
+            onToggleSelect={onToggleSelect}
+            compact
+          />
         </div>
       );
     }
@@ -227,11 +297,17 @@ function GroupView({
   group,
   turn,
   onApprove,
+  onNotify,
+  selectedIds,
+  onToggleSelect,
   onOpenBrowser,
 }: {
   group: ActivityGroup;
   turn: Turn;
   onApprove?: (authorization: TurnAuth, decision: Decision) => void;
+  onNotify?: (authorization: TurnAuth) => void;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (requestId: string, checked: boolean) => void;
   onOpenBrowser?: (url: string) => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -273,6 +349,9 @@ function GroupView({
                 row={{ ...row, status: authorization ? (authorization.status === "approved" ? "ok" : authorization.status === "pending" ? "pending" : "err") : row.status }}
                 authorization={authorization}
                 onApprove={onApprove}
+                onNotify={onNotify}
+                selected={Boolean(authorization?.request_id && selectedIds?.has(authorization.request_id))}
+                onToggleSelect={authorization?.request_id && onToggleSelect ? (checked) => onToggleSelect(authorization.request_id!, checked) : undefined}
                 onOpenBrowser={onOpenBrowser}
               />
             );
@@ -287,20 +366,81 @@ export default function ActivityStream({
   turn,
   streaming,
   onApprove,
+  onBatchDecision,
+  onNotify,
   onOpenBrowser,
 }: {
   turn: Turn;
   streaming: boolean;
   onApprove?: (authorization: TurnAuth, decision: Decision) => void;
+  onBatchDecision?: (ids: string[], decision: "allowed_once" | "denied") => void;
+  onNotify?: (authorization: TurnAuth) => void;
   onOpenBrowser?: (url: string) => void;
 }) {
   useLocale();
   const { groups } = buildActivity(turn, streaming);
+  const approvals = turn.authorizations?.length ? turn.authorizations : turn.authorization ? [turn.authorization] : [];
+  const pendingAuths = approvals.filter((a) => a.status === "pending" && a.request_id);
+  const pendingIds = pendingAuths.map((a) => a.request_id as string);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setSelected((prev) => {
+      const kept = [...prev].filter((id) => pendingIds.includes(id));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingIds.join("|")]);
   if (groups.length === 0) return null;
+  const allSelected = pendingIds.length > 0 && pendingIds.every((id) => selected.has(id));
+  const toggleAll = (checked: boolean) => {
+    setSelected(checked ? new Set(pendingIds) : new Set());
+  };
+  const toggleOne = (id: string, checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  };
+  const chosenIds = pendingIds.filter((id) => selected.has(id));
   return (
     <div className="activity">
+      {pendingIds.length >= 2 && onBatchDecision && (
+        <div className="approval-batch" role="group" aria-label={t("act.approval.batchAria")}>
+          <label className="approval-batch__all">
+            <input type="checkbox" checked={allSelected} onChange={(e) => toggleAll(e.target.checked)} />
+            {t("act.approval.selectAll")}
+          </label>
+          <span className="approval-batch__count">{tf("act.approval.selectedCount", { count: String(chosenIds.length) })}</span>
+          <button
+            type="button"
+            className="chip chip--primary"
+            disabled={chosenIds.length === 0}
+            onClick={() => onBatchDecision(chosenIds, "allowed_once")}
+          >
+            {tf("act.approval.batchAllow", { count: String(chosenIds.length) })}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            disabled={chosenIds.length === 0}
+            onClick={() => onBatchDecision(chosenIds, "denied")}
+          >
+            {tf("act.approval.batchDeny", { count: String(chosenIds.length) })}
+          </button>
+        </div>
+      )}
       {groups.map((group) => (
-        <GroupView key={group.id} group={group} turn={turn} onApprove={onApprove} onOpenBrowser={onOpenBrowser} />
+        <GroupView
+          key={group.id}
+          group={group}
+          turn={turn}
+          onApprove={onApprove}
+          onNotify={onNotify}
+          selectedIds={selected}
+          onToggleSelect={toggleOne}
+          onOpenBrowser={onOpenBrowser}
+        />
       ))}
     </div>
   );

@@ -577,3 +577,13 @@ def register_task_permissions_index_routes(app: FastAPI, *, StreamingResponse, A
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"MCP 调用失败：{type(exc).__name__}: {exc}") from exc
         return {"ok": True, "result": result}
+
+    from entelechy.api_approval_routes import register_approval_routes
+
+    register_approval_routes(
+        app,
+        state=_api_state,
+        ensure_run_task=_ensure_run_task,
+        is_loopback_client=_is_loopback_client,
+        HTTPException=HTTPException,
+    )

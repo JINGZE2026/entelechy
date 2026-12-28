@@ -8,6 +8,13 @@ compact operational contract grounded in the run's real workspace.
 """
 from __future__ import annotations
 
+# Mirrors NativeAgentRunner's built-in fallback prompt so callers that enable
+# Harness v2 guidance never silently replace the runner default.
+DEFAULT_RUNNER_SYSTEM_PROMPT = (
+    "You are an autonomous agent. Use tools to complete the task. "
+    "When finished, answer directly without calling more tools."
+)
+
 _PROFILE_HINTS = {
     "core": "可用工具覆盖文件读写、检索、办公生成、数据分析与浏览器。",
     "office": "可用工具覆盖办公交付（Word/PPT/Excel/HTML）、图表生成与版式校验。",

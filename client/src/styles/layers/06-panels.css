@@ -1228,3 +1228,53 @@ html[data-theme][data-theme] .topbar__identity, html[data-theme][data-theme] .to
 .mcp-add-row input { flex: 1 1 180px; min-width: 140px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text); font-size: 13px; }
 .mcp-add-row input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .mcp-add-row .capability-wide-action { flex: 0 0 auto; width: auto; height: 34px; padding: 0 14px; }
+
+/* P1 approval UX: risk badges, unified diff previews, selection & batch bar */
+.approval-inline__select { width: 15px; height: 15px; flex: none; accent-color: var(--accent); cursor: pointer; }
+.approval-risk { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
+.approval-risk--low { color: var(--green); border-color: var(--border); background: var(--surface-2); }
+.approval-risk--medium { color: var(--amber); border-color: var(--border); background: var(--surface-2); }
+.approval-risk--high { color: var(--red); border-color: var(--border); background: var(--surface-2); }
+.approval-inline__risk-reason { font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.approval-preview { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.approval-diff { display: flex; flex-direction: column; gap: 4px; }
+.approval-diff__meta { font-size: 12px; color: var(--text-2); }
+.approval-diff__body { margin: 0; max-height: 260px; overflow: auto; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-0); color: var(--text-2); font-size: 12px; line-height: 1.55; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre; }
+.approval-diff__line { display: block; }
+.approval-diff__line.is-add { color: var(--green); background: rgba(76, 211, 155, 0.1); }
+.approval-diff__line.is-del { color: var(--red); background: rgba(255, 138, 127, 0.1); }
+.approval-diff__line.is-hunk { color: var(--accent); }
+.approval-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); color: var(--text-2); font-size: 12px; }
+.approval-batch__all { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; min-height: 24px; }
+.approval-batch__count { margin-right: auto; font-size: 12px; color: var(--text-3); }
+
+/* P1 observability dashboard: KPI cards, budget bar and guardrail form */
+.observability-summary { margin: 0 0 14px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); display: flex; flex-direction: column; gap: 10px; }
+.observability-summary__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.observability-summary__head h2 { margin: 0; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+.observability-summary__head p { margin: 3px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.observability-summary__empty { font-size: 12px; color: var(--text-3); padding: 6px 0; }
+.observability-summary__error { font-size: 12px; color: var(--red); }
+.observability-summary__notice { font-size: 12px; color: var(--green); }
+.observ-budget { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-0); font-size: 12px; color: var(--text-2); }
+.observ-budget__badge { font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--green); }
+.observ-budget--warn .observ-budget__badge { color: var(--amber); }
+.observ-budget--block .observ-budget__badge { color: var(--red); }
+.observ-budget__scorecards { margin-left: auto; color: var(--text-3); }
+.observ-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+.observ-card { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-0); min-width: 0; }
+.observ-card__label { font-size: 12px; color: var(--text-3); }
+.observ-card b { font-size: 16px; color: var(--text); line-height: 1.3; }
+.observ-card small { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.observ-budget-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; padding-top: 4px; }
+.observ-budget-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); min-width: 0; }
+.observ-budget-form input,
+.observ-budget-form select { height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-0); color: var(--text); font-size: 12px; min-width: 0; }
+.observ-budget-form input:focus-visible,
+.observ-budget-form select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.observ-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.observ-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.observ-col h3 { margin: 2px 0; font-size: 12px; color: var(--text-3); font-weight: 600; }
+.observ-status-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.observ-run { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.observ-run small { margin-left: auto; color: var(--text-3); white-space: nowrap; }

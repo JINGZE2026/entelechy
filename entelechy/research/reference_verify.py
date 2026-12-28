@@ -264,7 +264,12 @@ Fetcher = Callable[[str, float], Any]
 async def _fetch_json(url: str, timeout: float, fetcher: Fetcher | None) -> dict[str, Any] | None:
     try:
         fn = fetcher or _default_fetch_json
-        result = fn(url, timeout)
+        if inspect.iscoroutinefunction(fn):
+            result = fn(url, timeout)
+        else:
+            # Sync fetchers (default urllib / test doubles) must not block the
+            # event loop, otherwise gathered lookups serialize.
+            result = await asyncio.to_thread(fn, url, timeout)
         if inspect.isawaitable(result):
             result = await result
         if isinstance(result, str):

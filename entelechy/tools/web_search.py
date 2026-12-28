@@ -97,32 +97,46 @@ async def web_search(
         Dict with 'results' list containing title, link, snippet, and
         (when fetched) content.
     """
-    # Multi-query mode: run each query through the single-query path in
-    # parallel and merge the results (dedupe by URL) so a broad topic gets
-    # wider, more precise coverage than a single SERP query.
+    # Multi-query mode: run each query's raw search in parallel WITHOUT
+    # per-query enrichment, merge and dedupe by URL first, then enrich the
+    # merged results once. This avoids fetching the same page repeatedly when
+    # different queries surface the same URLs.
     if queries:
-        merged: list[dict] = []
-        seen_links: set[str] = set()
+        all_queries = [query] + list(queries)
 
-        async def _one(q: str) -> None:
+        async def _one_raw(q: str) -> list[dict]:
             try:
                 r = await web_search(
                     q, max_results=max_results, backend=backend,
-                    fetch_content=fetch_content, context=context,
+                    fetch_content=False, context=context,
                 )
-                for item in r.get("results", []):
-                    link = item.get("link", "")
-                    if link and link in seen_links:
-                        continue
-                    if link:
-                        seen_links.add(link)
-                    merged.append(item)
+                return r.get("results", [])
             except Exception as exc:
                 logger.debug("sub-query failed %s: %s", q, exc)
+                return []
 
-        await asyncio.gather(*[_one(q) for q in ([query] + queries)])
+        batches = await asyncio.gather(*[_one_raw(q) for q in all_queries])
+        merged: list[dict] = []
+        seen_links: set[str] = set()
+        for batch in batches:
+            for item in batch:
+                link = item.get("link", "")
+                if link and link in seen_links:
+                    continue
+                if link:
+                    seen_links.add(link)
+                merged.append(item)
         if merged:
+            if fetch_content:
+                try:
+                    merged = await _enrich_results(merged, len(merged))
+                except Exception as exc:
+                    logger.warning(
+                        "Content enrichment failed (returning raw results): %s", exc
+                    )
             try:
+                for item in merged:
+                    _fill_snippet_from_content(item, query)
                 merged = _rerank_by_relevance(query, merged)
             except Exception:
                 pass
@@ -299,16 +313,34 @@ async def _enrich_results(results: list[dict], max_results: int) -> list[dict]:
     top = results[:_ENRICH_TOP_N]
     rest = results[_ENRICH_TOP_N:max_results]
 
-    async def fetch_one(r: dict) -> dict:
-        link = r.get("link", "")
-        if not link or link.startswith("http://localhost"):
-            return r
+    # Memoize in-flight fetches by URL so duplicate links inside one
+    # web_search call (same query or merged multi-query results) are fetched
+    # exactly once while still enriching every result entry.
+    fetch_tasks: dict[str, asyncio.Task] = {}
+
+    async def _fetch_page(link: str) -> dict[str, Any] | None:
         try:
             # main_only=True: pull the article's main content area, not the
             # homepage nav/news-list noise. This is what makes search results
             # answerable (RAG-grade retrieval, like WorkBuddy/DeepSeek).
             fr = await web_fetch(link, max_length=_ENRICH_CHARS * 2, main_only=True)
             if fr.get("success") and fr.get("content"):
+                return fr
+        except Exception as exc:
+            logger.debug("Enrich fetch failed for %s: %s", link, exc)
+        return None
+
+    async def fetch_one(r: dict) -> dict:
+        link = r.get("link", "")
+        if not link or link.startswith("http://localhost"):
+            return r
+        try:
+            task = fetch_tasks.get(link)
+            if task is None:
+                task = asyncio.ensure_future(_fetch_page(link))
+                fetch_tasks[link] = task
+            fr = await task
+            if fr:
                 enriched = dict(r)
                 raw = fr["content"]
                 # Compress fetched content before attaching it so the model
@@ -322,7 +354,12 @@ async def _enrich_results(results: list[dict], max_results: int) -> list[dict]:
             logger.debug("Enrich fetch failed for %s: %s", link, exc)
         return r
 
-    enriched = await asyncio.gather(*[fetch_one(r) for r in top])
+    try:
+        enriched = await asyncio.gather(*[fetch_one(r) for r in top])
+    finally:
+        for task in fetch_tasks.values():
+            if not task.done():
+                task.cancel()
     return list(enriched) + rest
 
 

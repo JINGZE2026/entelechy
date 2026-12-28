@@ -49,7 +49,7 @@ Plan 审批延后：复杂改动的计划确认暂不在扩展内单独实现，
 
 ```bash
 npm install -g @vscode/vsce   # 或 npx @vscode/vsce
-npm run package               # 生成 entelechy-vscode-1.31.3.vsix
+npm run package               # 生成 entelechy-vscode-1.32.0.vsix
 ```
 
 ## 与后端的安全边界

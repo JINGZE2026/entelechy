@@ -1175,6 +1175,7 @@ async def make_docx(
     body: str | None = None,
     filename: str = "",
     workspace: str | None = None,
+    render_check: bool = False,
 ) -> dict[str, Any]:
     """Generate a Word (.docx) document.
 
@@ -1614,7 +1615,9 @@ async def make_docx(
             )
     if warnings:
         result["warnings"] = warnings
-    return result
+    from entelechy.core.docx_render_audit import attach_docx_visual_warnings, audit_docx_visual_async
+
+    return attach_docx_visual_warnings(result, await audit_docx_visual_async(out, render_check))
 
 
 # ---------------------------------------------------------------------------

@@ -6,11 +6,14 @@ import { setLocale } from "../i18n/strings";
 const getScorecards = vi.fn();
 const getRunInspector = vi.fn();
 const getSessionRuns = vi.fn();
+const getObservability = vi.fn();
 
 vi.mock("../api", () => ({
   getScorecards: (...args: unknown[]) => getScorecards(...args),
   getRunInspector: (...args: unknown[]) => getRunInspector(...args),
   getSessionRuns: (...args: unknown[]) => getSessionRuns(...args),
+  getObservability: (...args: unknown[]) => getObservability(...args),
+  updateBudgetConfig: vi.fn(),
 }));
 
 const SCORECARDS = {
@@ -79,10 +82,31 @@ const INSPECTOR = {
   ],
 };
 
+const OBSERVABILITY = {
+  generated_at: 0,
+  window: { day_start: 0, day_end: 86400 },
+  cost: {
+    total: { calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0, cache_hit_tokens: 0, cache_miss_tokens: 0, cache_hit_rate: 0, by_model: {}, by_session: {} },
+    today: { calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0, cache_hit_tokens: 0, cache_miss_tokens: 0, cache_hit_rate: 0, by_model: {}, by_session: {} },
+    by_model: {},
+    by_session: {},
+  },
+  budget: {
+    status: "ok",
+    reasons: [],
+    today: { calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0, cache_hit_tokens: 0, cache_miss_tokens: 0, cache_hit_rate: 0 },
+    limits: { max_total_tokens: null, max_cost_usd: null, daily_cost_usd: null, daily_token_limit: null, budget_action: "warn", budget_warn_ratio: 0.8 },
+    ratios: { daily_cost: 0, daily_tokens: 0 },
+  },
+  runs: { total: 0, by_status: {}, recent: [] },
+  scorecards: { count: 0 },
+};
+
 beforeEach(() => {
   getScorecards.mockResolvedValue(SCORECARDS);
   getRunInspector.mockResolvedValue(INSPECTOR);
   getSessionRuns.mockResolvedValue({ session_id: "s1", runs: [] });
+  getObservability.mockResolvedValue(OBSERVABILITY);
 });
 
 afterEach(() => {

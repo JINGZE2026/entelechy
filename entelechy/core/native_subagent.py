@@ -57,6 +57,18 @@ class AllowlistRegistry:
                 out.append(schema)
         return out
 
+    def list_tools(self, category: str | None = None, profile: str | None = None) -> list[Any]:
+        lister = getattr(self._base, "list_tools", None)
+        if not callable(lister):
+            return []
+        try:
+            specs = list(lister(category=category, profile=profile))
+        except TypeError:
+            specs = list(lister())
+        if self._allowed is None:
+            return specs
+        return [spec for spec in specs if self._permitted(getattr(spec, "name", ""))]
+
     def get(self, name: str) -> Any:
         if not self._permitted(name):
             return None
@@ -215,8 +227,14 @@ async def run_subagent(
     max_iterations: int = 8,
     max_tool_calls: int = 25,
     session_id: str | None = None,
+    use_v2_pack: bool | None = None,
 ) -> dict[str, Any]:
-    """Run an isolated sub-agent task through the native kernel."""
+    """Run an isolated sub-agent task through the native kernel.
+
+    Harness v2 task packs are inherited from the parent context when the parent
+    run has ``v2_task_pack`` enabled (or when ``use_v2_pack`` is explicitly set),
+    while keeping the sub-agent's tool allowlist authoritative.
+    """
     from entelechy.core.runner import AgentRuntimePolicy, NativeAgentRunner
 
     if not str(task or "").strip():
@@ -272,6 +290,19 @@ async def run_subagent(
     )
     if tools:
         system_prompt += f"\n你的工具白名单：{', '.join(sorted(str(t) for t in tools))}（其他工具不可调用）。"
+    enable_v2 = (
+        bool(parent_context.get("v2_task_pack"))
+        if use_v2_pack is None
+        else bool(use_v2_pack)
+    )
+    if enable_v2:
+        from entelechy.core.quality_rubric import infer_task_type
+        from entelechy.tools.task_packs import apply_v2_pack
+
+        task_type = str(parent_context.get("task_type") or "").strip()
+        if not task_type or task_type == "general":
+            task_type = infer_task_type(str(task))
+        sub_context, system_prompt = apply_v2_pack(task_type, sub_context, system_prompt)
     if parent_run_id:
         try:
             parent_runner.store.append_event(parent_run_id, "run.subagent", {

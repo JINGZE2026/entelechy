@@ -32,7 +32,8 @@ class TestToolMetadataAndProfiles:
         # P0 工具收敛：113 → 81（33 个下线 + 1 个 browser_interact 合并入口）；
         # P2 新增 MCP 连接器 2 个工具 → 83；
         # 1.19 computer use 升级新增 mouse_drag / window_list / ui_inspect / ui_action → 87
-        assert len(tools) == 87
+        # P1 新增 ptc_run（程序化工具调用）→ 88
+        assert len(tools) == 88
         for spec in tools:
             assert spec.metadata_complete is True, spec.name
             assert spec.side_effect_scope in VALID_SIDE_EFFECT_SCOPES, spec.name
@@ -66,7 +67,7 @@ class TestToolMetadataAndProfiles:
         stats = reg.all_profile_stats()
         assert stats["core"]["count"] < stats["admin"]["count"]
         assert stats["core"]["schema_tokens"] <= cfg.tools.max_profile_schema_tokens
-        assert stats["admin"]["count"] == 87
+        assert stats["admin"]["count"] == 88
 
         core_names = {s["function"]["name"] for s in reg.to_openai_functions(profile="core")}
         assert {"file_read", "web_search", "shell_execute", "make_pptx", "git_status"} <= core_names
@@ -91,8 +92,8 @@ class TestToolMetadataAndProfiles:
         assert "web_form_submit" not in web
         experimental = {s["function"]["name"] for s in reg.to_openai_functions(profile="experimental")}
         assert {"image_generate", "video_generate", "run_stata_analysis"} <= experimental
-        assert len(reg.to_openai_functions(profile="admin")) == 87
-        assert len(reg.to_openai_functions(profile="all")) == 87
+        assert len(reg.to_openai_functions(profile="admin")) == 88
+        assert len(reg.to_openai_functions(profile="all")) == 88
         computer = {s["function"]["name"] for s in reg.to_openai_functions(profile="computer")}
         assert {"mouse_click", "mouse_drag", "ui_inspect", "ui_action", "window_list"} <= computer
 

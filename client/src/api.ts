@@ -4,8 +4,12 @@
 import type {
   BackgroundTask,
   BackgroundTaskEvent,
+  ApprovalPreview,
+  BudgetConfigResp,
   ConfigResp,
   CostResp,
+  ObservabilityBudget,
+  ObservabilitySummaryResp,
   MessageItem,
   SessionItem,
   SessionRunsResp,
@@ -669,6 +673,7 @@ export interface PendingApproval {
   invocation_id: string;
   tool_name: string;
   arguments?: Record<string, unknown>;
+  preview?: ApprovalPreview | null;
   session_id?: string;
   run_status?: string;
   folder?: string;
@@ -689,6 +694,33 @@ export const getPendingApprovals = (sessionId?: string | null) => {
   const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
   return getJSON<{ approvals: PendingApproval[]; count: number }>(`/approvals/pending${q}`);
 };
+export interface BatchApprovalItem {
+  request_id: string;
+  decision: "allowed_once" | "denied";
+  reason?: string;
+}
+export interface BatchApprovalResp {
+  ok: boolean;
+  batch_id: string;
+  results: { request_id: string; ok: boolean; decision?: string; run_id?: string; error_code?: string; error?: string }[];
+  succeeded: number;
+  failed: number;
+  scheduled_runs?: string[];
+}
+export const batchDecideApprovals = (items: BatchApprovalItem[], authorizer = "local-ui") =>
+  postJSON<BatchApprovalResp>("/approvals/batch", { items, authorizer });
+export const notifyApproval = (requestId: string) =>
+  postJSON<{ ok: boolean; channel?: string; title?: string }>(
+    `/approvals/${encodeURIComponent(requestId)}/notify`,
+    {}
+  );
+export const getObservability = (sessionId?: string | null) => {
+  const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  return getJSON<ObservabilitySummaryResp>(`/observability/summary${q}`);
+};
+export const getBudgetConfig = () => getJSON<BudgetConfigResp>("/config/budget");
+export const updateBudgetConfig = (payload: Partial<ObservabilityBudget["limits"]>) =>
+  postJSON<BudgetConfigResp & { path?: string }>("/config/budget", payload);
 
 export interface RunControlResponse {
   run_id: string;

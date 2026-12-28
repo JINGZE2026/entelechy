@@ -131,17 +131,26 @@ class NativeAgent:
             max_iterations=int(getattr(self.config, "max_react_iterations", 15) or 15),
             max_tool_calls=int(getattr(self.config, "max_tool_calls", 50) or 50),
         )
+        from entelechy.core.runner_prompt import DEFAULT_RUNNER_SYSTEM_PROMPT
+        from entelechy.tools.task_packs import apply_runner_v2
+
+        context, system_prompt = apply_runner_v2(
+            prompt,
+            {
+                "workspace": self._workspace(),
+                "workspace_trusted": True,
+                "prior_messages": self._prior_messages(),
+            },
+            DEFAULT_RUNNER_SYSTEM_PROMPT,
+        )
         runner = NativeAgentRunner(
             store=store,
             gateway=self.llm,
             executor=self.executor,
             policy=policy,
             worker_id=f"native-agent-{uuid.uuid4().hex[:8]}",
-            context={
-                "workspace": self._workspace(),
-                "workspace_trusted": True,
-                "prior_messages": self._prior_messages(),
-            },
+            system_prompt=system_prompt,
+            context=context,
         )
         result = await runner.run(prompt, session_id=session_id or self._session_prefix())
         answer = result.answer or result.error or ""

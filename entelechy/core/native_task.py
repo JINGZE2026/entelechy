@@ -68,6 +68,12 @@ async def run_native_task(
     }
     if context:
         run_context.update(context)
+    from entelechy.core.runner_prompt import DEFAULT_RUNNER_SYSTEM_PROMPT
+    from entelechy.tools.task_packs import apply_runner_v2
+
+    run_context, system_prompt = apply_runner_v2(
+        prompt, run_context, system_prompt or DEFAULT_RUNNER_SYSTEM_PROMPT
+    )
     runner = NativeAgentRunner(
         store=store,
         gateway=llm,

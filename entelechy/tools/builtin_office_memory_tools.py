@@ -226,6 +226,7 @@ def register_office_memory_tools(registry: ToolRegistry) -> None:
             body=kwargs.get("body"),
             filename=kwargs.get("filename", ""),
             workspace=str(((kwargs.get("context") or {}).get("workspace") or "")) or None,
+            render_check=True,
         )
         return attach_office_verification(
             result,

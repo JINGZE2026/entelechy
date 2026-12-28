@@ -87,9 +87,20 @@ python benchmarks/scorecard_report.py --input benchmarks/results/quality_deepsee
 
 > 说明：合并基线中 24 个任务来自首次运行、6 个任务来自充值后的补跑（同模型/同 v2 配置、评分器修复后）；已修复 `make_pptx` compare 布局接受 dict 形状（`{"rows":[...]}`）的崩溃。该基线运行时 `cost_tracker` 尚未维护 DeepSeek Flash 官方单价，因此 `cost_usd=0`；1.31.3 起已按官方峰谷/缓存价目计费，并在新运行中记录缓存命中率。
 
-## 6. 下一步（v2.1 后续）
+## 6. P1 交付（1.32.0）
 
-- ~~充值后重跑 402 失败任务补齐 30/30 基线~~（已完成，见第 5 节）；
-- PPT/DOCX 渲染级视觉 QA（转图片检查溢出/重叠/空白页）；
-- PTC/代码模式：让模型用脚本一次编排多工具，进一步减少往返与 token；
-- 将质量门禁与工具包扩展到 CLI/子代理/后台任务路径。
+以下 P1 项已全部实现并有离线/回归测试：
+
+- **PPT/DOCX 渲染级视觉 QA**：DOCX 新增几何与渲染审计（LibreOffice/QuickLook，`ENTELECHY_DOCX_RENDER=0` 可禁用），接入 `make_docx`、质量 rubric 与独立验证器；PPT/DOCX 渲染结果按文件版本缓存，避免重复渲染。
+- **PTC / 代码模式**：新增 `ptc_run` 受限脚本工具，AST 白名单 + 步数/超时/调用数限制 + 只读工具白名单 + 策略预检，一次脚本调用可编排多个只读工具并返回结构化结果与调用日志；已纳入 core 与主要任务包。
+- **v2 工具包全路径**：CLI `NativeAgent`、`run_native_task`、原生子代理（继承父 run 的 v2/task_type 且保留 allowlist）、后台任务/自动化/单次任务均应用任务包与工作流指导。
+- **审批 UX**：结构化脱敏预览（diff/命令/外部地址/风险）、待审批/SSE 预览透传、批量允许/拒绝（逐项结果、审计 batch id、每 run 单次恢复）、前端勾选/批量栏/风险徽标/彩色 diff 与 `IM 提醒`（仅摘要推送，不远程批准）。
+- **观测与预算护栏**：`CostTracker` 缓存汇总与增量持久化；`/observability/summary` + 轨迹检查器内观测仪表盘（今日费用/Token/缓存命中/运行状态/预算编辑）；每日费用/Token 预算支持 `warn|block` 并在 runner 内执行。
+- **研究与文档延迟**：4 facets 并发、deep_research 接入搜索缓存、多查询 URL 先去重再抓取、in-flight URL 去重、参考文献核验与文档解析/DNS 校验线程化、复用 `reference_check` 避免重复核验、渲染审计缓存。
+
+## 7. 下一步（P2）
+
+- 多模态/GUI 红队矩阵与三平台实测；
+- Windows 容器/VM 沙箱升级与企业合规（SSO/RBAC/审计导出/插件 allowlist/SBOM）；
+- SDK/插件市场/托管 worker 与公开 v1.32.x 发布通道；
+- 设计伙伴访谈/POC 与定价验证。

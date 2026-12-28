@@ -80,6 +80,8 @@ interface Props {
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
+  onBatchApprovePermission?: (ids: string[], decision: "allowed_once" | "denied") => void;
+  onNotifyApproval?: (authorization: NonNullable<Turn["authorization"]>) => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: (name?: string) => void;
   draftRequest?: { text: string; nonce: number } | null;
@@ -230,6 +232,8 @@ function AssistantView({
   onResumeBgTask,
   onRetryBgTask,
   onApprovePermission,
+  onBatchApprovePermission,
+  onNotifyApproval,
   onOpenBrowser,
   onOpenArtifacts,
   onRetry,
@@ -243,6 +247,8 @@ function AssistantView({
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
+  onBatchApprovePermission?: (ids: string[], decision: "allowed_once" | "denied") => void;
+  onNotifyApproval?: (authorization: NonNullable<Turn["authorization"]>) => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: (name?: string) => void;
   onRetry?: () => void;
@@ -297,6 +303,8 @@ function AssistantView({
         turn={turn}
         streaming={!!turn.streaming}
         onApprove={onApprovePermission}
+        onBatchDecision={onBatchApprovePermission}
+        onNotify={onNotifyApproval}
         onOpenBrowser={onOpenBrowser}
       />
       {!hasApprovalSteps && approvals.map((authorization, index) => (
@@ -305,6 +313,7 @@ function AssistantView({
           authorization={authorization}
           actionLabel={approvalActionLabel(authorization.tool, authorization.arguments)}
           onApprove={onApprovePermission}
+          onNotify={onNotifyApproval}
         />
       ))}
       {turn.research && <ResearchCard research={turn.research} />}
@@ -409,6 +418,8 @@ const Message = memo(function Message({
   onResumeBgTask,
   onRetryBgTask,
   onApprovePermission,
+  onBatchApprovePermission,
+  onNotifyApproval,
   onOpenBrowser,
   onOpenArtifacts,
   onRetry,
@@ -422,6 +433,8 @@ const Message = memo(function Message({
   onResumeBgTask?: (taskId: string) => void;
   onRetryBgTask?: (taskId: string) => void;
   onApprovePermission?: (authorization: NonNullable<Turn["authorization"]>, decision: "allowed_once" | "allowed_project" | "denied") => void;
+  onBatchApprovePermission?: (ids: string[], decision: "allowed_once" | "denied") => void;
+  onNotifyApproval?: (authorization: NonNullable<Turn["authorization"]>) => void;
   onOpenBrowser?: (url: string) => void;
   onOpenArtifacts?: (name?: string) => void;
   onRetry?: () => void;
@@ -451,13 +464,13 @@ const Message = memo(function Message({
           Entelechy
           <span className="msg__time">{fmtTime((turn as any).ts)}</span>
         </div>
-        <AssistantView turn={turn} bgTasks={bgTasks} onCancelBgTask={onCancelBgTask} onPauseBgTask={onPauseBgTask} onResumeBgTask={onResumeBgTask} onRetryBgTask={onRetryBgTask} onApprovePermission={onApprovePermission} onOpenBrowser={onOpenBrowser} onOpenArtifacts={onOpenArtifacts} onRetry={onRetry} onOpenSettings={onOpenSettings} apiBase={apiBase} />
+        <AssistantView turn={turn} bgTasks={bgTasks} onCancelBgTask={onCancelBgTask} onPauseBgTask={onPauseBgTask} onResumeBgTask={onResumeBgTask} onRetryBgTask={onRetryBgTask} onApprovePermission={onApprovePermission} onBatchApprovePermission={onBatchApprovePermission} onNotifyApproval={onNotifyApproval} onOpenBrowser={onOpenBrowser} onOpenArtifacts={onOpenArtifacts} onRetry={onRetry} onOpenSettings={onOpenSettings} apiBase={apiBase} />
       </div>
     </div>
   );
 });
 
-export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, queuedTasks = [], onCancelQueued, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, sidebarCollapsed = false, onToggleSidebar, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onOpenBrowser, onOpenArtifacts, draftRequest }: Props) {
+export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, queuedTasks = [], onCancelQueued, onStop, canPauseRun, runPaused, onPauseRun, onResumeRun, inspectorOpen, onToggleInspector, inspectorToggleLabel, sidebarCollapsed = false, onToggleSidebar, model, models, onSelectModel, needsSetup, setupDismissed, onDismissSetup, onOpenSettings, onRetryLast, apiBase, sandbox, workspaceTrust, project, folder, sessionTitle, projects = [], onSelectProject, onChooseFolder, permissionMode, onPermissionModeChange, skills = [], onUseSkill, onOpenSkills, checkpoints: _checkpoints = [], onRestoreCheckpoint: _onRestoreCheckpoint, bgTasks = {}, onCancelBgTask, onPauseBgTask, onResumeBgTask, onRetryBgTask, onApprovePermission, onBatchApprovePermission, onNotifyApproval, onOpenBrowser, onOpenArtifacts, draftRequest }: Props) {
   const sessionTitleText = (sessionTitle || "").trim() || t("sidebar.newTask");
   const currentProviderInfo = model ? models.find((g) => g.provider === model.provider) : null;
   const modelUnavailable = Boolean(needsSetup) || currentProviderInfo?.has_key === false;
@@ -1358,6 +1371,8 @@ export default function ChatPanel({ turns, busy, mode, onModeChange, onSend, que
                   onResumeBgTask={onResumeBgTask}
                   onRetryBgTask={onRetryBgTask}
                   onApprovePermission={onApprovePermission}
+                  onBatchApprovePermission={onBatchApprovePermission}
+                  onNotifyApproval={onNotifyApproval}
                   onOpenBrowser={onOpenBrowser}
                   onOpenArtifacts={onOpenArtifacts}
                   onRetry={onRetryLast}

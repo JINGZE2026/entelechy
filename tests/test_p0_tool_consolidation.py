@@ -82,10 +82,11 @@ class TestConsolidatedSurface:
         # 113 → 81（P0：下线 33 个 + 新增 browser_interact）
         # → 83（P2：新增 MCP 连接器工具 mcp_list_tools / mcp_call_tool）
         # → 87（1.19 computer use 升级：新增 mouse_drag / window_list / ui_inspect / ui_action）
-        assert len(reg.list_tools()) == 87
-        assert len(reg.to_openai_functions(profile="admin")) == 87
-        assert len(reg.to_openai_functions(profile="core")) == 56
-        assert len(reg.to_openai_functions(profile="experimental")) == 61
+        # → 88（P1：新增 ptc_run 程序化工具调用，进入 core profile）
+        assert len(reg.list_tools()) == 88
+        assert len(reg.to_openai_functions(profile="admin")) == 88
+        assert len(reg.to_openai_functions(profile="core")) == 57
+        assert len(reg.to_openai_functions(profile="experimental")) == 62
         computer = {s["function"]["name"] for s in reg.to_openai_functions(profile="computer")}
         assert {"screen_capture", "mouse_click", "mouse_drag", "ui_inspect", "ui_action", "window_list"} <= computer
         assert "file_read" in computer  # additive over core like web/coding/office

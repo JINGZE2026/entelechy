@@ -138,7 +138,9 @@ async def web_fetch(
     from entelechy.security.network_policy import BlockedUrlError, safe_async_client, safe_http_get, validate_url
 
     workspace = (context or {}).get("workspace")
-    net_decision = validate_url(url, resolve_dns=True, workspace=workspace)
+    net_decision = await asyncio.to_thread(
+        validate_url, url, resolve_dns=True, workspace=workspace
+    )
     if not net_decision.allowed:
         return {
             "success": False,

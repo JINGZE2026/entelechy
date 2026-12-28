@@ -84,7 +84,7 @@ class TestIndependentVerifier:
         assert result["verified_success"] is True
         assert result["failure_categories"] == []
         assert {c["id"] for c in result["checks"]} == {
-            "file_openable", "structure", "citations", "numbers", "export",
+            "file_openable", "structure", "citations", "numbers", "layout_qa", "export",
         }
         assert all(c["status"] == "pass" for c in result["checks"])
         citation_check = next(c for c in result["checks"] if c["id"] == "citations")

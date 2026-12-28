@@ -455,7 +455,7 @@ class FileProcessor:
         Returns:
             FileContent object
         """
-        advanced = self._advanced_parse(file_path)
+        advanced = await asyncio.to_thread(self._advanced_parse, file_path)
         if advanced is not None:
             return advanced
         ext = Path(file_path).suffix.lower()
