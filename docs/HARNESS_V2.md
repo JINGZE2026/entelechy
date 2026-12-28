@@ -60,24 +60,23 @@ python benchmarks/quality_eval.py --label deepseek-v2-smoke --tasks data_sales_r
 python benchmarks/scorecard_report.py --input benchmarks/results/quality_deepseek-v2-smoke_*.json
 ```
 
-## 5. 30 任务全量基线（2026-12-28，DeepSeek Flash + v2，4 并发）
+## 5. 30 任务全量基线（最终合并，2026-12-28，DeepSeek Flash + v2）
 
-结果文件：`benchmarks/results/quality_deepseek-v2-full30_20261228_033134.json`（及同名 `.md`，目录被 gitignore）。
+首次并发运行（4 并发，03:17–03:31）结果：25/30 通过；失败原因：DeepSeek 余额耗尽 HTTP 402 ×4（其中 3 个产物检查为 1.0，仅最终回答被 402 打断；3 个 holdout 失败全部由此导致）、评分器数字匹配 ×1。充值并修复评分器后，补跑 5 个失败任务 + `data_weekly_trend`：
 
-| 指标 | 结果 |
+| 指标 | 最终合并基线 |
 | --- | --- |
 | 任务总数 | 30（dev 20 / holdout 10） |
-| 通过（status=succeeded 且 score≥0.8） | 25/30（83.3%） |
-| 平均 rubric 分数 | 0.945 |
-| dev / holdout 通过率 | 90.0% / 70.0% |
-| p50 / p95 耗时 | 84.5s / 224.3s（最慢 410.6s） |
-| 平均 token | 55,602（最高 251,615） |
-| 失败分类 | model_gateway 4、quality_gap 1 |
+| 通过（status=succeeded 且 score≥0.8） | **30/30（100%）** |
+| 平均 rubric 分数 | **1.0** |
+| dev / holdout 通过率 | 100% / 100% |
+| p50 / p95 耗时 | 85.2s / 224.3s |
+| 平均 token | 53,406（总 1,602,186） |
+| 失败分类 | 无 |
 
-**失败原因核对**：
-- 4 个 `model_gateway` 失败均为 DeepSeek API **HTTP 402 Payment Required**（账户余额耗尽，查询 `/user/balance` 当时仅剩 ¥0.49）；其中 3 个任务的产物检查实际为 1.0（`research_risk_memo`、`ppt_customer_review`、`ppt_risk_plan`），仅 `ppt_q4_team_plan` 未产出。**待充值后重跑这 4 个任务即可补全 holdout 基线**。
-- 1 个 `quality_gap`：`ppt_product_launch` 未匹配带逗号数字/措辞，且 `data_weekly_trend` 将总额写作“万元”导致未匹配；已修复评分器：数字提及忽略千分位逗号/空格，金额自动识别“万/亿”单位换算。
-- 已修复 401/402/403 被重试 4 次的问题：鉴权/余额错误现在立即失败并返回明确提示（余额不足请充值或切换 Key/模型），避免浪费时间。
+结果文件：`benchmarks/results/quality_deepseek-v2-full30-final_20261228.json`（及 `.md`，目录被 gitignore）；首次运行原始结果保留为 `quality_deepseek-v2-full30_20261228_033134`。
+
+> 说明：合并基线中 24 个任务来自首次运行、6 个任务来自充值后的补跑（同模型/同 v2 配置、评分器修复后）；已修复 `make_pptx` compare 布局接受 dict 形状（`{"rows":[...]}`）的崩溃。cost_usd 仍为 0 是因 `cost_tracker` 尚未维护 DeepSeek Flash 官方单价，token 已正确统计。
 
 ## 6. 下一步（v2.1）
 

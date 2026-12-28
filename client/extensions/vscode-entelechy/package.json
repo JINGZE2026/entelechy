@@ -2,7 +2,7 @@
   "name": "entelechy-vscode",
   "displayName": "Entelechy Agent",
   "description": "Entelechy 自进化认知智能体 —— 在 VS Code 内对话、跑任务、读写当前工作区。对标 Codex / Claude Code 的 IDE 集成入口。",
-  "version": "1.31.1",
+  "version": "1.31.2",
   "publisher": "entelechy",
   "license": "MIT",
   "engines": {

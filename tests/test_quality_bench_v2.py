@@ -229,3 +229,20 @@ def test_numeric_mentions_and_unit_scaling():
         )
         passed = {c["check"]: c["passed"] for c in checks}
         assert passed["total_revenue"] is True
+
+
+def test_pptx_compare_layout_accepts_dict_shape():
+    import asyncio
+    from entelechy.tools.document_gen import make_pptx
+
+    result = asyncio.run(make_pptx(
+        title="对比测试",
+        slides=[{
+            "title": "方案对比", "layout": "compare",
+            "col_a": "方案A", "col_b": "方案B",
+            "compare": {"rows": [{"feature": "成本", "a": "低", "b": "高"},
+                                  {"feature": "速度", "a": "快", "b": "慢"}]},
+        }],
+    ))
+    assert result.get("success") is True, result
+    assert result.get("slide_count") == 2

@@ -803,11 +803,13 @@ async def make_pptx(
                      str(desc), 12.5, color=DARK_TEXT, align=PP_ALIGN.CENTER)
 
     def _layout_compare(slide, s):
-        rows = s.get("compare") or []
+        from entelechy.tools.ppt_layouts import normalize_compare_rows
+
+        col_a, col_b, rows = normalize_compare_rows(s)
         if not rows:
             _layout_bullets(slide, s)
             return
-        headers = ["", s.get("col_a", "A"), s.get("col_b", "B")]
+        headers = ["", col_a, col_b]
         y = Inches(1.8)
         row_h = Inches(0.78)
         _textbox(slide, Inches(0.8), y, Inches(4.5), Inches(0.5),

@@ -2,6 +2,12 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.31.2] - 2026-12-28
+### 30 任务基线补全（30/30）与 PPT 布局修复
+- DeepSeek 充值后复测 5 个失败任务 + `data_weekly_trend` 全部 1.0；合并完整 30 任务基线：**30/30 通过，平均分 1.0，dev/holdout 均 100%**，p50 85.2s / p95 224.3s，平均 53.4k tokens（结果保存 `benchmarks/results/quality_deepseek-v2-full30-final_20261228.*`）。
+- 修复 `make_pptx` `compare` 布局在 `compare` 为 dict（`{"rows":[...]}` 或 `{"feature","a","b"}`）时 `KeyError: slice` 崩溃；新增回归测试。
+- 文档 `docs/HARNESS_V2.md` 更新最终基线与成本说明。
+
 ## [1.31.1] - 2026-12-28
 ### Harness v2 基线补全：并发评测、错误处理与评分公平性
 - **30 任务全量基线**：DeepSeek Flash + v2 实测 30 任务（20 dev / 10 holdout）：25/30 通过（83.3%），平均分 0.945，p50 84.5s / p95 224.3s；4 个失败为 DeepSeek 余额耗尽 HTTP 402（已确认余额 ¥0.49），1 个为评分器数字匹配问题。
