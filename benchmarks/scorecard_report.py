@@ -67,6 +67,9 @@ def _group_stats(tasks: list[dict[str, Any]]) -> dict[str, Any]:
     costs = [float(t["cost_usd"]) for t in tasks if isinstance(t.get("cost_usd"), (int, float))]
     tokens = [float(t["total_tokens"]) for t in tasks if isinstance(t.get("total_tokens"), (int, float))]
     interventions = [float(t.get("approval_interventions") or 0) for t in tasks]
+    cache_hit = sum(int(t.get("cache_hit_tokens") or 0) for t in tasks)
+    cache_miss = sum(int(t.get("cache_miss_tokens") or 0) for t in tasks)
+    cache_denom = cache_hit + cache_miss
     passed = sum(1 for t in tasks if (t.get("failure_category") or classify_failure(t)) == "passed")
     total = len(tasks)
     return {
@@ -80,6 +83,9 @@ def _group_stats(tasks: list[dict[str, Any]]) -> dict[str, Any]:
         "total_cost_usd": round(sum(costs), 6),
         "avg_tokens": round(mean(tokens), 1) if tokens else 0.0,
         "avg_interventions": round(mean(interventions), 2) if interventions else 0.0,
+        "cache_hit_tokens": cache_hit,
+        "cache_miss_tokens": cache_miss,
+        "cache_hit_rate": round(cache_hit / cache_denom, 4) if cache_denom else 0.0,
     }
 
 
@@ -183,6 +189,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"| Total cost (USD) | {_fmt(overall.get('total_cost_usd'), 4)} |",
         f"| Avg cost (USD) | {_fmt(overall.get('avg_cost_usd'), 4)} |",
         f"| Avg tokens | {_fmt(overall.get('avg_tokens'), 1)} |",
+        f"| Cache hit rate | {_fmt((overall.get('cache_hit_rate') or 0) * 100, 1)}% ({overall.get('cache_hit_tokens', 0)} / {overall.get('cache_hit_tokens', 0) + overall.get('cache_miss_tokens', 0)}) |",
         f"| Avg approval interventions | {_fmt(overall.get('avg_interventions'), 2)} |",
         f"| Failure categories | `{json.dumps(overall.get('failure_categories') or {}, ensure_ascii=False)}` |",
         "",

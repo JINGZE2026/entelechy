@@ -49,10 +49,11 @@ from entelechy.core.task_planner import (
     PLAN_UPDATE_TOOL_SCHEMA,
     Plan,
     generate_plan,
-    plan_execution_context,
     plan_from_dict,
     plan_gaps,
+    plan_static_context,
     render_plan_markdown,
+    render_plan_status,
 )
 from entelechy.models.llm_adapter import LLMAdapter, Message
 
@@ -63,8 +64,6 @@ EventCallback = Callable[[dict[str, Any]], Optional[Awaitable[None]]]
 _RETRIEVAL_TOOLS = frozenset({
     "web_search", "web_fetch", "deep_research", "browser_extract",
 })
-
-
 # ---- Recovery nudges (A1/A2/A3) -------------------------------------------
 # They are appended as trailing user turns for a single model call and are
 # never persisted into the run transcript.
@@ -410,7 +409,8 @@ class NativeAgentRunner:
                     return None
             except Exception:
                 return None
-        # C1: 有计划时才暴露 plan_update 内部工具（Runner 拦截，不走 executor）。
+        # C1/cache: 计划创建后整轮保持工具清单稳定（执行首轮即含 plan_update），
+        # 避免中途 schema 变化打断 prefix cache；Runner 拦截该内部工具。
         if schemas is not None and self._plan is not None:
             schemas = [*schemas, PLAN_UPDATE_TOOL_SCHEMA]
         return schemas
@@ -479,15 +479,15 @@ class NativeAgentRunner:
 
     def _messages(self, run_id: str) -> list[Message]:
         messages = [Message(role="system", content=self.system_prompt)]
-        # C1: 计划 + 当前里程碑状态 + 域契约，每轮模型调用可见。
+        # C1/cache: 计划/契约/预算上限固定在缓存前缀，history 只追加；
+        # 里程碑状态写入 plan_update 工具结果，预算告急附加到新工具结果。
         if self._plan is not None:
+            from entelechy.core.runner_metering import static_budget_context
+
             messages.append(Message(
                 role="system", name="task_planner",
-                content=plan_execution_context(
-                    self._plan,
-                    budget_note=self._plan_budget_note(run_id),
-                    style=self._report_style,
-                ),
+                content=plan_static_context(self._plan, style=self._report_style)
+                + "\n\n" + static_budget_context(self.policy),
             ))
         attachment_text = self.context.get("attachment_context_text")
         memory_text = (
@@ -588,13 +588,15 @@ class NativeAgentRunner:
         if not isinstance(usage, dict) or not usage:
             self._last_input_estimate = None
             return
-        rate_in = float(getattr(self.policy, "cost_per_1k_input", 0.0) or 0.0)
-        rate_out = float(getattr(self.policy, "cost_per_1k_output", 0.0) or 0.0)
+        from entelechy.core.runner_metering import resolve_usage_rates
+
+        rates = resolve_usage_rates(
+            self.policy, response, self._last_model_info, self.executor
+        )
         self.token_meter.record_usage(
             usage,
             input_estimate=self._last_input_estimate,
-            cost_per_1k_input=rate_in,
-            cost_per_1k_output=rate_out,
+            **rates,
         )
         self._tokens = self.token_meter.tokens
         self._cost_usd = self.token_meter.cost_usd
@@ -702,21 +704,18 @@ class NativeAgentRunner:
         return compressed
 
     async def _emit_progress(self, run_id: str, iteration: int) -> None:
-        payload = {
-            "run_id": run_id,
-            "iteration": iteration,
-            "input_tokens": self._tokens["input"],
-            "output_tokens": self._tokens["output"],
-            "total_tokens": self._tokens["total"],
-            "cost_usd": round(self._cost_usd, 6),
-            "elapsed_s": round(time.monotonic() - self._run_started, 1),
-        }
-        if self._estimate_error is not None:
-            payload["estimate_error"] = self._estimate_error
-        if self._last_model_info.get("model"):
-            payload["model"] = self._last_model_info["model"]
-        if self._last_model_info.get("fallback_from"):
-            payload["fallback_from"] = self._last_model_info["fallback_from"]
+        from entelechy.core.runner_metering import build_progress_payload
+
+        payload = build_progress_payload(
+            run_id=run_id,
+            iteration=iteration,
+            tokens=self._tokens,
+            cost_usd=self._cost_usd,
+            elapsed_s=time.monotonic() - self._run_started,
+            cache_stats=self.token_meter.cache_stats,
+            estimate_error=self._estimate_error,
+            model_info=self._last_model_info,
+        )
         try:
             self.store.append_event(run_id, "run.progress", payload)
         except Exception:  # noqa: BLE001
@@ -1178,11 +1177,20 @@ class NativeAgentRunner:
             budget = getattr(spec, "result_token_budget", None) if spec else None
             if budget is None:
                 budget = self.policy.result_token_budget
+            from entelechy.core.runner_metering import budget_alert_suffix
+
+            tool_content = self._budgeted_tool_content(run_id, inv, result.output, budget)
+            suffix = budget_alert_suffix(self._plan_budget_note(run_id))
+            if suffix:
+                if tool_content is None:
+                    tool_content = (
+                        result.output if isinstance(result.output, str)
+                        else json.dumps(result.output, ensure_ascii=False, default=str)
+                    )
+                tool_content += suffix
             self.store.complete_tool_invocation(
                 invocation_id, success=True, result=result.output, fence_token=fence,
-                tool_content=self._budgeted_tool_content(
-                    run_id, inv, result.output, budget
-                ),
+                tool_content=tool_content,
             )
             self._queue_repair_nudge(result.output)
             if inv["tool_name"] in {
@@ -1207,7 +1215,10 @@ class NativeAgentRunner:
                 invocation_id, success=False,
                 error=result.error or "tool execution failed", fence_token=fence,
             )
-        self._untrusted_content_seen = True
+        from entelechy.core.tool_trust import tool_result_taints
+
+        if not result.success or tool_result_taints(inv["tool_name"]):
+            self._untrusted_content_seen = True
         await self._emit("tool.completed", {
             "run_id": run_id, "invocation_id": invocation_id,
             "tool": inv["tool_name"], "success": bool(result.success),
@@ -1338,17 +1349,10 @@ class NativeAgentRunner:
     ) -> RunResult:
         run, fence = self._prepare(prompt, session_id, run_id)
         run_id = run["run_id"]
-        self._untrusted_content_seen = (
-            bool(self.context.get("untrusted_content", False))
-            or any(m.get("role") == "tool" for m in self.store.get_transcript(run_id))
-            or any(
-                bool(self.context.get(key))
-                for key in (
-                    "attachment_context_text",
-                    "memory_context_text",
-                    "explicit_memory_text",
-                )
-            )
+        from entelechy.core.tool_trust import resume_taint_state
+
+        self._untrusted_content_seen = resume_taint_state(
+            self.store, run_id, self.context
         )
         if run["status"] in TERMINAL_RUN_STATES or run["status"] in {
             "waiting_approval", "paused", "budget_exceeded",
@@ -1571,7 +1575,7 @@ class NativeAgentRunner:
                             paused = self.store.get_run(run_id) or current
                         self._sync_goal(run_id, "paused")
                         return self._result(paused)
-                    if inv["tool_name"] == "plan_update" and self._plan is not None:
+                    if inv["tool_name"] == "plan_update":
                         outcomes = [await self._handle_plan_update(run_id, inv, fence)]
                         idx += 1
                     else:

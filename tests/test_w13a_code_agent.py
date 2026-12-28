@@ -112,7 +112,7 @@ class _FakeGateway:
 
 class TestCodeAgentUnifiedRunner:
     @pytest.mark.asyncio
-    async def test_run_task_in_worktree_uses_canonical_runner_and_approval(self, tmp_path):
+    async def test_run_task_in_worktree_uses_canonical_runner_without_redundant_approval(self, tmp_path):
         repo = _repo(tmp_path)
         code_agent = CodeAgent(root=str(tmp_path / "sessions"))
         session = await code_agent.create_session(str(repo), "change answer function in app.py")
@@ -133,9 +133,9 @@ class TestCodeAgentUnifiedRunner:
         assert "return 43" in (repo / ".entelechy-worktrees" / session.id / "app.py").read_text(encoding="utf-8")
         assert "return 42" in (repo / "app.py").read_text(encoding="utf-8")
 
-        # Native runner recorded the run and tool invocations. After the first
-        # read, content is untrusted, so the file_write goes through the
-        # canonical approval lifecycle and is auto-approved by impl_runner.
+        # Native runner recorded the run and tool invocations. Local workspace
+        # built-ins (file_read -> file_write) stay trusted in a trusted
+        # worktree, so no redundant approval interrupts the edit.
         store = RunStore(cfg.memory.db_path)
         run = store.get_run(data["run_id"])
         assert run["status"] == "succeeded"
@@ -144,9 +144,7 @@ class TestCodeAgentUnifiedRunner:
         assert [i["tool_name"] for i in invocations] == ["file_read", "file_write"]
         assert all(i["status"] == "succeeded" for i in invocations)
         approvals = store.list_approvals(data["run_id"])
-        assert len(approvals) == 1
-        assert approvals[0]["tool_name"] == "file_write"
-        assert approvals[0]["decision"] == "allowed_once"
+        assert approvals == []
         # The model saw indexed context for the repository.
         first_user = next(m for m in gateway.messages_seen[0] if m.role == "user")
         assert "仓库索引检索上下文" in str(first_user.content)

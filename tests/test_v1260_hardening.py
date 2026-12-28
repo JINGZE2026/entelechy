@@ -128,3 +128,29 @@ class TestNetworkPolicyEndpoint:
                 params={"url": "https://public.example/"},
             ).json()
             assert allowed["allowed"] is True
+
+
+@pytest.mark.asyncio
+async def test_transport_pins_httpx_request_and_preserves_host_path(monkeypatch):
+    import httpcore
+    import httpx
+    from entelechy.security.network_policy import SafeAsyncTransport
+
+    monkeypatch.setattr(socket, "getaddrinfo", _public_dns)
+    captured: dict = {}
+
+    async def fake_parent(self, request):
+        captured["url"] = str(request.url)
+        captured["host_header"] = request.headers.get("host")
+        captured["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(200, text="ok", request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_parent)
+    transport = SafeAsyncTransport()
+    request = httpx.Request("GET", "https://public.example/path/x?q=1")
+    response = await transport.handle_async_request(request)
+    assert response.status_code == 200
+    assert "93.184.216.34" in captured["url"]
+    assert "/path/x?q=1" in captured["url"]
+    assert captured["host_header"] == "public.example"
+    assert captured["sni"] == "public.example"

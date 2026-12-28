@@ -53,7 +53,8 @@ PRICING: dict[str, dict[str, float]] = {
     "gemini-2.0-flash": {"prompt": 0.10, "completion": 0.40},
     "gemini-1.5-pro": {"prompt": 1.25, "completion": 5.00},
     "gemini-1.5-flash": {"prompt": 0.075, "completion": 0.30},
-    # DeepSeek
+    # DeepSeek (official pricing 2026-12; peak/off-peak handled in get_pricing)
+    "deepseek-flash": {"prompt": 0.30, "completion": 1.20, "cache_hit": 0.006, "cache_miss": 0.30},
     "deepseek-chat": {"prompt": 0.27, "completion": 1.10},
     "deepseek-reasoner": {"prompt": 0.55, "completion": 2.19},
     # Qwen (Alibaba Cloud Bailian) — ESTIMATED (CNY converted)
@@ -88,13 +89,33 @@ PRICING: dict[str, dict[str, float]] = {
 }
 
 
-def get_pricing(model: str) -> dict[str, float]:
-    """Get pricing for a model, with fuzzy matching fallback."""
-    if model in PRICING:
-        return PRICING[model]
+_DEEPSEEK_FLASH_PEAK = {"prompt": 0.30, "completion": 1.20, "cache_hit": 0.006, "cache_miss": 0.30}
+_DEEPSEEK_FLASH_OFFPEAK = {"prompt": 0.15, "completion": 0.60, "cache_hit": 0.003, "cache_miss": 0.15}
+
+
+def _deepseek_is_peak(ts: float | None = None) -> bool:
+    """Peak: 01:00-04:00 and 06:00-10:00 UTC Mon-Fri (CN holidays ignored)."""
+    import datetime
+
+    dt = datetime.datetime.fromtimestamp(
+        float(ts if ts is not None else time.time()), tz=datetime.timezone.utc
+    )
+    if dt.weekday() >= 5:
+        return False
+    hour = dt.hour + dt.minute / 60.0
+    return (1.0 <= hour < 4.0) or (6.0 <= hour < 10.0)
+
+
+def get_pricing(model: str, *, ts: float | None = None) -> dict[str, float]:
+    """Get pricing for a model (USD per 1M tokens), with fuzzy matching."""
+    name = str(model or "")
+    if name.startswith("deepseek-flash") or name.startswith("deepseek-v4-flash"):
+        return dict(_DEEPSEEK_FLASH_PEAK if _deepseek_is_peak(ts) else _DEEPSEEK_FLASH_OFFPEAK)
+    if name in PRICING:
+        return PRICING[name]
     # Try prefix match (e.g., "gpt-4o-2024-05-13" → "gpt-4o")
     for key in PRICING:
-        if model.startswith(key):
+        if name.startswith(key):
             return PRICING[key]
     return PRICING["default"]
 
@@ -110,6 +131,8 @@ class UsageRecord:
     timestamp: float
     session_id: str = ""
     call_type: str = "chat"  # chat, completion, embedding
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
 
 
 @dataclass
@@ -166,6 +189,9 @@ class CostTracker:
         completion_tokens: int,
         session_id: str = "",
         call_type: str = "chat",
+        *,
+        cache_hit_tokens: int = 0,
+        cache_miss_tokens: int = 0,
     ) -> UsageRecord:
         """Record an LLM API call.
 
@@ -191,11 +217,23 @@ class CostTracker:
                 call_type=call_type,
             )
 
-        pricing = get_pricing(model)
-        cost = (
-            prompt_tokens * pricing["prompt"] / 1_000_000
-            + completion_tokens * pricing["completion"] / 1_000_000
-        )
+        now = time.time()
+        pricing = get_pricing(model, ts=now)
+        cache_hit_tokens = max(0, int(cache_hit_tokens or 0))
+        cache_miss_tokens = max(0, int(cache_miss_tokens or 0))
+        if cache_hit_tokens or cache_miss_tokens:
+            if not cache_miss_tokens:
+                cache_miss_tokens = max(0, prompt_tokens - cache_hit_tokens)
+            cost = (
+                cache_hit_tokens * pricing.get("cache_hit", pricing["prompt"]) / 1_000_000
+                + cache_miss_tokens * pricing.get("cache_miss", pricing["prompt"]) / 1_000_000
+                + completion_tokens * pricing["completion"] / 1_000_000
+            )
+        else:
+            cost = (
+                prompt_tokens * pricing["prompt"] / 1_000_000
+                + completion_tokens * pricing["completion"] / 1_000_000
+            )
 
         rec = UsageRecord(
             model=model,
@@ -203,9 +241,11 @@ class CostTracker:
             completion_tokens=completion_tokens,
             total_tokens=prompt_tokens + completion_tokens,
             cost_usd=cost,
-            timestamp=time.time(),
+            timestamp=now,
             session_id=session_id,
             call_type=call_type,
+            cache_hit_tokens=cache_hit_tokens,
+            cache_miss_tokens=cache_miss_tokens,
         )
 
         with self._lock:
@@ -244,16 +284,29 @@ class CostTracker:
 
         prompt_tokens = usage.get("prompt_tokens", 0)
         completion_tokens = usage.get("completion_tokens", 0)
-
         if prompt_tokens == 0 and completion_tokens == 0:
             return None
-
+        cache_hit = int(
+            usage.get("prompt_cache_hit_tokens", usage.get("cache_hit_tokens", 0)) or 0
+        )
+        cache_miss = int(
+            usage.get("prompt_cache_miss_tokens", usage.get("cache_miss_tokens", 0)) or 0
+        )
+        if not cache_hit and not cache_miss:
+            details = usage.get("prompt_tokens_details")
+            if isinstance(details, dict):
+                cached = int(details.get("cached_tokens", 0) or 0)
+                if cached:
+                    cache_hit = min(cached, int(prompt_tokens))
+                    cache_miss = max(0, int(prompt_tokens) - cache_hit)
         return self.record(
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             session_id=session_id,
             call_type=call_type,
+            cache_hit_tokens=cache_hit,
+            cache_miss_tokens=cache_miss,
         )
 
     def summary(

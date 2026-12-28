@@ -47,7 +47,7 @@ python benchmarks/scorecard_report.py --input <card.json> --json-out summary.jso
 
 报告包含：
 - 总体通过率（`status == succeeded` 且 `score >= 0.8` 视为通过）、平均 rubric 分数
-- 按 domain 与 split（dev/holdout）的通过率、p50/p95 耗时、平均成本/token/审批次数
+- 按 domain 与 split（dev/holdout）的通过率、p50/p95 耗时、平均成本/token/缓存命中率/审批次数
 - 失败分类（`failure_category`）：
   - `timeout` / `budget_limit` / `policy_approval` / `model_gateway` / `tool_execution` / `runtime_error` / `quality_gap` / `unknown`
 - 失败任务列表与最慢任务 Top5

@@ -246,3 +246,20 @@ def test_pptx_compare_layout_accepts_dict_shape():
     ))
     assert result.get("success") is True, result
     assert result.get("slide_count") == 2
+
+
+def test_file_tool_errors_are_actionable(tmp_path):
+    import asyncio
+    from entelechy.tools.file_tools import analyze_spreadsheet, read_file
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_text("hi", encoding="utf-8")
+    ctx = {"workspace": str(ws)}
+
+    dir_res = asyncio.run(read_file(str(ws), context=ctx))
+    assert dir_res["success"] is False and "目录" in dir_res["error"]
+    outside = tmp_path / "outside.csv"
+    outside.write_text("a,b\n1,2\n", encoding="utf-8")
+    out_res = asyncio.run(analyze_spreadsheet(str(outside), context=ctx))
+    assert out_res["success"] is False and "工作区相对路径" in out_res["error"]

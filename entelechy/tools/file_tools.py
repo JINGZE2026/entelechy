@@ -223,13 +223,18 @@ async def read_file(
         Dict with file content.
     """
     try:
-        # Enforce path safety before processing
-        _resolve_path(file_path, allow_write=False, context=context)
+        target = _resolve_path(file_path, allow_write=False, context=context)
+        if target.is_dir():
+            return {
+                "success": False,
+                "error": f"'{file_path}' 是目录而不是文件；请使用 file_list 或 get_directory_tree 查看目录内容。",
+            }
+        if not target.exists():
+            return {"success": False, "error": f"文件不存在：{file_path}"}
 
         from entelechy.tools.file_processor import FileProcessor
 
         processor = FileProcessor()
-        target = _resolve_path(file_path, allow_write=False, context=context)
         content = await processor.process(str(target))
 
         return {
@@ -241,8 +246,17 @@ async def read_file(
             "images": content.images,
             "metadata": content.metadata,
         }
+    except PermissionError as exc:
+        logger.info("read_file denied: %s", exc)
+        return {
+            "success": False,
+            "error": f"{exc}；只能读取当前工作区内的文件，请使用工作区相对路径（如 report.md）。",
+        }
+    except (FileNotFoundError, IsADirectoryError) as exc:
+        logger.info("read_file invalid path: %s", exc)
+        return {"success": False, "error": f"无法读取 '{file_path}'：{exc}"}
     except Exception as exc:
-        logger.exception("read_file failed")
+        logger.warning("read_file failed: %s", exc)
         return {"success": False, "error": str(exc)}
 
 
@@ -365,8 +379,17 @@ async def analyze_spreadsheet(
             result["prompt"] = f"{instruction}\n\nSpreadsheet profile:\n{text}"
 
         return result
+    except PermissionError as exc:
+        logger.info("analyze_spreadsheet denied: %s", exc)
+        return {
+            "success": False,
+            "error": f"{exc}；只能分析当前工作区内的文件，请使用工作区相对路径（如 sales.csv）。",
+        }
+    except FileNotFoundError as exc:
+        logger.info("analyze_spreadsheet missing file: %s", exc)
+        return {"success": False, "error": f"文件不存在：{file_path}"}
     except Exception as exc:
-        logger.exception("analyze_spreadsheet failed")
+        logger.warning("analyze_spreadsheet failed: %s", exc)
         return {"success": False, "error": str(exc)}
 
 

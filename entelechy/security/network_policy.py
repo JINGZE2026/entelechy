@@ -226,12 +226,20 @@ class SafeAsyncTransport(httpx.AsyncHTTPTransport):
             if pinned and pinned != host:
                 request.extensions = dict(request.extensions or {})
                 request.extensions["sni_hostname"] = host
-                request.url = httpcore.URL(
-                    scheme=raw_scheme,
-                    host=pinned.encode("ascii"),
-                    port=url.port,
-                    target=url.target,
-                )
+                if hasattr(url, "copy_with") and not hasattr(url, "target"):
+                    # httpx.Request: pin connection host while keeping path/query
+                    # and the original Host header (virtual hosting + TLS SNI).
+                    original_host = request.headers.get("host")
+                    request.url = url.copy_with(host=pinned)
+                    if original_host:
+                        request.headers["host"] = original_host
+                else:
+                    request.url = httpcore.URL(
+                        scheme=raw_scheme,
+                        host=pinned.encode("ascii"),
+                        port=url.port,
+                        target=url.target,
+                    )
         return await super().handle_async_request(request)
 
 

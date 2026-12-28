@@ -372,12 +372,11 @@ def _deliverable_exists(hint: str, ws: Path | None) -> bool:
     return False
 
 
-def plan_execution_context(plan: Plan, *, budget_note: str = "", style: str = "") -> str:
-    """注入执行上下文的系统消息：计划全文 + 当前状态 + 域契约 + 汇报纪律。"""
+def plan_static_context(plan: Plan, *, style: str = "") -> str:
+    """稳定不变的计划/契约部分，放在消息前缀以最大化提示缓存命中。"""
     parts = [
         render_plan_markdown(plan),
         "",
-        render_plan_status(plan),
         "执行纪律：按里程碑顺序推进；每完成一个里程碑立即调用 plan_update 汇报"
         "（milestone_id/status/evidence，evidence 给真实路径或验证输出）；"
         "只调用工具清单中真实存在的工具名，不要自造 scholar_search 之类不存在的工具；"
@@ -386,8 +385,6 @@ def plan_execution_context(plan: Plan, *, budget_note: str = "", style: str = ""
         "发现计划不合理时可调整执行方式，但收尾前必须让每个里程碑达到 done/skipped 或如实说明受阻原因；"
         "全部里程碑完成并核对验收标准后再给最终回答。",
     ]
-    if budget_note:
-        parts.extend(["", budget_note])
     contract = contract_for(plan.task_type)
     if contract:
         parts.extend(["", contract])
@@ -396,3 +393,20 @@ def plan_execution_context(plan: Plan, *, budget_note: str = "", style: str = ""
 
         parts.extend(["", render_style_guidance(style)])
     return "\n".join(parts)
+
+
+def plan_dynamic_context(plan: Plan, *, budget_note: str = "") -> str:
+    """每轮变化的里程碑状态与预算提示，必须放在 transcript 末尾。"""
+    parts = [render_plan_status(plan)]
+    if budget_note:
+        parts.extend(["", budget_note])
+    return "\n".join(parts)
+
+
+def plan_execution_context(plan: Plan, *, budget_note: str = "", style: str = "") -> str:
+    """注入执行上下文的系统消息：计划全文 + 当前状态 + 域契约 + 汇报纪律。"""
+    return (
+        plan_static_context(plan, style=style)
+        + "\n\n"
+        + plan_dynamic_context(plan, budget_note=budget_note)
+    )

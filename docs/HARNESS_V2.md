@@ -29,6 +29,15 @@
 - `ReactStreamChunk.usage` 保留最终 usage chunk，`AdapterModelGateway.complete_stream` 将 usage 返回 runner；
 - benchmark scorecard 现可记录真实 token 消耗（此前为 0）。
 
+### 2.4 P0 收口：提示缓存、真实计费、审批减噪与工具错误
+
+- **缓存友好前缀**：静态计划/契约/预算上限固定在前缀；不再每轮注入变化的 system 状态消息。里程碑状态写入 `plan_update` 工具结果，预算告急/过半提醒只在越线后附加到新建工具结果，保证 transcript 严格 append-only，第 N 轮请求是第 N+1 轮的前缀。
+- **缓存与成本指标**：`TokenMeter`、`run.progress`、`capability_bench` 和 `scorecard_report` 记录/汇总 `cache_hit_tokens`、`cache_miss_tokens`、`cache_hit_rate`；记分卡 Markdown 增加 `Cache hit rate`。
+- **DeepSeek Flash 计费**：`cost_tracker` 使用官方峰谷单价与缓存命中/未命中单价（1M tokens 计价，UTC 工作日 01:00–04:00、06:00–10:00 为峰时；中国节假日未建模）；当策略单价为 0 时 runner 自动按模型价目表计费。
+- **审批减噪**：本地工作区内置工具成功结果不再触发 `untrusted_content`；外部/浏览器/MCP/记忆检索、非内置自定义工具与失败结果仍保持确认边界；恢复运行按工具调用记录重算污染状态，避免审批/暂停后本地链路反复弹确认。
+- **工具错误与网络修复**：`web_fetch` 修复 `httpx.URL.target` 错误并保留 Host/路径/SNI；`read_file` 对目录/缺失/越权路径、`analyze_spreadsheet` 对工作区外文件返回可行动中文提示，不再刷堆栈。
+- **单任务真实冒烟（2026-12-28，DeepSeek Flash）**：`data_inventory_report` 得分 1.0、50.7s、8 轮/8 次工具调用；缓存命中 **86.1%**（61,824 / 71,792 prompt tokens）、成本 **$0.015243**、审批干预 **0**（此前 30 任务基线平均 9.63 次审批、成本恒 0）。该结果用于验证 P0 链路生效；30 任务完整重跑的 cost/cache 字段待后续补齐，历史合并基线仅保留质量/耗时/token 口径。
+
 ## 3. 实测冒烟（DeepSeek Flash + v2，2026-12-28）
 
 | 任务 | 域/split | 结果 | 耗时 | tokens | 说明 |
@@ -40,7 +49,7 @@
 | data_inventory_report | data/holdout | 1.0 | 35.8s | 11,524 | 新库存 fixture，ground truth 对账通过 |
 | research_rag_sources | research/dev | 1.0 | 160.9s | 37,929 | 本地资料引用报告通过（含一次目录读取错误后自修复） |
 
-> 对比参考：旧 dots 配置的 capability scorecard 中 data_sales 为 252.6s / 0.833，research_rag 为 1281.8s 且 `budget_exceeded`；任务与评分口径不完全相同，仅作方向性参考。完整 30 任务基线仍待运行。
+> 对比参考：旧 dots 配置的 capability scorecard 中 data_sales 为 252.6s / 0.833，research_rag 为 1281.8s 且 `budget_exceeded`；任务与评分口径不完全相同，仅作方向性参考。完整 30 任务基线见第 5 节。
 
 ## 4. 使用与验证
 
@@ -76,11 +85,11 @@ python benchmarks/scorecard_report.py --input benchmarks/results/quality_deepsee
 
 结果文件：`benchmarks/results/quality_deepseek-v2-full30-final_20261228.json`（及 `.md`，目录被 gitignore）；首次运行原始结果保留为 `quality_deepseek-v2-full30_20261228_033134`。
 
-> 说明：合并基线中 24 个任务来自首次运行、6 个任务来自充值后的补跑（同模型/同 v2 配置、评分器修复后）；已修复 `make_pptx` compare 布局接受 dict 形状（`{"rows":[...]}`）的崩溃。cost_usd 仍为 0 是因 `cost_tracker` 尚未维护 DeepSeek Flash 官方单价，token 已正确统计。
+> 说明：合并基线中 24 个任务来自首次运行、6 个任务来自充值后的补跑（同模型/同 v2 配置、评分器修复后）；已修复 `make_pptx` compare 布局接受 dict 形状（`{"rows":[...]}`）的崩溃。该基线运行时 `cost_tracker` 尚未维护 DeepSeek Flash 官方单价，因此 `cost_usd=0`；1.31.3 起已按官方峰谷/缓存价目计费，并在新运行中记录缓存命中率。
 
-## 6. 下一步（v2.1）
+## 6. 下一步（v2.1 后续）
 
-- 充值后重跑 4 个 402 失败任务（`ppt_q4_team_plan` 等），补齐 30/30 基线；
+- ~~充值后重跑 402 失败任务补齐 30/30 基线~~（已完成，见第 5 节）；
 - PPT/DOCX 渲染级视觉 QA（转图片检查溢出/重叠/空白页）；
 - PTC/代码模式：让模型用脚本一次编排多工具，进一步减少往返与 token；
 - 将质量门禁与工具包扩展到 CLI/子代理/后台任务路径。

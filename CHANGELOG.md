@@ -2,6 +2,16 @@
 
 所有重要变更记录在本文件。格式参考 Keep a Changelog。
 
+## [1.31.3] - 2026-12-28
+### P0 收口：提示缓存友好、DeepSeek 真实计费、审批减噪与工具错误可行动
+- **缓存友好上下文（append-only 前缀）**：计划/契约/风格与预算上限固定在缓存前缀（`task_planner.plan_static_context` + `runner_metering.static_budget_context`），移除每轮变化的尾部动态 system 消息；里程碑状态随 `plan_update` 工具结果持久化到 transcript，预算告急/过半提醒仅在越线后附加到新工具结果末尾（`budget_alert_suffix`），使第 N 轮请求保持为第 N+1 轮请求的前缀。`plan_update` schema 仅在计划存在时暴露，计划创建后整轮稳定。
+- **缓存与成本可观测**：`TokenMeter` 新增 `cache_hit_tokens`/`cache_miss_tokens`/`cache_stats`，支持 DeepSeek `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` 与 OpenAI `prompt_tokens_details.cached_tokens`，并按命中/未命中/输出分别计费；`run.progress` 事件新增 `cache_hit_tokens`/`cache_miss_tokens`/`cache_hit_rate`；`capability_bench` 与 `scorecard_report` 汇总缓存命中率（Markdown 报告包含 `Cache hit rate` 行）。
+- **DeepSeek Flash 官方定价**：`cost_tracker` 加入 `deepseek-flash`/`deepseek-v4-flash` 的官方峰谷价（缓存命中/未命中输入与输出，UTC 周一至周五 01:00–04:00、06:00–10:00 为峰时），`record`/`record_from_usage` 支持缓存 token 输入并计算缓存感知成本；runner 在策略单价为 0 时自动按模型价目表计费，`cost_usd` 不再为 0（模型名未知时回退默认价目表）。
+- **审批减噪（保留外部内容安全边界）**：本地工作区内置工具（如 `file_read`/`file_write`/`analyze_spreadsheet`/生成类工具）成功结果不再触发 `untrusted_content` 标记；外部/浏览器/MCP/记忆检索以及非内置自定义工具、失败结果仍会污染并触发确认；恢复运行（审批/暂停后）不再因“存在任意 tool 消息”一律污染，而是按 `tool_invocations` 重算（`core/tool_trust.py`），本地工具链恢复后不再重复弹审批。
+- **工具错误可行动与 web_fetch 修复**：`SafeAsyncTransport` 对 `httpx.URL` 使用 `copy_with(host=pinned)` 保留路径/查询串、原 `Host` 头与 SNI（修复 `web_fetch` 报 `'URL' object has no attribute 'target'`）；`read_file` 对目录/不存在/越权路径返回清晰中文提示且不打印堆栈；`analyze_spreadsheet` 对工作区外文件返回相对路径提示。
+- **真实模型冒烟（DeepSeek Flash，单任务）**：`data_inventory_report` 1.0 通过，50.7s，8 轮 / 8 次工具调用，81,693 tokens；**缓存命中率 86.1%**（61,824 / 71,792 prompt tokens），**成本 $0.015243**（此前为 0），**审批干预 0 次**；说明缓存命中率、计费与审批减噪在真实链路生效（30 任务合并基线为 1.31.2 历史结果，成本/缓存字段待后续整体重跑补齐，不在本版本伪称已重跑）。
+- **测试**：新增 `tests/test_p0_harness.py`（前缀稳定性/缓存统计/峰谷定价/runner 计费/taint 边界/本地与外部工具集成/progress 缓存字段）、`tests/test_v1260_hardening.py` 增加 httpx 连接钉住回归、`tests/test_quality_bench_v2.py` 增加文件工具错误信息测试；更新代码代理测试为本地工具链不再冗余审批；后端全量 2271 passed / 2 skipped、前端 158 passed，门禁与本地发布验证通过。
+
 ## [1.31.2] - 2026-12-28
 ### 30 任务基线补全（30/30）与 PPT 布局修复
 - DeepSeek 充值后复测 5 个失败任务 + `data_weekly_trend` 全部 1.0；合并完整 30 任务基线：**30/30 通过，平均分 1.0，dev/holdout 均 100%**，p50 85.2s / p95 224.3s，平均 53.4k tokens（结果保存 `benchmarks/results/quality_deepseek-v2-full30-final_20261228.*`）。
